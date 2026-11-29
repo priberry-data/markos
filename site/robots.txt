@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://markos.priberry.com/sitemap.xml
