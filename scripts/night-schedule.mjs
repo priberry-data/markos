@@ -1,5 +1,5 @@
-// What the nightly schedule runs and what it is called, on Linux (systemd or cron) and Windows
-// (Task Scheduler). markos.mjs writes it; this file only works it out, so tests can check it.
+// What the nightly schedule runs and what it is called, on Linux (systemd or cron), Windows
+// (Task Scheduler) and Mac (launchd). markos.mjs writes it; this file only works it out, so tests can check it.
 //
 // - The scheduler starts the night without the shell's environment, so the settings this install
 //   runs with (its folder, its ports) go along as arguments: --set NAME=value.
@@ -34,6 +34,9 @@ export function nightSchedule(o) {
   return {
     command,
     unit,
+    // Mac (launchd): night-shift.sh reads these from its environment; a second install gets its own label.
+    launchdLabel: `local.markos.night-shift${suffix ? `-${suffix}` : ''}`,
+    launchdEnv: carried,
     service: `[Unit]\nDescription=MarkOS night shift\n\n[Service]\nType=oneshot\nKillMode=process\nExecStart=${command}\nStandardOutput=append:${o.log}\nStandardError=append:${o.log}\n`,
     timer: `[Unit]\nDescription=MarkOS night shift, daily\n\n[Timer]\nOnCalendar=*-*-* ${hh}:00:00\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n`,
     task: `MarkOS Night Shift${suffix ? ` ${suffix}` : ''}`,

@@ -257,16 +257,19 @@ const SELF = path.join(REPO, 'scripts', 'markos.mjs')
 
 function nightShift(action) {
   const remove = action === 'remove'
-  if (IS_MAC) {
-    const r = spawnSync('zsh', [path.join(REPO, 'scripts', 'install-night-shift.sh'), ...(remove ? ['remove'] : [])], { stdio: 'inherit' })
-    process.exit(r.status ?? 1)
-  }
   // Settings and names: night-schedule.mjs. defaultSupport is the folder a scheduler's bare
   // environment would give (no MARKOS_HOME, no XDG_DATA_HOME): anything else is carried.
   const s = nightSchedule({
     node: NODE, self: SELF, log: path.join(LOG, 'night-shift.log'), hour: NIGHT_HOUR, support: SUPPORT,
     defaultSupport: supportDir({}, process.platform, os.homedir()), env: process.env,
   })
+  if (IS_MAC) {
+    // launchd starts the job without this shell's environment, so the plist carries this
+    // install's folder and ports, under its own label.
+    const env = { ...process.env, ...s.launchdEnv, MARKOS_NIGHT_LABEL: s.launchdLabel, MARKOS_NIGHT_ENV_KEYS: Object.keys(s.launchdEnv).join(' ') }
+    const r = spawnSync('zsh', [path.join(REPO, 'scripts', 'install-night-shift.sh'), ...(remove ? ['remove'] : [])], { stdio: 'inherit', env })
+    process.exit(r.status ?? 1)
+  }
   if (IS_WIN) {
     const name = s.task
     spawnSync('schtasks', ['/Delete', '/TN', name, '/F'], { stdio: 'ignore' })

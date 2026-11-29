@@ -10,6 +10,19 @@ import { applySettings, isOurCronLine, nightSchedule } from '../../scripts/night
 const base = { node: '/usr/bin/node', self: '/home/a/markos/scripts/markos.mjs', log: '/home/a/.local/state/markos/logs/night-shift.log', hour: 2, defaultSupport: '/home/a/.local/share/markos' }
 
 describe('the night schedule', () => {
+  it('Mac (launchd): a default install keeps the usual label and carries nothing', () => {
+    const s = nightSchedule({ ...base, support: '/home/a/.local/share/markos', env: {} })
+    expect(s.launchdLabel).toBe('local.markos.night-shift')
+    expect(s.launchdEnv).toEqual({})
+  })
+
+  it('Mac (launchd): a second install carries its folder and ports under its own label', () => {
+    const s = nightSchedule({ ...base, support: '/home/a/markos2', env: { MARKOS_HOME: '/home/a/markos2', MARKOS_PORT: '3002', PATH: '/x' } })
+    expect(s.launchdLabel).toMatch(/^local\.markos\.night-shift-[0-9a-f]{8}$/)
+    expect(s.launchdLabel.slice(-8)).toBe(s.unit.slice(-8))
+    expect(s.launchdEnv).toEqual({ MARKOS_HOME: '/home/a/markos2', MARKOS_PORT: '3002' })
+  })
+
   it('a default install: the usual names, nothing extra to carry, KillMode=process', () => {
     const s = nightSchedule({ ...base, support: '/home/a/.local/share/markos', env: {} })
     expect(s.unit).toBe('markos-night')

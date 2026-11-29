@@ -7,7 +7,16 @@
 #   sudo pmset repeat wake MTWRFSU 01:55:00
 set -e
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
-LABEL="local.markos.night-shift"
+# markos.mjs passes the label (a second install gets its own) and the settings to carry, because
+# launchd starts the job without the shell's environment.
+LABEL="${MARKOS_NIGHT_LABEL:-local.markos.night-shift}"
+case "$LABEL" in local.markos.night-shift|local.markos.night-shift-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;; *) echo "Bad night-shift label." >&2; exit 1 ;; esac
+xml() { local v="$1"; v="${v//&/&amp;}"; v="${v//</&lt;}"; v="${v//>/&gt;}"; printf '%s' "$v"; }
+ENVXML=""
+for k in ${=MARKOS_NIGHT_ENV_KEYS}; do
+  case "$k" in MARKOS_HOME|MARKOS_PORT|MARKOS_PG_PORT|MARKOS_REST_PORT) ;; *) continue ;; esac
+  ENVXML="$ENVXML<key>$k</key><string>$(xml "${(P)k}")</string>"
+done
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 HOUR="${MARKOS_NIGHT_HOUR:-2}"
 
@@ -27,10 +36,11 @@ cat > "$PLIST" <<PLIST
   <key>Label</key><string>$LABEL</string>
   <key>ProgramArguments</key>
   <array><string>/bin/zsh</string><string>$REPO/scripts/night-shift.sh</string></array>
+$( [ -n "$ENVXML" ] && printf '  <key>EnvironmentVariables</key>\n  <dict>%s</dict>\n' "$ENVXML" )
   <key>StartCalendarInterval</key>
   <dict><key>Hour</key><integer>$HOUR</integer><key>Minute</key><integer>0</integer></dict>
-  <key>StandardOutPath</key><string>$HOME/Library/Logs/MarkOS/launchd-night.log</string>
-  <key>StandardErrorPath</key><string>$HOME/Library/Logs/MarkOS/launchd-night.log</string>
+  <key>StandardOutPath</key><string>$HOME/Library/Logs/MarkOS/launchd-night$( [ "$LABEL" = local.markos.night-shift ] || printf '%s' "-${LABEL##*-}" ).log</string>
+  <key>StandardErrorPath</key><string>$HOME/Library/Logs/MarkOS/launchd-night$( [ "$LABEL" = local.markos.night-shift ] || printf '%s' "-${LABEL##*-}" ).log</string>
 </dict>
 </plist>
 PLIST

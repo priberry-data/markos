@@ -2,6 +2,11 @@
 
 ## 29 November 2026: security and safety fixes
 
+- **The Mac night shift keeps your settings.** launchd starts the night shift without your
+  shell's environment, so a MarkOS installed with `MARKOS_HOME` or its own ports ran the night
+  against the default folder. The launchd job now carries `MARKOS_HOME`, `MARKOS_PORT`,
+  `MARKOS_PG_PORT` and `MARKOS_REST_PORT`, and a second install gets its own job and log, as on
+  Linux and Windows.
 - **This computer only.** `npm run dev`, `npm start` and the README's dev command now bind
   127.0.0.1, like `markos.mjs` and the start scripts already did. Before, those three listened on
   every network interface, so another device on the same network could reach the server by
