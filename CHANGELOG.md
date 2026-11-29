@@ -17,9 +17,11 @@
   Each post records the exact text that went out.
 - **The unused "post now" API route is removed.** Nothing in MarkOS called it, and it could post
   free text, or a piece that wasn't approved, to any platform.
-- **Restores are all or nothing.** `markos.mjs restore` (and `restore-data.sh` with Docker) load the
-  backup in one transaction. Before, the tables were emptied first, so a failed restore left them
-  empty or half loaded, and an open MarkOS could see that while it ran. Posts approved in the
+- **Restores are all or nothing.** `markos.mjs restore` loads the backup in one transaction. Before,
+  the tables were emptied first, so a failed restore left them empty or half loaded, and an open
+  MarkOS could see that while it ran. With Docker, `restore-data.sh` still rebuilds the empty schema
+  first (`supabase db reset`), then loads the backup in one transaction that stops on the first
+  error, so a failed load leaves an empty database, never a half-loaded one. Posts approved in the
   backup now come back as drafts to approve again, so an old approval never posts by itself once X
   or LinkedIn is connected.
 - **The scheduled night shift on Linux and Windows** now carries this install's folder and ports
