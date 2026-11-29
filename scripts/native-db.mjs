@@ -19,6 +19,7 @@ import path from 'node:path'
 import zlib from 'node:zlib'
 import postgres from 'postgres'
 import { supportDir } from './paths.mjs'
+import { recordTarget, resetRuntime, runtimeTarget } from './runtime-target.mjs'
 
 const REPO = path.resolve(import.meta.dirname, '..')
 const SUPPORT = supportDir()
@@ -41,14 +42,12 @@ const ARCH = underRosetta() ? 'arm64' : process.arch
 const TARGET = `${process.platform}-${ARCH}`
 const IS_WIN = process.platform === 'win32'
 const EXE = IS_WIN ? '.exe' : ''
-const PG = {
-  version: '17.12.0-beta.19',
-  pkg: {
-    'darwin-arm64': '@embedded-postgres/darwin-arm64', 'darwin-x64': '@embedded-postgres/darwin-x64',
-    'linux-x64': '@embedded-postgres/linux-x64', 'linux-arm64': '@embedded-postgres/linux-arm64',
-    'win32-x64': '@embedded-postgres/windows-x64',
-  }[TARGET],
+const PG_PKGS = {
+  'darwin-arm64': '@embedded-postgres/darwin-arm64', 'darwin-x64': '@embedded-postgres/darwin-x64',
+  'linux-x64': '@embedded-postgres/linux-x64', 'linux-arm64': '@embedded-postgres/linux-arm64',
+  'win32-x64': '@embedded-postgres/windows-x64',
 }
+const PG = { version: '17.12.0-beta.19', pkg: PG_PKGS[TARGET] }
 const REST_VERSION = 'v16.6'
 const REST = {
   'darwin-arm64': { file: 'postgrest-v16.6-macos-aarch64.tar.xz', sha256: '8cde0b4272939cf2f7c8e081068a41e9da4335bfd1d7c94716772a4ee4b324d4' },
@@ -125,6 +124,13 @@ const pgRunning = () => spawnSync(bin('pg_ctl'), ['-D', DATA, 'status'], { encod
 
 async function install() {
   if (!PG.pkg || !REST) die(`MarkOS has no database build for ${TARGET} yet. It runs on Mac (Apple silicon or Intel), Windows (x64) and Linux (x64 or arm64).`)
+  // Set up for another system (e.g. Intel Node under Rosetta before it got the arm64 build):
+  // start over, or the old PostgREST would be kept next to the new Postgres. Data is untouched.
+  const was = runtimeTarget(RUNTIME, TARGET, PG_PKGS)
+  if (was.mismatch) {
+    console.log(`The database programs were set up for ${was.from}; this computer now runs them as ${TARGET}. Setting them up again (once)…`)
+    resetRuntime(RUNTIME)
+  }
   mkdir(RUNTIME)
   if (!fs.existsSync(bin('postgres'))) {
     console.log('Downloading Postgres 17 (once)…')
@@ -149,6 +155,7 @@ async function install() {
     fs.rmSync(tar)
   }
   run(POSTGREST, ['--version'], { env: restEnv, timeout: 60_000 })
+  recordTarget(RUNTIME, TARGET)
 }
 
 async function migrate() {
@@ -187,6 +194,9 @@ async function migrate() {
 }
 
 async function start() {
+  // The programs were set up for another system: set them up again first (a one-time download),
+  // so the Mac app and the night shift keep working after the switch.
+  if (runtimeTarget(RUNTIME, TARGET, PG_PKGS).mismatch) await install()
   if (!fs.existsSync(bin('postgres')) || !fs.existsSync(POSTGREST)) die('The database isn’t installed yet. Run: node scripts/markos.mjs install')
   if (process.getuid?.() === 0) die('Postgres won’t run as root. Run MarkOS as your own user, not with sudo.')
   mkdir(DIR); mkdir(LOG)
@@ -283,29 +293,43 @@ async function dump(file) {
 // Replaces all data with the backup's. Reads pg_dump's plain format (the Docker backups)
 // and dump()'s: SET/SELECT lines are run, COPY blocks are streamed, psql's \restrict and
 // comments are skipped. Rows load with triggers paused, so their order doesn't matter.
+//
+// All of it is one transaction. Until it commits, the running app (if it is open) keeps seeing
+// the old data, never an empty or half-loaded database; if anything fails, nothing changed. The
+// last step inside it (restore-hold.sql) sends every approved post back to drafts, so a
+// backup's old approvals never go out by themselves.
 async function restore(file) {
   const lines = zlib.gunzipSync(fs.readFileSync(file)).toString('utf8').split('\n')
+  const hold = fs.readFileSync(path.join(REPO, 'scripts', 'restore-hold.sql'), 'utf8')
   const sql = sqlClient()
   const conn = await sql.reserve()
   try {
-    await conn.unsafe('set session_replication_role = replica')
-    const tables = await conn`select tablename from pg_tables where schemaname = 'public'`
-    if (tables.length) await conn.unsafe(`truncate ${tables.map((t) => `public."${t.tablename}"`).join(', ')} restart identity cascade`)
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i]
-      if (!line || line.startsWith('--') || line.startsWith('\\')) continue
-      if (/^COPY .* FROM stdin;$/.test(line)) {
-        const w = await conn.unsafe(line.slice(0, -1)).writable()
-        while (lines[++i] !== '\\.') {
-          if (i >= lines.length) die('Backup ended inside a table. Nothing more was loaded.')
-          if (!w.write(lines[i] + '\n')) await new Promise((r) => w.once('drain', r))
+    await conn.unsafe('begin')
+    try {
+      await conn.unsafe('set local session_replication_role = replica')
+      const tables = await conn`select tablename from pg_tables where schemaname = 'public'`
+      if (tables.length) await conn.unsafe(`truncate ${tables.map((t) => `public."${t.tablename}"`).join(', ')} restart identity cascade`)
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i]
+        if (!line || line.startsWith('--') || line.startsWith('\\')) continue
+        if (/^COPY .* FROM stdin;$/.test(line)) {
+          const w = await conn.unsafe(line.slice(0, -1)).writable()
+          while (lines[++i] !== '\\.') {
+            if (i >= lines.length) throw new Error('Backup ended inside a table.')
+            if (!w.write(lines[i] + '\n')) await new Promise((r) => w.once('drain', r))
+          }
+          await new Promise((resolve, reject) => { w.once('finish', resolve); w.once('error', reject); w.end() })
+        } else if (/^(SET|SELECT) /.test(line)) {
+          if (!line.includes('search_path') && !line.includes('session_replication_role')) await conn.unsafe(line)
         }
-        await new Promise((resolve, reject) => { w.once('finish', resolve); w.once('error', reject); w.end() })
-      } else if (/^(SET|SELECT) /.test(line)) {
-        if (!line.includes('search_path')) await conn.unsafe(line)
       }
+      await conn.unsafe('set local session_replication_role = origin')
+      await conn.unsafe(hold)
+      await conn.unsafe('commit')
+    } catch (err) {
+      await conn.unsafe('rollback').catch(() => {})
+      die(`The restore failed, so nothing changed: ${err.message}`)
     }
-    await conn.unsafe('set session_replication_role = default')
   } finally { conn.release(); await sql.end() }
 }
 

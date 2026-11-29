@@ -95,7 +95,9 @@ want_native() {
   return 0
 }
 status_val() { print -r -- "$1" | sed -nE "s/^$2=\"?([^\"]*)\"?\$/\\1/p"; }
-key_works() { [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 -H "apikey: $1" -H "Authorization: Bearer $1" "http://127.0.0.1:${API_PORT:-54321}/rest/v1/")" = 200 ]; }
+# The key reaches curl through stdin (printf is a shell builtin), never as an argument: any user
+# of this computer can read a program's arguments with ps.
+key_works() { [ "$(printf 'header = "apikey: %s"\nheader = "Authorization: Bearer %s"\n' "$1" "$1" | curl -s -K - -o /dev/null -w '%{http_code}' --max-time 5 "http://127.0.0.1:${API_PORT:-54321}/rest/v1/")" = 200 ]; }
 # Make sure the database runs on this install's own keys and .env.local holds them. An
 # older install still runs on the public default: restart it on its own secret (data is
 # kept) and rewrite the two lines in .env.local. Never prints a key.
@@ -115,7 +117,8 @@ own_keys() {
   [ -n "$url" ] && [ -n "$key" ] && key_works "$key" || return 1
   [ -f .env.local ] || cp .env.example .env.local
   chmod 600 .env.local
-  grep -qxF "NEXT_PUBLIC_SUPABASE_URL=$url" .env.local && grep -qxF "SUPABASE_SERVICE_ROLE_KEY=$key" .env.local && return 0
+  # The key as grep's pattern list (from the shell, not an argument).
+  grep -qxF "NEXT_PUBLIC_SUPABASE_URL=$url" .env.local && grep -qxF -f <(print -r -- "SUPABASE_SERVICE_ROLE_KEY=$key") .env.local && return 0
   tmp="$(mktemp)"
   grep -v -E '^(NEXT_PUBLIC_SUPABASE_URL|SUPABASE_SERVICE_ROLE_KEY)=' .env.local > "$tmp" || true
   { print -r -- "NEXT_PUBLIC_SUPABASE_URL=$url"; print -r -- "SUPABASE_SERVICE_ROLE_KEY=$key"; cat "$tmp"; } > .env.local

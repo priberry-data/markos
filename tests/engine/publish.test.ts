@@ -1,8 +1,10 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { db } from '@/lib/db'
 import { editContent, refineItem, rejectItem, restoreVersion } from '@/lib/engine/items'
 import { setFakeHandler } from '@/lib/llm/providers/fake'
-import { publishDue } from '@/lib/social/publish'
+import { postTo, publishDue } from '@/lib/social/publish'
 
 // The publisher posts only what the founder approved, once, when it's due —
 // and puts a failed post back where it can be seen.
@@ -217,5 +219,105 @@ describe('an approved post whose words change', () => {
     expect(await refineItem('outreach_targets', t!.id, 'shorter')).toMatchObject({ needsApproval: false })
     const { data } = await db().from('outreach_targets').select('status, outreach_draft').eq('id', t!.id).single()
     expect(data).toEqual({ status: 'approved', outreach_draft: 'New words' })
+  })
+})
+
+describe('what goes out is the claimed row, and an unsure post is never retried', () => {
+  beforeEach(async () => { await db().from('content_items').delete().eq('product_id', productId) })
+
+  it('posts the words the row holds when it is claimed, not a copy read before', async () => {
+    await item({ body: 'First post', scheduled_at: new Date(Date.now() - 120_000).toISOString() })
+    const second = await item({ body: 'Old words' })
+    let once = false
+    posted.length = 0
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input)
+      if (!url.startsWith('https://api.twitter.com')) return realFetch(input, init)
+      // While the first post is in flight, the founder edits the second.
+      if (!once) { once = true; await editContent(second, { body: 'New words' }) }
+      posted.push({ url, body: JSON.parse(String(init?.body)) })
+      return new Response(JSON.stringify({ data: { id: '779' } }), { status: 200 })
+    })
+    expect(await publishDue()).toEqual({ posted: 2, failed: 0 })
+    expect(posted.map(p => (p.body as { text: string }).text)).toEqual(['First post', 'New words'])
+  })
+
+  it('a post that may have gone out (the connection dropped) goes to drafts, never back to approved', async () => {
+    const id = await item({ body: 'Maybe posted' })
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input)
+      if (!url.startsWith('https://api.twitter.com')) return realFetch(input, init)
+      throw new TypeError('fetch failed')
+    })
+    expect((await publishDue()).failed).toBe(1)
+    const { data } = await db().from('content_items').select('status, rejected_reason').eq('id', id).single()
+    expect(data!.status).toBe('draft')
+    expect(data!.rejected_reason).toMatch(/may have gone out/i)
+    stubX()
+    expect(await publishDue()).toEqual({ posted: 0, failed: 0 })
+    expect(posted).toEqual([])
+  })
+
+  it('a 2xx reply with a body it can’t read still counts as posted', async () => {
+    const id = await item({ body: 'Posted, odd reply' })
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input)
+      if (!url.startsWith('https://api.twitter.com')) return realFetch(input, init)
+      return new Response('<html>ok</html>', { status: 201 })
+    })
+    expect(await publishDue()).toEqual({ posted: 1, failed: 0 })
+    expect((await db().from('content_items').select('status').eq('id', id).single()).data!.status).toBe('posted')
+  })
+})
+
+describe('only the publisher posts, and only to X or LinkedIn', () => {
+  beforeEach(async () => { await db().from('content_items').delete().eq('product_id', productId) })
+
+  it('records the exact text that went out', async () => {
+    stubX()
+    const id = await item({ body: 'Exact words', hashtags: ['tag'] })
+    expect(await publishDue()).toEqual({ posted: 1, failed: 0 })
+    const { data } = await db().from('content_items').select('performance_json').eq('id', id).single()
+    expect((data!.performance_json as { posted_text?: string }).posted_text).toBe('Exact words\n\n#tag')
+  })
+
+  it('postTo refuses any platform but X and LinkedIn', async () => {
+    stubX()
+    await expect(postTo('blog' as never, 'Hello')).rejects.toThrow(/Only X and LinkedIn/)
+    expect(posted).toEqual([])
+  })
+
+  it('a failure to renew the X connection is safe to retry: nothing was sent', async () => {
+    const env = { id: process.env.TWITTER_CLIENT_ID, secret: process.env.TWITTER_CLIENT_SECRET }
+    process.env.TWITTER_CLIENT_ID = 'id'; process.env.TWITTER_CLIENT_SECRET = 'secret'
+    await db().from('social_tokens').update({ refresh_token: 'r', token_expires_at: new Date(Date.now() - 1000).toISOString() }).eq('platform', 'twitter')
+    try {
+      const id = await item({ body: 'Waits for X' })
+      vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input instanceof Request ? input.url : input)
+        if (!url.startsWith('https://api.twitter.com')) return realFetch(input, init)
+        throw new TypeError('fetch failed')
+      })
+      expect((await publishDue()).failed).toBe(1)
+      expect((await db().from('content_items').select('status').eq('id', id).single()).data!.status).toBe('approved')
+    } finally {
+      await db().from('social_tokens').update({ refresh_token: null, token_expires_at: null }).eq('platform', 'twitter')
+      process.env.TWITTER_CLIENT_ID = env.id; process.env.TWITTER_CLIENT_SECRET = env.secret
+      if (env.id === undefined) delete process.env.TWITTER_CLIENT_ID
+      if (env.secret === undefined) delete process.env.TWITTER_CLIENT_SECRET
+    }
+  })
+
+  it('no route posts directly: nothing under app/ calls postTo or builds post text', () => {
+    const hits: string[] = []
+    const walk = (dir: string) => {
+      for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+        const f = path.join(dir, e.name)
+        if (e.isDirectory()) walk(f)
+        else if (/\.tsx?$/.test(e.name) && /\b(postTo|postText)\b/.test(fs.readFileSync(f, 'utf8'))) hits.push(path.relative(path.resolve(__dirname, '../..'), f))
+      }
+    }
+    walk(path.resolve(__dirname, '../../app'))
+    expect(hits).toEqual([])
   })
 })

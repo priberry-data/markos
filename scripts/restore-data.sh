@@ -20,11 +20,17 @@ if native_db; then
   exit 0
 fi
 supabase db reset
-# The schema seeds the settings row; the backup carries the real one.
-docker exec -i "$DB" psql -U postgres -q -c "delete from profiles;"
-# Load as the stack's superuser with constraint triggers paused, so rows that
-# point at each other (sub-products, replies) load in any order.
-{ echo "set session_replication_role = replica;"; gunzip -c "$FILE"; echo "set session_replication_role = default;"; } \
-  | docker exec -i "$DB" psql -U supabase_admin -d postgres -q -v ON_ERROR_STOP=1
+# One transaction, loaded as the stack's superuser with triggers paused, so rows that point at
+# each other (sub-products, replies) load in any order, and the first error stops it with
+# nothing loaded. The schema seeds the settings row; the backup carries the real one. The last
+# step (restore-hold.sql) sends every approved post back to drafts, so a backup's old approvals
+# never go out by themselves. pg_dump's output empties search_path, hence public. below.
+{
+  echo "set session_replication_role = replica;"
+  echo "delete from public.profiles;"
+  gunzip -c "$FILE"
+  echo "set session_replication_role = origin;"
+  cat "$REPO/scripts/restore-hold.sql"
+} | docker exec -i "$DB" psql -U supabase_admin -d postgres -q -v ON_ERROR_STOP=1 --single-transaction
 own_keys || echo "Restored, but couldn't write the database keys: run ./scripts/setup-db.sh"
 echo "Restored from $FILE"

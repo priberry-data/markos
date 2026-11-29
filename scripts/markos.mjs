@@ -20,6 +20,11 @@ import os from 'node:os'
 import path from 'node:path'
 import readline from 'node:readline/promises'
 import { logDir, osName, supportDir } from './paths.mjs'
+import { applySettings, isOurCronLine, nightSchedule } from './night-schedule.mjs'
+
+// A scheduled night carries this install's settings (--set NAME=value, see night-schedule.mjs):
+// applied before any folder or port is worked out.
+const ARGS = applySettings(process.argv.slice(2))
 
 const REPO = path.resolve(import.meta.dirname, '..')
 const SUPPORT = supportDir()
@@ -256,12 +261,18 @@ function nightShift(action) {
     const r = spawnSync('zsh', [path.join(REPO, 'scripts', 'install-night-shift.sh'), ...(remove ? ['remove'] : [])], { stdio: 'inherit' })
     process.exit(r.status ?? 1)
   }
+  // Settings and names: night-schedule.mjs. defaultSupport is the folder a scheduler's bare
+  // environment would give (no MARKOS_HOME, no XDG_DATA_HOME): anything else is carried.
+  const s = nightSchedule({
+    node: NODE, self: SELF, log: path.join(LOG, 'night-shift.log'), hour: NIGHT_HOUR, support: SUPPORT,
+    defaultSupport: supportDir({}, process.platform, os.homedir()), env: process.env,
+  })
   if (IS_WIN) {
-    const name = 'MarkOS Night Shift'
+    const name = s.task
     spawnSync('schtasks', ['/Delete', '/TN', name, '/F'], { stdio: 'ignore' })
     if (remove) return say('Night shift removed.')
     const hh = String(NIGHT_HOUR).padStart(2, '0')
-    const r = spawnSync('schtasks', ['/Create', '/F', '/SC', 'DAILY', '/ST', `${hh}:00`, '/TN', name, '/TR', `"${NODE}" "${SELF}" night`], { encoding: 'utf8' })
+    const r = spawnSync('schtasks', ['/Create', '/F', '/SC', 'DAILY', '/ST', `${hh}:00`, '/TN', name, '/TR', s.command], { encoding: 'utf8' })
     if (r.status !== 0) die(`couldn't schedule the night shift: ${(r.stderr || r.stdout).trim()}`)
     // Run a missed shift when the computer is next on, and on battery too (schtasks can't set these).
     spawnSync('powershell', ['-NoProfile', '-Command',
@@ -273,25 +284,22 @@ function nightShift(action) {
   const unitDir = path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'systemd', 'user')
   const systemd = spawnSync('systemctl', ['--user', 'show-environment'], { stdio: 'ignore' }).status === 0
   if (systemd) {
-    spawnSync('systemctl', ['--user', 'disable', '--now', 'markos-night.timer'], { stdio: 'ignore' })
+    spawnSync('systemctl', ['--user', 'disable', '--now', `${s.unit}.timer`], { stdio: 'ignore' })
     if (remove) {
-      for (const f of ['markos-night.service', 'markos-night.timer']) fs.rmSync(path.join(unitDir, f), { force: true })
+      for (const f of [`${s.unit}.service`, `${s.unit}.timer`]) fs.rmSync(path.join(unitDir, f), { force: true })
       return say('Night shift removed.')
     }
     mkdir(unitDir)
-    fs.writeFileSync(path.join(unitDir, 'markos-night.service'),
-      `[Unit]\nDescription=MarkOS night shift\n\n[Service]\nType=oneshot\nExecStart="${NODE}" "${SELF}" night\nStandardOutput=append:${path.join(LOG, 'night-shift.log')}\nStandardError=append:${path.join(LOG, 'night-shift.log')}\n`)
-    fs.writeFileSync(path.join(unitDir, 'markos-night.timer'),
-      `[Unit]\nDescription=MarkOS night shift, daily\n\n[Timer]\nOnCalendar=*-*-* ${String(NIGHT_HOUR).padStart(2, '0')}:00:00\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n`)
+    fs.writeFileSync(path.join(unitDir, `${s.unit}.service`), s.service)
+    fs.writeFileSync(path.join(unitDir, `${s.unit}.timer`), s.timer)
     spawnSync('systemctl', ['--user', 'daemon-reload'], { stdio: 'ignore' })
-    const r = spawnSync('systemctl', ['--user', 'enable', '--now', 'markos-night.timer'], { encoding: 'utf8' })
+    const r = spawnSync('systemctl', ['--user', 'enable', '--now', `${s.unit}.timer`], { encoding: 'utf8' })
     if (r.status !== 0) die(`couldn't schedule the night shift: ${r.stderr.trim()}`)
-    return say(`Night shift scheduled for ${NIGHT_HOUR}:00 every day (systemd user timer markos-night.timer).`)
+    return say(`Night shift scheduled for ${NIGHT_HOUR}:00 every day (systemd user timer ${s.unit}.timer).`)
   }
-  const tag = '# markos-night-shift'
   const current = spawnSync('crontab', ['-l'], { encoding: 'utf8' }).stdout ?? ''
-  const kept = current.split('\n').filter((l) => l && !l.includes(tag))
-  if (!remove) kept.push(`0 ${NIGHT_HOUR} * * * "${NODE}" "${SELF}" night >> "${path.join(LOG, 'night-shift.log')}" 2>&1 ${tag}`)
+  const kept = current.split('\n').filter((l) => l && !isOurCronLine(l, s.cronTag))
+  if (!remove) kept.push(s.cronLine)
   const r = spawnSync('crontab', ['-'], { input: kept.join('\n') + '\n', encoding: 'utf8' })
   if (r.status !== 0) die(`couldn't update cron: ${r.stderr.trim()}`)
   say(remove ? 'Night shift removed.' : `Night shift scheduled for ${NIGHT_HOUR}:00 every day (cron).`)
@@ -441,7 +449,7 @@ async function install() {
   if (!claudeFound() && !otherAiSetUp() && !ollamaFound()) say('No AI set up yet: MarkOS runs, but pick an AI in Settings → Your AI so the team can work (see above).')
 }
 
-const [cmd, arg] = process.argv.slice(2)
+const [cmd, arg] = ARGS
 const commands = {
   install, open, stop, night, backup, shortcut,
   start: async () => { await start(); say(`MarkOS is running at ${URL}`) },

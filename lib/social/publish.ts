@@ -21,10 +21,34 @@ interface TokenRow {
   platform_user_id: string | null
 }
 
+/** The post did not go out: refused before sending, or refused by the platform. Safe to try again. */
 export class PostError extends Error {
   constructor(message: string, readonly reconnect = false) {
     super(message)
     this.name = 'PostError'
+  }
+}
+
+/**
+ * The post request was sent and no clear answer came back (the connection dropped, or it timed
+ * out). It may already be public, so it is never retried automatically: it could post twice.
+ */
+export class UnsurePostError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'UnsurePostError'
+  }
+}
+
+/** How long a platform gets to answer one request. A hung request never holds the queue. */
+const REQUEST_TIMEOUT_MS = 60_000
+
+/** The post request itself: any failure to get an answer means it may have gone out. */
+async function sendPost(where: string, url: string, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) })
+  } catch (err) {
+    throw new UnsurePostError(`No clear answer from ${where} (${(err as Error).message}), so it may have gone out.`)
   }
 }
 
@@ -43,14 +67,16 @@ async function refreshTwitter(row: TokenRow): Promise<TokenRow> {
   const id = process.env.TWITTER_CLIENT_ID
   const secret = process.env.TWITTER_CLIENT_SECRET
   if (!row.refresh_token || !id || !secret) throw new PostError('The X connection expired. Reconnect it in Settings.', true)
+  // Before the post: nothing has gone out, so a failure here is safe to try again.
   const res = await fetch('https://api.twitter.com/2/oauth2/token', {
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     method: 'POST',
     headers: {
       'Content-Type': 'application/x-www-form-urlencoded',
       Authorization: `Basic ${Buffer.from(`${id}:${secret}`).toString('base64')}`,
     },
     body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: row.refresh_token }),
-  })
+  }).catch(err => { throw new PostError(`Couldn’t reach X to renew the connection (${(err as Error).message}). It will try again.`) })
   if (!res.ok) throw new PostError('The X connection expired. Reconnect it in Settings.', true)
   const t = await res.json() as { access_token: string; refresh_token?: string; expires_in?: number }
   const next = {
@@ -66,25 +92,27 @@ async function refreshTwitter(row: TokenRow): Promise<TokenRow> {
 }
 
 export async function postTo(platform: SocialPlatform, text: string): Promise<{ id: string; url: string | null }> {
+  if (platform !== 'twitter' && platform !== 'linkedin') throw new PostError('Only X and LinkedIn posts can go out from MarkOS.')
   const gap = findPlaceholder(text)
   if (gap) throw new PostError(`The post still contains ${gap}.`)
   const t = await token(platform)
 
   if (platform === 'twitter') {
     if (text.length > 280) throw new PostError(`This post is ${text.length} characters; X allows 280. Shorten it first.`)
-    const res = await fetch('https://api.twitter.com/2/tweets', {
+    const res = await sendPost('X', 'https://api.twitter.com/2/tweets', {
       method: 'POST',
       headers: { Authorization: `Bearer ${t.access_token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ text }),
     })
     if (res.status === 401) throw new PostError('X rejected the connection. Reconnect it in Settings.', true)
-    if (!res.ok) throw new PostError(`X refused the post: ${(await res.text()).slice(0, 200)}`)
-    const id = ((await res.json()) as { data?: { id: string } }).data?.id ?? ''
+    if (!res.ok) throw new PostError(`X refused the post: ${(await res.text().catch(() => '')).slice(0, 200)}`)
+    // X said yes: it is posted, even if the reply's body can't be read.
+    const id = await res.json().then((j: { data?: { id?: string } }) => j?.data?.id ?? '', () => '')
     return { id, url: id ? `https://x.com/i/web/status/${id}` : null }
   }
 
   if (!t.platform_user_id) throw new PostError('The LinkedIn connection is missing your user id. Reconnect it in Settings.', true)
-  const res = await fetch('https://api.linkedin.com/v2/ugcPosts', {
+  const res = await sendPost('LinkedIn', 'https://api.linkedin.com/v2/ugcPosts', {
     method: 'POST',
     headers: { Authorization: `Bearer ${t.access_token}`, 'Content-Type': 'application/json', 'X-Restli-Protocol-Version': '2.0.0' },
     body: JSON.stringify({
@@ -95,7 +123,7 @@ export async function postTo(platform: SocialPlatform, text: string): Promise<{ 
     }),
   })
   if (res.status === 401) throw new PostError('LinkedIn rejected the connection. Reconnect it in Settings.', true)
-  if (!res.ok) throw new PostError(`LinkedIn refused the post: ${(await res.text()).slice(0, 200)}`)
+  if (!res.ok) throw new PostError(`LinkedIn refused the post: ${(await res.text().catch(() => '')).slice(0, 200)}`)
   const id = res.headers.get('x-restli-id') ?? ''
   return { id, url: id ? `https://www.linkedin.com/feed/update/${id}` : null }
 }
@@ -107,6 +135,74 @@ export function postText(item: { body: string | null; hashtags?: string[] | null
   return tags.length ? `${body}\n\n${tags.join(' ')}` : body
 }
 
+/** A row exactly as its claim returned it (approved -> posting). */
+interface ClaimedPost {
+  id: string
+  product_id: string
+  platform: string
+  title: string | null
+  body: string | null
+  hashtags: string[] | null
+  performance_json: unknown
+}
+
+/**
+ * Claim one post for sending: approved -> posting, only if it is still approved. Returns the row
+ * as the claim left it, whose words and platform are what goes out, or null. So two tickers can
+ * never post the same piece twice, and an edit or a refine-and-reapprove made while an earlier
+ * post was going out is what gets posted, never a copy read before.
+ */
+async function claimPost(id: string): Promise<ClaimedPost | null> {
+  const { data, error } = await db().from('content_items').update({ status: 'posting' })
+    .eq('id', id).eq('status', 'approved').is('published_at', null)
+    .select('id, product_id, platform, title, body, hashtags, performance_json')
+  if (error) throw new Error(`Could not claim a post: ${error.message}`)
+  return ((data ?? []) as ClaimedPost[])[0] ?? null
+}
+
+/**
+ * Post a claimed row and record what happened.
+ * - Posted: the row says so, with the exact text that went out.
+ * - Refused, or never sent (PostError): back to approved, with the reason, so it can go out
+ *   once fixed. Only if it is still going out: a reject while the post was in flight wins.
+ * - Unsure (the request went out and no clear answer came back): back to draft for the founder
+ *   to check, never retried automatically (it could post twice), as after a crash
+ *   (lib/utils/recover-runs.ts).
+ */
+async function postClaimed(item: ClaimedPost): Promise<{ posted: true } | { posted: false; error: Error }> {
+  const supabase = db()
+  const text = postText(item)
+  try {
+    const result = await postTo(item.platform as SocialPlatform, text)
+    const at = new Date().toISOString()
+    await supabase.from('content_items').update({
+      status: 'posted', published_at: at, updated_at: at,
+      performance_json: { ...(item.performance_json as object ?? {}), post_id: result.id, post_url: result.url, posted_text: text },
+    }).eq('id', item.id)
+    return { posted: true }
+  } catch (err) {
+    const error = err as Error
+    const performance_json = { ...(item.performance_json as object ?? {}), last_error: error.message, last_error_at: new Date().toISOString() }
+    const where = item.platform === 'twitter' ? 'X' : 'LinkedIn'
+    if (err instanceof PostError) {
+      await supabase.from('content_items').update({ status: 'approved', performance_json }).eq('id', item.id).eq('status', 'posting')
+      await notify(item.product_id, {
+        type: 'post_failed', title: `Couldn’t post “${item.title ?? 'a post'}”`, message: error.message, actionUrl: err.reconnect ? '/settings' : '/content',
+      })
+    } else {
+      await supabase.from('content_items').update({
+        status: 'draft', edited: true, performance_json,
+        rejected_reason: `This may have gone out: ${error.message} Check ${where} before approving it again.`,
+      }).eq('id', item.id).eq('status', 'posting')
+      await notify(item.product_id, {
+        type: 'post_failed', title: `“${item.title ?? 'A post'}” may have gone out`, actionUrl: '/content',
+        message: `${error.message} It is back in drafts and won’t be posted again by itself: check ${where} first.`,
+      })
+    }
+    return { posted: false, error }
+  }
+}
+
 /** Post every approved piece whose time has come, on connected platforms. */
 export async function publishDue(): Promise<{ posted: number; failed: number }> {
   const supabase = db()
@@ -114,39 +210,21 @@ export async function publishDue(): Promise<{ posted: number; failed: number }> 
   const connected = (tokens ?? []).map(t => t.platform as string).filter(p => p === 'twitter' || p === 'linkedin')
   if (connected.length === 0) return { posted: 0, failed: 0 }
 
+  // Only ids: what goes out comes from the row the claim returns, never from this list.
   const { data: due } = await supabase.from('content_items')
-    .select('id, product_id, platform, title, body, hashtags, performance_json')
+    .select('id')
     .eq('status', 'approved').in('platform', connected).is('published_at', null)
     .lte('scheduled_at', new Date().toISOString()).order('scheduled_at').limit(10)
 
   let posted = 0
   let failed = 0
-  for (const item of due ?? []) {
-    // Claim it first, so two tickers can never post the same piece twice.
-    const { data: claimed } = await supabase.from('content_items').update({ status: 'posting' })
-      .eq('id', item.id).eq('status', 'approved').select('id')
-    if (!claimed?.length) continue
-    try {
-      const result = await postTo(item.platform as SocialPlatform, postText(item))
-      await supabase.from('content_items').update({
-        status: 'posted', published_at: new Date().toISOString(), updated_at: new Date().toISOString(),
-        performance_json: { ...(item.performance_json as object ?? {}), post_id: result.id, post_url: result.url },
-      }).eq('id', item.id)
-      posted++
-    } catch (err) {
-      failed++
-      const message = (err as Error).message
-      // Back to approved, with the reason, so it's visible and can go out once fixed. Only if it is
-      // still going out: a reject (or a move back to draft) while the post was in flight wins.
-      await supabase.from('content_items').update({
-        status: 'approved',
-        performance_json: { ...(item.performance_json as object ?? {}), last_error: message, last_error_at: new Date().toISOString() },
-      }).eq('id', item.id).eq('status', 'posting')
-      await notify(item.product_id as string, {
-        type: 'post_failed', title: `Couldn’t post “${item.title ?? 'a post'}”`, message, actionUrl: err instanceof PostError && err.reconnect ? '/settings' : '/content',
-      })
-      if (err instanceof PostError && err.reconnect) break   // the rest would fail the same way
-    }
+  for (const candidate of due ?? []) {
+    const item = await claimPost(candidate.id as string)
+    if (!item) continue
+    const outcome = await postClaimed(item)
+    if (outcome.posted) { posted++; continue }
+    failed++
+    if (outcome.error instanceof PostError && outcome.error.reconnect) break   // the rest would fail the same way
   }
   return { posted, failed }
 }

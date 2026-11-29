@@ -218,6 +218,9 @@ enforces them.
 | API keys entered in Settings are saved readable only by you, in MarkOS's own folder, and never sent back to the browser. | `tests/llm/openai-compat.test.ts` "the saved connection" |
 | The server answers only this computer. Other websites (a page another program serves on this computer included), and pages whose domain points at 127.0.0.1, can't change anything. Scripts need a local token. | `tests/utils/local-guard.test.ts` |
 | The database gives nothing to a request with no key or the anon key, so a web page can't read it through 127.0.0.1. | `tests/engine/db-access.test.ts` |
+| Database keys and the local token never appear on a command line, where any user of the computer could read them with `ps`. | `tests/utils/script-secrets.test.ts` |
+| A post goes out with the words the piece holds at the moment it is claimed, never an older copy. A post whose outcome is unclear (the connection dropped, no answer) goes back to drafts for you to check instead of being sent again, so it can't post twice. | `tests/engine/publish.test.ts` "what goes out is the claimed row, and an unsure post is never retried" |
+| A restore is all or nothing: if it fails, your data is as it was. Posts that were approved in the backup come back as drafts to approve again, so an old approval never posts by itself. | `tests/engine/restore.test.ts` |
 | Every agent prompt carries the chain of command. | `tests/engine/team.test.ts` "no agent prompt in the engine is written without it" |
 
 ## Your data
@@ -230,7 +233,8 @@ scheduled night shift doesn't read your shell's startup files, so for its backup
 schedule sees it: `~/.zshenv` on a Mac, a user environment variable on Windows (`setx`), and on
 Linux a line `MARKOS_BACKUP_DIR=…` in `~/.config/environment.d/markos.conf` for the systemd timer
 (read when you next log in) or a line at the top of your crontab. Restore with
-`node scripts/markos.mjs restore <file>`. Secrets in `.env.local` and your X /
+`node scripts/markos.mjs restore <file>`: it is all or nothing, and posts approved in the backup
+come back as drafts to approve again. Secrets in `.env.local` and your X /
 LinkedIn connections are never in git or the backups: keep the secrets in your password
 manager, and reconnect the accounts after a restore.
 
@@ -370,7 +374,7 @@ below work. On an Apple Silicon Mac, make sure `node` is the arm64 build (`node 
 
 ```bash
 node scripts/native-db.mjs start                   # start the database (MarkOS does it on open)
-node node_modules/next/dist/bin/next dev --port 3001
+node node_modules/next/dist/bin/next dev --port 3001 -H 127.0.0.1   # this computer only, never the network
 node node_modules/vitest/vitest.mjs run             # unit + integration tests (fake AI, local DB)
 EVAL_PRODUCT="Your product" node node_modules/vitest/vitest.mjs run tests/eval-launch.test.ts   # real launch, real AI
 node scripts/markos.mjs night                      # a night shift now, the way the schedule runs it

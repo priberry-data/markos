@@ -1,3 +1,5 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { checkLocalRequest, readLocalToken, type LocalRequest } from '@/lib/utils/local-guard'
 
@@ -55,5 +57,25 @@ describe('local guard', () => {
   it('reads the token from MARKOS_LOCAL_TOKEN before the file', () => {
     process.env.MARKOS_LOCAL_TOKEN = ' t0k3n '
     expect(readLocalToken()).toBe('t0k3n')
+  })
+})
+
+describe('every way to start the server binds this computer only', () => {
+  // The guard trusts the Host header, which a program on another device can set itself: only the
+  // 127.0.0.1 bind keeps the local network out (see lib/utils/local-guard.ts).
+  const root = path.resolve(__dirname, '../..')
+  it('package.json dev and start', () => {
+    const scripts = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).scripts as Record<string, string>
+    const servers = Object.values(scripts).filter(s => /\bnext (dev|start)\b/.test(s))
+    expect(servers.length).toBeGreaterThan(0)
+    for (const s of servers) expect(s).toMatch(/-H 127\.0\.0\.1\b/)
+  })
+  it('the README and the start scripts', () => {
+    const files = ['README.md', 'scripts/lib-start.sh', 'scripts/markos.mjs']
+    for (const f of files) {
+      const lines = fs.readFileSync(path.join(root, f), 'utf8').split('\n').filter(l => /next\S*,? ['"]?(dev|start)\b/i.test(l) && !l.trim().startsWith('#') && !l.trim().startsWith('//'))
+      expect(lines.length, f).toBeGreaterThan(0)
+      for (const l of lines) expect(l, `${f}: ${l}`).toMatch(/127\.0\.0\.1/)
+    }
   })
 })

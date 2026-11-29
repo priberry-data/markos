@@ -14,7 +14,8 @@ echo "---- $(date) ----"
 source "$REPO/scripts/lib-start.sh"
 
 ensure_server
-curl -sf --max-time 30 -X POST -H 'x-markos-trigger: schedule' -H "x-markos-token: $TOKEN" "$URL/api/night" || fail "Couldn't start the night shift."
+# The token reaches curl through stdin, never as an argument (ps shows arguments to every user).
+printf 'header = "x-markos-token: %s"\n' "$TOKEN" | curl -sf -K - --max-time 30 -X POST -H 'x-markos-trigger: schedule' "$URL/api/night" || fail "Couldn't start the night shift."
 echo
 echo "night shift started"
 

@@ -1,0 +1,60 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { applySettings, isOurCronLine, nightSchedule } from '../../scripts/night-schedule.mjs'
+
+// The scheduled night runs without the shell's environment (systemd --user, cron, Task
+// Scheduler), so it carries this install's settings as arguments; a second install gets its own
+// schedule names instead of replacing the first's; and on Linux the systemd unit leaves running
+// the server and database it started, which an open MarkOS window may be using.
+const base = { node: '/usr/bin/node', self: '/home/a/markos/scripts/markos.mjs', log: '/home/a/.local/state/markos/logs/night-shift.log', hour: 2, defaultSupport: '/home/a/.local/share/markos' }
+
+describe('the night schedule', () => {
+  it('a default install: the usual names, nothing extra to carry, KillMode=process', () => {
+    const s = nightSchedule({ ...base, support: '/home/a/.local/share/markos', env: {} })
+    expect(s.unit).toBe('markos-night')
+    expect(s.task).toBe('MarkOS Night Shift')
+    expect(s.cronTag).toBe('# markos-night-shift')
+    expect(s.command).toBe('"/usr/bin/node" "/home/a/markos/scripts/markos.mjs" night')
+    expect(s.service).toMatch(/^KillMode=process$/m)
+    expect(s.service).toMatch(/^Type=oneshot$/m)
+  })
+
+  it('a second install carries its folder and ports, under its own names', () => {
+    const s = nightSchedule({ ...base, support: '/home/a/markos2', env: { MARKOS_HOME: '/home/a/markos2', MARKOS_PORT: '3002', MARKOS_PG_PORT: '55322', MARKOS_REST_PORT: '55321' } })
+    expect(s.command).toContain('--set "MARKOS_HOME=/home/a/markos2"')
+    expect(s.command).toContain('--set "MARKOS_PORT=3002"')
+    expect(s.command).toContain('--set "MARKOS_PG_PORT=55322"')
+    expect(s.unit).toMatch(/^markos-night-[0-9a-f]{8}$/)
+    expect(s.task).toMatch(/^MarkOS Night Shift [0-9a-f]{8}$/)
+    expect(s.cronTag).toMatch(/^# markos-night-shift-[0-9a-f]{8}$/)
+    expect(s.service).toContain(`ExecStart=${s.command}`)
+    expect(s.cronLine).toContain(s.command)
+  })
+
+  it('XDG_DATA_HOME set only in a shell profile: the folder is carried, the names stay', () => {
+    const s = nightSchedule({ ...base, support: '/data/markos', env: { XDG_DATA_HOME: '/data' } })
+    expect(s.command).toContain('--set "MARKOS_HOME=/data/markos"')
+    expect(s.unit).toBe('markos-night')
+  })
+
+  it('scheduling one install never removes another install’s cron line', () => {
+    const second = nightSchedule({ ...base, support: '/home/a/markos2', env: { MARKOS_HOME: '/home/a/markos2' } })
+    expect(isOurCronLine(second.cronLine, '# markos-night-shift')).toBe(false)
+    expect(isOurCronLine(second.cronLine, second.cronTag)).toBe(true)
+  })
+
+  it('a scheduled run applies the settings it carries, and only known ones', () => {
+    const env: Record<string, string | undefined> = {}
+    const rest = applySettings(['night', '--set', 'MARKOS_HOME=/home/a/markos2', '--set', 'MARKOS_PORT=3002', '--set', 'PATH=/evil'], env)
+    expect(rest).toEqual(['night'])
+    expect(env).toEqual({ MARKOS_HOME: '/home/a/markos2', MARKOS_PORT: '3002' })
+  })
+
+  it('markos.mjs schedules with it and applies the settings before working out its folders', () => {
+    const src = fs.readFileSync(path.join(__dirname, '../../scripts/markos.mjs'), 'utf8')
+    expect(src).toMatch(/nightSchedule\(/)
+    expect(src.indexOf('applySettings(')).toBeGreaterThan(-1)
+    expect(src.indexOf('applySettings(')).toBeLessThan(src.indexOf('const SUPPORT = supportDir()'))
+  })
+})
