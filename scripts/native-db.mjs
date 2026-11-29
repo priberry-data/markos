@@ -32,7 +32,13 @@ const SECRET_FILE = process.env.MARKOS_SECRET_FILE || path.join(SUPPORT, 'jwt-se
 
 // One build per system. Postgres comes from npm (embedded-postgres); PostgREST from its GitHub
 // release, checked against the checksum GitHub publishes for it.
-const TARGET = `${process.platform}-${process.arch}`
+// An Apple silicon Mac running Intel Node (Homebrew's x64 build, under Rosetta) gets the native
+// arm64 Postgres and PostgREST: they run without translation, and a runtime installed earlier by
+// an arm64 Node stays usable.
+const underRosetta = () => process.platform === 'darwin' && process.arch === 'x64' &&
+  spawnSync('sysctl', ['-n', 'sysctl.proc_translated'], { encoding: 'utf8' }).stdout?.trim() === '1'
+const ARCH = underRosetta() ? 'arm64' : process.arch
+const TARGET = `${process.platform}-${ARCH}`
 const IS_WIN = process.platform === 'win32'
 const EXE = IS_WIN ? '.exe' : ''
 const PG = {
@@ -123,7 +129,7 @@ async function install() {
   if (!fs.existsSync(bin('postgres'))) {
     console.log('Downloading Postgres 17 (once)…')
     if (!fs.existsSync(path.join(RUNTIME, 'package.json'))) fs.writeFileSync(path.join(RUNTIME, 'package.json'), '{"private":true}\n')
-    npm(['install', '--prefix', RUNTIME, '--ignore-scripts', '--no-audit', '--no-fund', `${PG.pkg}@${PG.version}`], { stdio: ['ignore', 'ignore', 'pipe'] })
+    npm(['install', '--prefix', RUNTIME, '--ignore-scripts', '--no-audit', '--no-fund', `--os=${process.platform}`, `--cpu=${ARCH}`, `${PG.pkg}@${PG.version}`], { stdio: ['ignore', 'ignore', 'pipe'] })
   }
   linkLibraries()
   if (!fs.existsSync(POSTGREST)) {
