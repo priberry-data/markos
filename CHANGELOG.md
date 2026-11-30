@@ -44,6 +44,11 @@
   Settings no longer calls it "price unknown". Its calls at $0 still show as "price unknown".
 - **A restore never lifts Pause, even when it can't read it.** If reading whether MarkOS is Paused
   fails, the restore stops before changing anything.
+- **Restoring from a backup on Docker (Mac) is safer.** It checks the backup before touching
+  anything, keeps an owner-only copy of your current data, and puts it back if the backup won't
+  load. A backup path typed relative to the current folder works (it was called damaged). Tested
+  end to end on a throwaway Docker install: 5 of 5 cases. A restore reminds you that backups never
+  hold your X or LinkedIn sign-ins: connect them again in Settings.
 
 ### Uninstall
 
