@@ -69,7 +69,7 @@
 
 - **Pause and Away, in the header.** Pause stops every AI call, including ones already running
   and Settings → Test AI connection, and holds every post and email until you resume. Away until a date holds every post and email
-  and keeps the nights small (code checks and the brief only). Three days without a visit starts
+  (except, since Slice 2, the optional morning brief to your own address) and keeps the nights small (code checks and the brief only). Three days without a visit starts
   Away by itself. Only your click releases a hold.
 - **Old approvals don't post by themselves.** An approval lasts 7 days, and nothing posts more than
   12 hours after its time without a fresh click. Those posts go back to drafts, with a note. This

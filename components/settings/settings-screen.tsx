@@ -104,7 +104,7 @@ export function SettingsScreen({ view, tz }: { view: SettingsView; tz: string })
       <Section id="away">
         <ul className={cls.list}>
           <li className="py-3 text-mk-body"><span className="font-medium text-mk-text">Pause</span> stops every AI call and holds every send until you press Resume.</li>
-          <li className="py-3 text-mk-body"><span className="font-medium text-mk-text">Away until a date</span> holds every send and keeps the nights small. It starts by itself after 3 days without a visit.</li>
+          <li className="py-3 text-mk-body"><span className="font-medium text-mk-text">Away until a date</span> holds every post and every email to anyone else, and keeps the nights small. The morning brief to your own address still comes, if you turned it on. It starts by itself after 3 days without a visit.</li>
         </ul>
         <p className="text-mk-text">{holdWords(view.hold, tz)}</p>
         <CompanyControls initial={view.hold} />
