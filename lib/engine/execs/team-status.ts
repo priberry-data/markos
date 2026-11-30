@@ -1,4 +1,5 @@
 import { db } from '@/lib/db'
+import { OPEN_STATUSES, isOpen } from '@/lib/company/words'
 import type { ExecReport } from '../schemas'
 import { now as clockNow, nowIso } from '@/lib/utils/clock'
 
@@ -22,7 +23,7 @@ export async function teamStatus(): Promise<Record<SeatKey, SeatStatus>> {
   const supabase = db()
   const today = clockNow(); today.setHours(0, 0, 0, 0)
   const [{ data: open }, { data: done }, { data: reports }, { data: night }, { data: meetings }] = await Promise.all([
-    supabase.from('tasks').select('exec, task, status, started_at').in('status', ['queued', 'running']).neq('exec', 'founder'),
+    supabase.from('tasks').select('exec, task, status, started_at').in('status', [...OPEN_STATUSES]).neq('exec', 'founder'),
     supabase.from('tasks').select('exec').eq('status', 'done').gte('finished_at', today.toISOString()),
     supabase.from('exec_reports').select('exec, report, created_at').order('created_at', { ascending: false }).limit(200),
     supabase.from('nights').select('status, brief, log, started_at').order('started_at', { ascending: false }).limit(1).maybeSingle(),
@@ -31,13 +32,14 @@ export async function teamStatus(): Promise<Record<SeatKey, SeatStatus>> {
   const out = {} as Record<SeatKey, SeatStatus>
   for (const seat of SEATS) {
     const mine = (open ?? []).filter(t => t.exec === seat)
-    const running = mine.find(t => t.status === 'running')
+    // Running or in its clean-up step: working now. Anything else open is waiting its turn.
+    const running = mine.find(t => t.status === 'running' || t.status === 'in_review')
     const latest = (reports ?? []).find(r => r.exec === seat)
     out[seat] = {
       seat,
       state: running ? 'working' : mine.length ? 'queued' : 'idle',
       now: running ? String(running.task) : null,
-      queued: mine.filter(t => t.status === 'queued').length,
+      queued: mine.filter(t => isOpen(t.status as string) && t.status !== 'running' && t.status !== 'in_review').length,
       doneToday: (done ?? []).filter(t => t.exec === seat).length,
       headline: latest ? (latest.report as ExecReport).headline : null,
       headlineAt: latest ? String(latest.created_at) : null,

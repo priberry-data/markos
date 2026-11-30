@@ -103,6 +103,34 @@ function firstSpendHit(): CapReached | null {
 interface Scope { attempts: number; controller: AbortController; signal: AbortSignal }
 const scopes = new AsyncLocalStorage<Scope>()
 
+// ---- the item scope (Slice 3a-2) ----------------------------------------------------------
+// Which seat run the calls in here belong to. executeTask runs a task inside it, so every
+// attempt's llm_calls.run_id points at the task's seat run, nested calls that build their own
+// context (the Data team's queries) included. On globalThis, like the stores above.
+
+export interface ItemScope { taskId: string | null; seat: string; runId: string }
+const itemShared = globalThis as { __markosItemScopes?: AsyncLocalStorage<ItemScope> }
+const itemScopes = (itemShared.__markosItemScopes ??= new AsyncLocalStorage<ItemScope>())
+
+export function withItem<T>(scope: ItemScope, fn: () => Promise<T>): Promise<T> {
+  return itemScopes.run(scope, fn)
+}
+
+export function currentItem(): ItemScope | null {
+  return itemScopes.getStore() ?? null
+}
+
+/**
+ * The call's run: its own, else the item scope's. A run filled in from the scope never brings
+ * a budget with it: the task's dollar cap lives in its spend scope, and lib/llm's run-budget
+ * backstop must not be armed by accident.
+ */
+function inItem(ctx: CallContext): CallContext {
+  if (ctx.runId) return ctx
+  const item = itemScopes.getStore()
+  return item ? { ...ctx, runId: item.runId, budgetUsd: undefined } : ctx
+}
+
 // On globalThis, like the Pause flag in lib/utils/jobs.ts: instrumentation (which wires it)
 // and the routes (which call the AI) can load separate copies of this module.
 const shared = globalThis as { __markosPauseCheck?: (() => boolean | Promise<boolean>) | null }
@@ -179,11 +207,13 @@ export async function guarded<T>(ctx: CallContext, fn: (ctx: CallContext) => Pro
   if (outer) {
     const hit = firstSpendHit()
     if (hit) throw hit
-    return fn({ ...ctx, signal: outer.signal })
+    return fn({ ...inItem(ctx), signal: outer.signal })
   }
   if (ctx.budgetUsd !== undefined && !ctx.runId && !currentSpendScopes().some(s => s.scope === 'run')) {
     return withSpend(spendScope({ scope: 'run', capUsd: ctx.budgetUsd }), () => guarded(ctx, fn, opts))
   }
+  // After the budget branch: the run comes from the item scope only now (see inItem).
+  ctx = inItem(ctx)
   if (await pauseCheck()) throw new CapReached('paused', PAUSED_MESSAGE)
   const hit = firstSpendHit()
   if (hit) throw hit

@@ -1,5 +1,6 @@
 import { db } from '@/lib/db'
-import { marketingRuns } from '@/lib/engine/runs'
+import { marketingRuns, seatRuns } from '@/lib/engine/runs'
+import { recoverItems } from '@/lib/company/work'
 import { nowIso } from '@/lib/utils/clock'
 
 /**
@@ -37,18 +38,22 @@ export async function recoverInterruptedRuns() {
  */
 export async function recoverInterruptedWork() {
   const now = nowIso()
-  const [nights, tasks, directives, posts] = await Promise.all([
+  const [nights, tasks, runs, directives, posts] = await Promise.all([
     db().from('nights').update({ status: 'failed', error_message: 'Interrupted — MarkOS stopped during the night shift.', finished_at: now })
       .eq('status', 'running').select('id'),
-    db().from('tasks').update({ status: 'queued', started_at: null }).eq('status', 'running').select('id'),
-    db().from('directives').update({ status: 'failed', error_message: 'Interrupted — MarkOS stopped while routing this. Send it again.' })
+    // Running or in its clean-up step: back in the queue (lib/company/work.ts writes the status).
+    recoverItems().then(n => ({ data: Array.from({ length: n }), error: null }), (err: Error) => ({ data: null, error: err })),
+    // Each of those tasks' seat runs (and any other seat run cut off) is marked failed.
+    seatRuns(db().from('agent_runs').update({ status: 'failed', error_message: 'Interrupted — MarkOS stopped while this ran.', completed_at: now, updated_at: now })
+      .eq('status', 'running')).select('id'),
+    db().from('directives').update({ status: 'failed', error_message: 'MarkOS restarted before this was passed on. Send it again.' })
       .eq('status', 'routing').select('id'),
     // A post cut off mid-send may or may not have gone out. Never retry it
     // automatically (it could post twice): back to draft for the founder to check.
     db().from('content_items').update({ status: 'draft', rejected_reason: 'MarkOS stopped while posting this — check whether it went out before approving it again.' })
       .eq('status', 'posting').select('id'),
   ])
-  for (const [what, res] of [['night shift(s)', nights], ['task(s)', tasks], ['instruction(s)', directives], ['interrupted post(s)', posts]] as const) {
+  for (const [what, res] of [['night shift(s)', nights], ['task(s)', tasks], ['seat run(s)', runs], ['instruction(s)', directives], ['interrupted post(s)', posts]] as const) {
     if (res.error) console.error(`[markos] could not recover ${what}:`, res.error.message)
     else if (res.data?.length) console.warn(`[markos] recovered ${res.data.length} interrupted ${what}`)
   }

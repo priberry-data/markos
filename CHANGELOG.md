@@ -2,6 +2,18 @@
 
 ## Unreleased: a calmer app, one place to look
 
+- **Ask in plain words.** Your Chief of Staff passes it to the person who owns it, asks one
+  question when it's unclear, or tells you no one on the team can do it.
+- **Every ask ends Done, Needs you, or Couldn't do it.** Needs you and Couldn't do it say why.
+- **Follow up in the same thread and it goes back to whoever did the last part, or MarkOS asks
+  which one when several did.** Asks shows one row per thread, and each thread reads top to
+  bottom.
+- **Before you send, the Ask bar shows about how many AI calls an ask usually takes.**
+- **Ask what MarkOS knows**, like "what did the AI cost this week?", and it answers from its own
+  records, without waking the team.
+- **Text you paste or drop into the Ask bar is marked**, however short: work built from it runs
+  without your files, web search or private numbers, and the thread says so. To give the team
+  those, rewrite it in your own words.
 - **Four places instead of eight:** Today, Asks, Team and Settings, plus Products once you have a
   second product. Pause and Away sit at the foot of the sidebar; on a narrow window everything
   moves to one bar on top.
@@ -9,7 +21,7 @@
   `/` jumps to it from anywhere. It makes no AI call while you type (the old box did, to light up
   the team). "See it in Asks" opens what you just asked.
 - **Asks** lists everything you asked for with one status word, and each ask shows the work it
-  became, any question for you, and "Follow up with" the seat that did it.
+  became and any question for you.
 - **Review** is now where drafts wait (it was "Approvals"). The weekly review moved to
   Team › CMO › Weekly review, so an old `/review` bookmark now opens drafts.
 - **Each seat keeps its own views as tabs** under Team: `/team/cmo/strategy`,

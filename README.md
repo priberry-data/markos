@@ -229,12 +229,16 @@ them: set a spending limit with that provider.
 ## Finding your way
 
 MarkOS has four places, in the sidebar (a bar along the top on a phone-sized window), and the
-Ask bar on top of every screen. Press `/` anywhere to jump to it; Enter sends.
+Ask bar on top of every screen. Press `/` anywhere to jump to it; Enter sends. Ask in plain
+words: your Chief of Staff passes it to the person who owns it, asks one question when it's
+unclear, or tells you no one on the team can do it. Ask what MarkOS knows, like "what did the
+AI cost this week?", and it answers from its own records, without waking the team. Before you
+send, the Ask bar shows about how many AI calls an ask usually takes.
 
 | | What it answers |
 |---|---|
 | **Today** | What needs me? Everything waiting for you, most important first, then the morning brief. **Review** (from Today) shows every draft post and outreach message exactly as it will go out; nothing goes out until you approve it. |
-| **Asks** | What did I ask for, and how far did it get? Each ask with one status word: Working, Needs you, Done or Couldn't do it, and the work it became. |
+| **Asks** | What did I ask for, and how far did it get? Each ask is a thread you read top to bottom: how your Chief of Staff read it, who took each part, and what came back. Every ask ends Done, Needs you, or Couldn't do it. Needs you and Couldn't do it say why. Follow up in the same thread and it goes back to whoever did the last part, or MarkOS asks which one when several did. |
 | **Team** | Who does what? Each seat has a desk, and the seats that own views keep them as tabs: Marketing's research, strategy, content, images, search, communities and creators, and weekly review; Sales' pipeline; the Customer team's customers; QA's quality; the CFO's fundraising. The Team room and Calendar are linked from here for now. |
 | **Settings** | Your AI, the night shift, connections and limits. Goals live under Settings too. |
 
@@ -242,7 +246,7 @@ With a second product, **Products** joins the sidebar. Pause and Away sit at the
 sidebar. Old addresses (`/brief`, `/inbox`, `/approvals`, `/strategy` and the rest) still work:
 they forward to the new place.
 
-## How it keeps your machine safe
+## How MarkOS protects your machine
 
 Each line is checked by a test you can run. For the agent rows, the tests check what MarkOS asks
 Claude Code for (which tools, which deny rules) on every call; Claude Code's permission system
@@ -263,6 +267,7 @@ enforces them.
 | Database keys and the local token never appear on a command line, where any user of the computer could read them with `ps`. | `tests/utils/script-secrets.test.ts` |
 | A post goes out with the words the piece holds at the moment it is claimed, never an older copy. A post whose outcome is unclear (the connection dropped, no answer) goes back to drafts for you to check instead of being sent again, so it can't post twice. | `tests/engine/publish.test.ts` "what goes out is the claimed row, and an unsure post is never retried" |
 | A restore (`markos.mjs restore`) is all or nothing: if it fails, your data is as it was. (A Docker install's `restore-data.sh` rebuilds the empty schema first, then loads the backup all or nothing.) Posts that were approved in the backup come back as drafts to approve again, so an old approval never posts by itself. | `tests/engine/restore.test.ts` |
+| Text you paste or drop into the Ask bar is marked. Work built from it runs without your files, web search or private numbers. | `tests/company/threads.test.ts` "a pasted ask", `tests/ui/ask-paste.test.ts` |
 | Every agent prompt carries the chain of command. | `tests/engine/team.test.ts` "no agent prompt in the engine is written without it" |
 
 ## Your data
@@ -359,9 +364,8 @@ You can write in it at any time:
   room) or ask Myra for a meeting.
 - At most three answer you, and a teammate's answer never asks back, so it can't loop.
 
-**Voice and live routing.** The command box on the brief and the team room take
-dictation (Chrome speech, in eight languages: pick yours next to the mic). While you speak or type,
-the team on the side lights up: instantly from what you say, then from what you mean.
+**Voice.** The Ask bar and the team room take dictation (Chrome speech, in six languages,
+with three kinds of English: pick yours next to the mic).
 
 **Light or dark.** MarkOS starts in light mode. The sun/moon button at the top right
 switches, and your choice is remembered.
@@ -432,7 +436,7 @@ REX research ──► SAGE strategy ──► you approve / edit / ask for a re
 | **ARIA** | Reviews every draft; code checks + judgement; one targeted revision | Every run |
 | **PULSE** | Weekly review from real activity and your numbers; proposes strategy changes for you to approve | On demand |
 
-## What it guarantees
+## What the tests check
 
 - **Sourced or labelled.** A citation is kept only if the web search actually returned
   that page; anything else shows as *unverified*. A contact email is kept only if it

@@ -8,7 +8,7 @@ import { setFakeHandler } from '@/lib/llm/providers/fake'
 import { AGENT_KEYS, teamDefault } from '@/lib/llm/models'
 import { applyModelSettings } from '@/lib/engine/execs/context'
 import { ProviderError, type ProviderRequest } from '@/lib/llm/types'
-import { submitDirective } from '@/lib/engine/execs/chief-of-staff'
+import { submitAsk } from '@/lib/company/router'
 import { confirmIntake } from '@/lib/engine/execs/intake'
 import { fallbackBrief, startNight } from '@/lib/engine/execs/night'
 import { writeReport } from '@/lib/engine/execs/report'
@@ -37,11 +37,14 @@ function fakeTeam(req: ProviderRequest) {
   }
   if (keys.includes('understanding')) {
     return { text: JSON.stringify({
+      kind: 'route',
       understanding: 'Check pricing and find design partners',
+      record_question: false,
       clarify: null,
-      tasks: [
-        { exec: 'cfo', product: null, task: 'Review pricing across the portfolio', why: 'paisa', priority: 'high', due: null },
-        { exec: 'sales', product: NAME, task: 'Find design partners', why: 'partners', priority: 'normal', due: '2026-12-01' },
+      unowned: null,
+      parts: [
+        { seat: 'cfo', product: null, task: 'Review pricing across the portfolio', why: 'paisa', priority: 'high', due: null, tier: 'standard', checks: [], needs: [] },
+        { seat: 'sales', product: NAME, task: 'Find design partners', why: 'partners', priority: 'normal', due: '2026-12-01', tier: 'standard', checks: ['Names real companies'], needs: ['web'] },
       ],
     }) }
   }
@@ -149,7 +152,7 @@ beforeEach(() => {
 
 describe('the Chief of Staff routes an instruction', () => {
   it('splits it by meaning and the execs do the work', async () => {
-    const id = await submitDirective('TEST: paisa kahan ja raha hai, and get us design partners')
+    const id = await submitAsk({ text: 'TEST: paisa kahan ja raha hai, and get us design partners', origin: 'founder' })
     const d = await waitFor(async () => {
       const { data } = await db().from('directives').select('*').eq('id', id).single()
       return data?.status !== 'routing' ? data : null

@@ -9,6 +9,9 @@ import { setModelOverrides } from '@/lib/llm/models'
 import { listOllamaModels, ollama, sizeFor } from '@/lib/llm/providers/ollama'
 import { listCompatModels, openaiCompat } from '@/lib/llm/providers/openai-compat'
 import { ProviderError } from '@/lib/llm/types'
+import { InvalidOutputError } from '@/lib/llm'
+import { RouterSchema, type RouterOutput } from '@/lib/engine/schemas'
+import { askBlock, routerSystem } from '@/lib/company/router'
 
 // A real model, not a stub: runs only where MARKOS_LIVE_OLLAMA names a model
 // that Ollama has pulled (the local-ai job in CI does this with a small one).
@@ -138,4 +141,39 @@ describe.skipIf(!model)('a real local model', () => {
     })
     expect(data.headline.length).toBeGreaterThan(0)
   }, 300_000)
+
+  // Slice 3a-3: the routing call only, 3 asks, no task run. A 0.5B model won't route well, so this
+  // never checks accuracy: each case passes when the answer parses as RouterSchema (after
+  // repair) or the call ends cleanly with a reason. Each case has its own time limit, under the
+  // 60-second testTimeout.
+  const REG = [
+    { seat: 'cmo', owns: ['marketing', 'posts', 'launches'], capabilities: ['web'] },
+    { seat: 'sales', owns: ['prospects', 'design partners', 'follow-ups'], capabilities: ['web'] },
+    { seat: 'cfo', owns: ['pricing', 'money'], capabilities: ['web', 'files'] },
+    { seat: 'cto', owns: ['code', 'architecture'], capabilities: ['files'] },
+    { seat: 'data', owns: ['users', 'metrics'], capabilities: ['sql'] },
+    { seat: 'chief_of_staff', owns: ['what we spent'], capabilities: ['records'] },
+  ]
+  for (const ask of ['Write a launch post for the notes app', 'Fix the Stripe webhook', 'How much did we spend this week?']) {
+    it(`routes "${ask}" into the router's shape, or fails cleanly`, async () => {
+      writeConnections({ ollama: { baseUrl: base } })
+      setModelOverrides({ _default: `ollama:${model}` })
+      // Its own limit, under the test's: a slow answer ends as a clean stop, not a timed-out test.
+      const signal = AbortSignal.timeout(45_000)
+      try {
+        const { data } = await generateObject<RouterOutput>({ agent: 'chief_of_staff', signal }, {
+          system: routerSystem(REG, ['cmo', 'sales', 'cfo', 'cto', 'data']),
+          prompt: `PRODUCTS:\n- Example Notes: a notes app\n\n${askBlock({ text: ask, tainted: false, pasted: [], target_exec: null }, '2026-12-14')}`,
+          schema: RouterSchema,
+          purpose: 'route',
+          maxOutputTokens: 800,
+        })
+        expect(RouterSchema.safeParse(data).success).toBe(true)
+      } catch (err) {
+        // Ending cleanly: a provider or shape error with a reason, never a crash or a hang.
+        expect(signal.aborted || err instanceof InvalidOutputError || err instanceof ProviderError, String(err)).toBe(true)
+        expect((err as Error).message.length).toBeGreaterThan(0)
+      }
+    }, 55_000)
+  }
 })

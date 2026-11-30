@@ -4,7 +4,7 @@
 //   2. With one product (inserted through the database's REST API with the keys the install
 //      wrote to .env.local), / shows only week-one regions (data-surface, lib/ui/surfaces.ts).
 //   3. Every old page redirects as lib/ui/route-map.json says.
-//   4. The product is deleted again, whatever happened.
+//   4. The product, and the one ask it adds to check a thread page, are deleted again, whatever happened.
 //
 // It writes to the database it's pointed at, so it refuses to run outside CI unless you pass
 // --yes and point it at a throwaway install (MARKOS_CHECK_URL, required outside CI and never
@@ -119,6 +119,25 @@ async function main() {
         else if (at.some((v, i) => i > 0 && v < at[i - 1])) fail('/settings shows its sections out of order')
       }
       ok(`${p} answers 200`)
+    }
+
+    // One ask's thread page (Slice 3a-5): it renders, oldest first, with the Reply under it.
+    {
+      const made = await rest('/directives', { method: 'POST', body: JSON.stringify({ text: 'CI check ask', origin: 'founder', status: 'answered', answer: 'CI check answer', routing: { understanding: 'CI check understood' } }) })
+      if (!made.ok) fail(`Could not add the test ask: ${made.status}`)
+      else {
+        const [ask] = await made.json()
+        try {
+          const r = await page(`/asks/${ask.id}`)
+          const h = await r.text()
+          if (r.status !== 200) fail(`/asks/<id> answered ${r.status}`)
+          else if (!h.includes('CI check ask') || !h.includes('CI check answer') || !/in this thread/.test(h)) fail('/asks/<id> is missing the ask, its answer or the Reply')
+          else ok('/asks/<id> shows the thread and its Reply')
+        } finally {
+          const del = await rest(`/directives?id=eq.${ask.id}`, { method: 'DELETE' })
+          if (!del.ok) fail(`Could not delete the test ask: ${del.status}`)
+        }
+      }
     }
 
     // With one product, its settings live in Settings (design §9): /products hands over to them.

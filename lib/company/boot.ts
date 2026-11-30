@@ -70,6 +70,14 @@ export async function safetySweep(now: Date): Promise<SafetyReport> {
 
 /** Runs once at startup, after run recovery and before the publisher starts. */
 export async function bootSafety(now: Date): Promise<SafetyReport> {
+  // Any seed seat an old database or a restore lacks comes back (markos_ensure_seats).
+  try {
+    const { ensureSeats } = await import('./seats')
+    const added = await ensureSeats()
+    if (added) console.warn(`[markos] boot: added ${added} missing seat(s)`)
+  } catch (err) {
+    console.error('[markos] boot: could not check the seats:', (err as Error).message)
+  }
   const report = await safetySweep(now)
   if (report.expired || report.heldForAway || report.heldForRestore) {
     console.warn(`[markos] boot safety: ${report.expired} approval(s) expired, ${report.heldForAway} held for Away, ${report.heldForRestore} held after a restore`)

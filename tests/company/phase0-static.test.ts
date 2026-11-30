@@ -76,7 +76,7 @@ describe('the clock', () => {
 
 describe('agent_runs queries say which runs they mean', () => {
   // A query that reads runs by product or status must filter out seat runs
-  // (marketingRuns() or a run_type condition). Reads by id and inserts are fine.
+  // (marketingRuns(), seatRuns() or a run_type condition). Reads by id and inserts are fine.
   it('no unmarked from(agent_runs) chain', () => {
     const offenders: string[] = []
     for (const f of sourceFiles('lib', 'app', 'components')) {
@@ -85,7 +85,7 @@ describe('agent_runs queries say which runs they mean', () => {
       let i = src.indexOf("from('agent_runs')")
       while (i >= 0) {
         const chain = src.slice(Math.max(0, i - 40), i + 400).split(/\n\s*\n|;\n|\)\n\s*(?:const|let|if|for|return|await)\b/)[0]
-        const ok = /marketingRuns\(/.test(src.slice(Math.max(0, i - 40), i)) || /\.eq\('id'|\.insert\(|\.(?:not|neq|eq|in)\('run_type'/.test(chain)
+        const ok = /(?:marketingRuns|seatRuns)\(/.test(src.slice(Math.max(0, i - 40), i)) || /\.eq\('id'|\.insert\(|\.(?:not|neq|eq|in)\('run_type'/.test(chain)
         if (!ok) offenders.push(`${rel(f)}:${src.slice(0, i).split('\n').length}`)
         i = src.indexOf("from('agent_runs')", i + 1)
       }

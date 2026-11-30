@@ -1,5 +1,5 @@
 import { db } from '@/lib/db'
-import type { MorningBrief } from '../schemas'
+import { openDecisions, type DecisionRow } from '@/lib/company/decisions'
 import { settingsHref } from '@/lib/ui/settings'
 import { askHref, hrefFor, nightHref } from '@/lib/ui/route-map'
 import { hideSecrets } from '@/lib/company/secret-scan'
@@ -11,7 +11,7 @@ import { nowMs } from '@/lib/utils/clock'
 
 export interface InboxItem {
   key: string
-  kind: 'goals' | 'decision' | 'clarify' | 'warning' | 'profile' | 'strategy' | 'posts' | 'outreach' | 'pitches' | 'customer_emails' | 'todo' | 'bug' | 'setup'
+  kind: 'goals' | 'decision' | 'clarify' | 'question' | 'warning' | 'profile' | 'strategy' | 'posts' | 'outreach' | 'pitches' | 'customer_emails' | 'todo' | 'bug' | 'setup'
   title: string
   detail: string
   product: { id: string; name: string } | null
@@ -22,6 +22,26 @@ export interface InboxItem {
   recommendation?: string
   /** An ask waiting for your answer: its id, so the Ask bar can answer it. */
   directiveId?: string
+  /** Decisions (brief, clarify, question): the row, and a clarify's answers as buttons. */
+  decisionId?: string
+  options?: string[]
+  /** Built from a customer's words or pasted text: no one-click answer, only "write it in your words". */
+  tainted?: boolean
+  /** One of the (at most) 3 decisions shown at the top; the rest wait under "(n) more waiting". */
+  top?: boolean
+}
+
+/** Decisions shown at the top of Needs you; the rest wait under "(n) more waiting". */
+export const TOP_DECISIONS = 3
+
+/** A decision's key in Needs you: `decision:<decision id>`. */
+export function decisionKey(decisionId: string): string {
+  return `decision:${decisionId}`
+}
+
+/** The order decisions sit in: one-way doors first, then the oldest. */
+export function rankDecisions<T extends Pick<DecisionRow, 'door' | 'created_at'>>(rows: T[]): T[] {
+  return [...rows].sort((a, b) => (a.door === b.door ? Date.parse(a.created_at) - Date.parse(b.created_at) : a.door === 'one_way' ? -1 : 1))
 }
 
 /** The warnings that show in Needs you until you press Got it (they used to sit in the bell). */
@@ -38,22 +58,19 @@ function localHref(url: unknown): string | null {
   return typeof url === 'string' && /^\/(?!\/)/.test(url) ? url : null
 }
 
-/** A brief decision's key in Needs you: `decision:<night id>:<index>`. */
-export function decisionKey(nightId: string, index: number): string {
-  return `decision:${nightId}:${index}`
-}
-
 export async function inboxItems(): Promise<InboxItem[]> {
   const supabase = db()
-  const [{ data: products }, { data: night }, { data: brains }, { data: drafts }, { data: outreach }, { data: pitches }, { data: custs }, { data: todos }, { data: bugs }] = await Promise.all([
+  const [{ data: products }, decisions, { data: brains }, { data: drafts }, { data: outreach }, { data: pitches }, { data: custs }, { data: todos }, { data: bugs }] = await Promise.all([
     supabase.from('products').select('id, name, intake_status').eq('status', 'active').order('created_at'),
-    supabase.from('nights').select('id, brief').not('brief', 'is', null).order('started_at', { ascending: false }).limit(1).maybeSingle(),
+    openDecisions(),
     supabase.from('product_brains').select('product_id, strategy_status'),
     supabase.from('content_items').select('product_id').eq('status', 'draft'),
     supabase.from('outreach_targets').select('product_id').eq('status', 'identified'),
     supabase.from('pipeline').select('product_id').eq('stage', 'identified').not('pitch_body', 'is', null),
     supabase.from('customers').select('product_id').not('draft_body', 'is', null),
-    supabase.from('tasks').select('id, task, due, product_id').eq('exec', 'founder').eq('status', 'queued').order('due', { nullsFirst: false }),
+    // A to-do you said Not now to stays hidden until its time (lib/company/work.ts snooze).
+    supabase.from('tasks').select('id, task, due, product_id').eq('exec', 'founder').eq('status', 'queued')
+      .or(`snoozed_until.is.null,snoozed_until.lte.${new Date(nowMs()).toISOString()}`).order('due', { nullsFirst: false }),
     supabase.from('issues').select('product_id').eq('status', 'open').in('severity', ['critical', 'high']),
   ])
   const ps = products ?? []
@@ -61,22 +78,20 @@ export async function inboxItems(): Promise<InboxItem[]> {
   const count = (rows: Array<{ product_id: unknown }> | null, id: string) => (rows ?? []).filter(r => r.product_id === id).length
   const items: InboxItem[] = []
 
-  const brief = night?.brief as MorningBrief | null
-  // Keyed by night and position, so what the founder did with one (needs_you_marks) sticks to it.
-  for (const [i, d] of (brief?.top_decisions ?? []).entries()) {
-    const p = d.product ? ps.find(x => x.name === d.product) : null
-    items.push({ key: decisionKey(night!.id as string, i), kind: 'decision', title: d.question, detail: `Recommended: ${d.recommendation}`, product: p ? byId.get(p.id as string)! : null, count: 1, href: nightHref(night!.id as string, 'brief'), exec: d.exec, recommendation: d.recommendation })
-  }
-  // Asks your Chief of Staff couldn't route without one answer from you.
-  const { data: unclear } = await supabase.from('directives').select('id, text, clarify').eq('status', 'needs_clarity')
-    .order('created_at', { ascending: false }).limit(10)
-  for (const d of unclear ?? []) {
-    const text = String(d.text)
-    items.push({
-      key: `clarify-${d.id}`, kind: 'clarify', title: (d.clarify as string | null) || 'Your Chief of Staff needs one answer first',
-      detail: `About your ask: “${text.length > 80 ? `${text.slice(0, 77)}…` : text}”`, product: null, count: 1,
-      href: askHref(d.id as string), directiveId: d.id as string,
-    })
+  // Decisions (lib/company/decisions.ts): the brief's (at most 3 a day), the Chief of Staff's one
+  // question before routing (its answers as buttons), and a question a finished ask left open.
+  // Their state lives in the table, so an answered one is simply not here.
+  for (const [n, d] of rankDecisions(decisions).entries()) {
+    const common = { key: decisionKey(d.id), product: null, count: 1, exec: d.seat ?? undefined, decisionId: d.id, tainted: d.tainted, top: n < TOP_DECISIONS }
+    const ask = d.directive_id ? askHref(d.directive_id) : hrefFor('asks')
+    if (d.kind === 'brief') {
+      const recommendation = (d.recommendation === null ? '' : d.options[d.recommendation] ?? '').trim()
+      items.push({ ...common, kind: 'decision', title: d.question, detail: recommendation ? `Recommended: ${recommendation}` : 'A question for you: answer it in your own words', href: d.night_id ? nightHref(d.night_id, 'brief') : hrefFor('today'), recommendation })
+    } else if (d.kind === 'clarify') {
+      items.push({ ...common, kind: 'clarify', title: d.question || 'Your Chief of Staff needs one answer first', detail: 'Pick an answer, or write your own', href: ask, directiveId: d.directive_id ?? undefined, options: d.options })
+    } else if (d.kind === 'question') {
+      items.push({ ...common, kind: 'question', title: d.question, detail: 'Your ask left this open. Answer it in your own words, or say No', href: ask, directiveId: d.directive_id ?? undefined })
+    }
   }
   // Warnings that used to sit in the bell: a post that couldn't go out (or may have), approved
   // posts that expired, a run that failed. They stay until Got it.
@@ -115,7 +130,10 @@ export async function inboxItems(): Promise<InboxItem[]> {
   // the Data seat in the last week while no product database is connected.
   const { dataConnections } = await import('./data-team')
   const unconnected = (await dataConnections()).filter(c => !c.connected)
-  if (unconnected.length === ps.length && ps.length > 0) {
+  // Not now on the card hides it until its time.
+  const { data: profile } = await supabase.from('profiles').select('setup_data_until').eq('id', 1).maybeSingle()
+  const snoozed = profile?.setup_data_until ? Date.parse(profile.setup_data_until as string) > nowMs() : false
+  if (!snoozed && unconnected.length === ps.length && ps.length > 0) {
     const { count: dataAsks } = await supabase.from('tasks').select('id', { count: 'exact', head: true })
       .eq('exec', 'data').not('directive_id', 'is', null).gte('created_at', new Date(nowMs() - DATA_ASK_DAYS * 86400_000).toISOString())
     if ((dataAsks ?? 0) > 0) {
@@ -123,6 +141,8 @@ export async function inboxItems(): Promise<InboxItem[]> {
     }
   }
 
-  const order: InboxItem['kind'][] = ['goals', 'decision', 'clarify', 'warning', 'strategy', 'todo', 'profile', 'bug', 'setup', 'pitches', 'customer_emails', 'posts', 'outreach']
-  return items.sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind))
+  const order: InboxItem['kind'][] = ['goals', 'decision', 'warning', 'strategy', 'todo', 'profile', 'bug', 'setup', 'pitches', 'customer_emails', 'posts', 'outreach']
+  // Every decision kind shares one place, so their own ranking (rankDecisions) stands.
+  const rank = (k: InboxItem['kind']) => order.indexOf(k === 'clarify' || k === 'question' ? 'decision' : k)
+  return items.sort((a, b) => rank(a.kind) - rank(b.kind))
 }

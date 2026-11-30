@@ -79,15 +79,15 @@ export interface NightBudgets { nightUsd?: number; runUsd?: number }
  * budgets: caps instead of Settings' (used by tests).
  */
 export async function startNight(trigger: 'schedule' | 'manual' = 'manual', opts: { onlyProducts?: string[]; budgets?: NightBudgets } = {}): Promise<string> {
-  const supabase = db()
-  const { data: running } = await supabase.from('nights').select('id').eq('status', 'running').maybeSingle()
-  if (running) return running.id as string
   // Decided before the row is written, so a Paused night is a small night, never a refusal that
   // leaves a row stuck at "running" (which would block every later night).
   const small = smallNightFor(await holdState(), trigger)
-  const { data, error } = await supabase.from('nights').insert({ trigger }).select('id').single()
+  // The check for a running night and the insert are one locked step in the database, so two
+  // starts at once (the schedule and Run now) make one night.
+  const { data, error } = await db().rpc('markos_start_night', { p_trigger: trigger })
   if (error) throw new Error(`Could not start the night shift: ${error.message}`)
-  const id = data.id as string
+  const { id, created } = data as { id: string; created: boolean }
+  if (!created) return id
   startJob(`night:${id}`, signal => runNight(id, signal, { ...opts, small }), { allowWhilePaused: small === 'pause' })
   return id
 }

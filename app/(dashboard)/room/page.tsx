@@ -1,5 +1,6 @@
 import { MessagesSquare } from 'lucide-react'
 import { db } from '@/lib/db'
+import { OPEN_STATUSES } from '@/lib/company/words'
 import { PageHeader, tone } from '@/components/engine/ui'
 import { Room, type RoomMessage } from '@/components/execs/room-client'
 import { PEOPLE } from '@/lib/engine/execs/people'
@@ -16,7 +17,7 @@ export default async function RoomPage({ searchParams }: { searchParams: Promise
   const supabase = db()
   const [{ data }, { data: open }] = await Promise.all([
     supabase.from('team_messages').select('*').order('created_at', { ascending: false }).limit(150),
-    supabase.from('tasks').select('exec, status').in('status', ['queued', 'running']),
+    supabase.from('tasks').select('exec, status').in('status', [...OPEN_STATUSES]),
   ])
   const goals = await listGoals()
   const { data: prods } = await supabase.from('products').select('id, name')

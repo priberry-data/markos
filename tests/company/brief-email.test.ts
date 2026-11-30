@@ -295,6 +295,35 @@ describe('the morning brief by email', () => {
     expect(await sendRow(id)).toMatchObject({ status: 'sent', resend_id: 'email-1' })
   })
 
+  it('7c. a decision with nothing recommended shows its question alone, never “Recommended: ”', () => {
+    const built = buildMorningEmail({
+      brief: brief('Headline'), nightStatus: 'completed', stoppedBecause: null, failedSteps: [],
+      draftsWaiting: 0, away: false, base: 'http://localhost:3001', marked: [], secrets: [],
+      decisions: [{ question: 'TEST question only?', recommendation: '', tainted: false }],
+    })
+    expect(built.text).toContain('- TEST question only?')
+    expect(built.text).not.toMatch(/Recommended:\s*$/m)
+    expect(built.html).not.toContain('Recommended:')
+  })
+
+  it('7b. the decisions come from the decisions table: answered and marked ones stay out', async () => {
+    await turnOn()
+    const id = await seedNight({ brief: brief('Three decisions', [['QA open?', 'RA'], ['QB answered?', 'RB'], ['QC marked?', 'RC']]) })
+    const at = new Date(nowMs()).toISOString()
+    const { error } = await db().from('decisions').insert([
+      { key: `brief:${id}:0`, kind: 'brief', night_id: id, question: 'QA open?', options: ['RA'], recommendation: 0, state: 'open', tainted: false, created_at: at },
+      { key: `brief:${id}:1`, kind: 'brief', night_id: id, question: 'QB answered?', options: ['RB'], recommendation: 0, state: 'declined', tainted: false, created_at: at },
+      { key: `brief:${id}:2`, kind: 'brief', night_id: id, question: 'QC marked?', options: ['RC'], recommendation: 0, state: 'open', tainted: true, created_at: at },
+    ])
+    if (error) throw error
+    await expect(sendMorningEmail(id)).resolves.toMatchObject({ status: 'sent' })
+    expect(sent[0].text).toContain('QA open?')
+    expect(sent[0].text).toContain('Recommended: RA')
+    expect(sent[0].text).not.toContain('QB answered?')
+    expect(sent[0].text).not.toContain('QC marked?')
+    expect(sent[0].text).not.toContain('RC')
+  })
+
   it('8. a second call for the same night sends nothing', async () => {
     await turnOn()
     const id = await seedNight()

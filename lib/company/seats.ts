@@ -1,0 +1,145 @@
+// The seats table (Slice 3a): who is on the team, which AI each seat runs as, what it owns and
+// what it can use. Server-only. Not to be confused with lib/ui/seats.ts, which keeps the screen
+// words (plain names and roles) and stays the import for UI code.
+//
+// The only app writers to `seats` are setSeatModel, setSeatStatus and clearSeatModels below,
+// and none of them inserts: the seed comes from markos_ensure_seats() in the migration
+// (tests/company/seat-writers.test.ts). A future "Add a role" needs its own founder-click
+// handler here.
+import { cache } from 'react'
+import { db } from '@/lib/db'
+import { EXEC_KEYS, type ExecKey } from '@/lib/engine/schemas'
+import { DEFAULT_KEY, allowedRef, setModelOverrides, type AgentKey } from '@/lib/llm/models'
+import { overlaps } from './registry'
+
+export type SeatStatusValue = 'active' | 'off' | 'retired'
+export const SEAT_CAPABILITIES = ['web', 'files', 'sql', 'records', 'calendar'] as const
+export type SeatCapability = (typeof SEAT_CAPABILITIES)[number]
+
+export interface Seat {
+  key: string
+  name: string
+  title: string
+  runs_as: AgentKey
+  model: string | null
+  reports_to: string
+  owns: string[]
+  capabilities: SeatCapability[]
+  level: 'L0' | 'L1' | 'L2' | 'L3'
+  status: SeatStatusValue
+  origin: 'seed' | 'founder'
+  created_at: string
+}
+
+const COLS = 'key, name, title, runs_as, model, reports_to, owns, capabilities, level, status, origin, created_at'
+
+async function readSeats(): Promise<Seat[]> {
+  const { data, error } = await db().from('seats').select(COLS).order('created_at').order('key')
+  if (error) throw new Error(`Could not read the team: ${error.message}`)
+  return (data ?? []) as Seat[]
+}
+
+/** Every seat, once per request (React's cache only holds within one server render). */
+export const listSeats = cache(readSeats)
+
+export async function activeSeats(): Promise<Seat[]> {
+  return (await listSeats()).filter(s => s.status === 'active')
+}
+
+/** The only seats a task may name: active, and an exec MarkOS can run (not the Chief of Staff). */
+export async function taskSeats(): Promise<Seat[]> {
+  return (await activeSeats()).filter(s => (EXEC_KEYS as readonly string[]).includes(s.key))
+}
+
+export function isTaskSeat(seats: Pick<Seat, 'key' | 'status'>[], key: string | null | undefined): key is ExecKey {
+  return !!key && (EXEC_KEYS as readonly string[]).includes(key) && seats.some(s => s.key === key && s.status === 'active')
+}
+
+export async function seatFor(key: string): Promise<Seat | null> {
+  return (await listSeats()).find(s => s.key === key) ?? null
+}
+
+/** The merged per-agent models: profiles.agent_models first, then each seat's own model wins. */
+export function mergeModels(profileModels: Record<string, string> | null | undefined, seats: Pick<Seat, 'runs_as' | 'model'>[]): Partial<Record<AgentKey | typeof DEFAULT_KEY, string>> {
+  const out: Record<string, string> = { ...(profileModels ?? {}) }
+  for (const s of seats) if (s.model) out[s.runs_as] = s.model
+  return out as Partial<Record<AgentKey | typeof DEFAULT_KEY, string>>
+}
+
+/**
+ * The founder's model choices, applied for the whole process: the team default and the
+ * marketing agents from profiles.agent_models, and each seat's own pick from seats.model. Every
+ * place that used to call setModelOverrides with profiles alone calls this, so no caller can
+ * wipe the seat models mid-night (tests/company/seats.test.ts checks the source).
+ */
+export async function loadModelOverrides(): Promise<void> {
+  const [{ data }, seats] = await Promise.all([
+    db().from('profiles').select('agent_models').eq('id', 1).single(),
+    readSeats(),
+  ])
+  setModelOverrides(mergeModels((data?.agent_models ?? {}) as Record<string, string>, seats))
+}
+
+/** At boot: any seed seat a restore or an old database lacks is put back. */
+export async function ensureSeats(): Promise<number> {
+  const { data, error } = await db().rpc('markos_ensure_seats')
+  if (error) throw new Error(`Could not set up the team: ${error.message}`)
+  return Number(data ?? 0)
+}
+
+/** Settings > Advanced: one seat's model (null puts it back on the team's AI). A founder click. */
+export async function setSeatModel(key: string, ref: string | null): Promise<void> {
+  if (ref !== null && !allowedRef(ref)) throw new Error('That model can’t be used here.')
+  const { data, error } = await db().from('seats').update({ model: ref }).eq('key', key).select('key')
+  if (error) throw new Error(`Could not save the model: ${error.message}`)
+  if (!data?.length) throw new Error('There is no such seat.')
+}
+
+/**
+ * Settings > Advanced's form, split: each seat's pick goes to `seats` (null = the team's AI), and
+ * only the agents that aren't seats (the marketing team, intake) stay in profiles.agent_models.
+ * Seat keys are dropped from profiles, so a seat set back to the team's AI can't fall through
+ * to an old pick left there. A pick that matches the team-wide choice (or the agent's own
+ * default when there is none) isn't stored, so switching the team's AI later moves it too.
+ */
+export function splitModelChoices(
+  body: Record<string, unknown>,
+  profileModels: Record<string, string> | null | undefined,
+  seatKeys: string[],
+  agents: Array<{ key: string; defaultRef: string }>,
+): { profile: Record<string, string>; seats: Record<string, string | null> } {
+  const team = (profileModels ?? {})[DEFAULT_KEY]
+  const profile: Record<string, string> = team ? { [DEFAULT_KEY]: team } : {}
+  const seats: Record<string, string | null> = {}
+  for (const k of seatKeys) seats[k] = null
+  for (const { key, defaultRef } of agents) {
+    const v = body[key]
+    const pick = typeof v === 'string' && allowedRef(v) && v !== (team ?? defaultRef) ? v : null
+    if (seatKeys.includes(key)) seats[key] = pick
+    else if (pick) profile[key] = pick
+  }
+  return { profile, seats }
+}
+
+/** The team-wide switch: every seat goes back to the team's AI. */
+export async function clearSeatModels(): Promise<void> {
+  const { error } = await db().from('seats').update({ model: null }).not('model', 'is', null)
+  if (error) throw new Error(`Could not reset the seats' models: ${error.message}`)
+}
+
+/**
+ * Turn a seat on, off or retire it. Turning one on re-checks its words against every other
+ * active seat and refuses a clash: two seats never own the same phrase.
+ */
+export async function setSeatStatus(key: string, status: SeatStatusValue): Promise<void> {
+  if (!['active', 'off', 'retired'].includes(status)) throw new Error('Unknown seat status.')
+  const seats = await readSeats()
+  const seat = seats.find(s => s.key === key)
+  if (!seat) throw new Error('There is no such seat.')
+  if (status === 'active') {
+    const clash = overlaps([seat, ...seats.filter(s => s.key !== key && s.status === 'active')])
+    if (clash.length) throw new Error(`Another seat already owns: ${clash.join(', ')}`)
+  }
+  const { error } = await db().from('seats').update({ status }).eq('key', key)
+  if (error) throw new Error(`Could not save the seat: ${error.message}`)
+}

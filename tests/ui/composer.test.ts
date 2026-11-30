@@ -35,5 +35,15 @@ describe('one composer', () => {
     expect(calls).toEqual(['/api/directives', '/api/needs-you'])
     expect(bar.indexOf("'/api/needs-you'")).toBeGreaterThan(bar.indexOf("'/api/directives'"))
     expect(bar).not.toMatch(/setTimeout|setInterval/)
+    // Both live inside send(): not in a paste handler, an effect, or while the price line shows.
+    const start = bar.indexOf('async function send()')
+    expect(start).toBeGreaterThan(0)
+    let depth = 0, end = -1
+    for (let i = bar.indexOf('{', start); i < bar.length; i++) {
+      if (bar[i] === '{') depth++
+      else if (bar[i] === '}' && --depth === 0) { end = i; break }
+    }
+    for (const m of bar.matchAll(/\bfetch\(/g)) expect(m.index! > start && m.index! < end).toBe(true)
+    expect(bar).not.toMatch(/\bnew\s+(EventSource|WebSocket)\b|sendBeacon|XMLHttpRequest/)
   })
 })

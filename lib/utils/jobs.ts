@@ -76,6 +76,11 @@ export function cancelAllJobs(reason = 'Paused by you'): string[] {
   return stopped
 }
 
+/** The in-flight job's promise (it settles after the job is gone from the list), or null. */
+export function jobPromise(id: string): Promise<unknown> | null {
+  return running.get(id)?.promise ?? null
+}
+
 /** Whether a job with this id is currently in flight in this process. */
 export function isJobRunning(id: string): boolean {
   return running.has(id)

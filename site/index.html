@@ -85,7 +85,7 @@ footer p{margin:6px 0}
 <div class="wrap">
 <nav>
   <a class="brand" href="/">MarkOS <span>by Priberry</span></a>
-  <div class="links"><a href="#how">How it works</a><a href="#safe">Safety</a><a href="https://github.com/priberry-data/markos">GitHub</a></div>
+  <div class="links"><a href="#how">How it works</a><a href="#safe">Protections</a><a href="https://github.com/priberry-data/markos">GitHub</a></div>
 </nav>
 
 <header class="hero">
@@ -126,7 +126,7 @@ footer p{margin:6px 0}
   <h2>A whole team, each with a job</h2>
   <p class="intro">Each exec works from real sources, carries a playbook from the best operators in its field, and says what isn't happening.</p>
   <div class="grid">
-    <div class="card"><h4>Chief of Staff</h4><p>Routes your instructions and writes the morning brief.</p></div>
+    <div class="card"><h4>Chief of Staff</h4><p>Ask in plain words. Your Chief of Staff passes it to the person who owns it, asks one question when it's unclear, or tells you no one on the team can do it. It also writes the morning brief.</p></div>
     <div class="card"><h4>CMO and marketing team</h4><p>Researches the live web, drafts a strategy you approve, writes content and reviews it before you see it.</p></div>
     <div class="card"><h4>CFO</h4><p>Pricing, unit economics and runway, from your code and the numbers you enter. Never invents revenue.</p></div>
     <div class="card"><h4>CPO and CTO</h4><p>What shipped, what to announce, where marketing over-promises, and repo risks. Repos are read only.</p></div>
@@ -136,7 +136,7 @@ footer p{margin:6px 0}
 </section>
 
 <section id="safe">
-  <h2>Safe by default</h2>
+  <h2>Careful by default</h2>
   <p class="intro">An agent that reads the web can be steered by what it reads. MarkOS is built so that a hostile page can't reach your files, your keys or your accounts. Every line but the last is checked by tests in the repo.</p>
   <div class="tablewrap"><table>
     <tr><th>Promise</th><th>Checked by</th></tr>
@@ -145,6 +145,7 @@ footer p{margin:6px 0}
     <tr><td><span class="check">✓</span>File-reading calls are denied <code>.env*</code>, <code>*.pem</code>, SSH keys and anything in a <code>.ssh</code> folder. Checked against real Claude Code on a Mac; on Windows the rules use Claude Code's documented path form, not yet checked against real Claude Code there.</td><td><code>tests/llm/claude-code.test.ts</code></td></tr>
     <tr><td><span class="check">✓</span>Any other AI gets no tool that touches your computer: text in, text out (a web search, where the AI does one, runs on the provider's servers). MarkOS reads a digest of your code for it, never <code>.env*</code>, keys, links or anything git ignores.</td><td><code>tests/engine/repo-digest.test.ts</code>, <code>tests/llm/openai-compat.test.ts</code>, <code>tests/llm/gemini.test.ts</code>, <code>tests/llm/anthropic.test.ts</code></td></tr>
     <tr><td><span class="check">✓</span>An AI that can't search the web is never asked to pretend: searches go to one that can, or the agent says so.</td><td><code>tests/llm/routing.test.ts</code></td></tr>
+    <tr><td><span class="check">✓</span>Text you paste or drop into the Ask bar is marked. Work built from it runs without your files, web search or private numbers.</td><td><code>tests/company/threads.test.ts</code></td></tr>
     <tr><td><span class="check">✓</span>The app answers only this computer. Other websites can't change anything.</td><td><code>tests/utils/local-guard.test.ts</code></td></tr>
     <tr><td><span class="check">✓</span>The database gives nothing to a request without the app's own key, and every table has Row Level Security on.</td><td><code>tests/engine/db-access.test.ts</code></td></tr>
     <tr><td><span class="check">✓</span>Nothing public happens on its own: a post goes out only after you approve it, an email to anyone else only when you press Send. The one email that comes by itself is the morning brief to your own confirmed address, if you turn it on.</td><td>The product's rules, in the README</td></tr>

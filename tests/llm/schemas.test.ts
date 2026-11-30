@@ -15,9 +15,9 @@ describe('agent schemas', () => {
   it('covers every agent', () => {
     expect(schemas.map(([n]) => n).sort()).toEqual([
       'AdsSchema', 'AgendaSchema', 'AgentReplySchema', 'ContentPlatformSchema', 'CreativeSchema', 'CustomerDraftSchema', 'CustomerSynthesisSchema',
-      'DataFindingsSchema', 'DataPlanSchema', 'DirectiveSchema', 'DistributionSchema', 'ExecReportSchema', 'GoalsDraftSchema', 'IntakeSchema', 'InvestorSchema', 'MeetingRequestSchema',
-      'MeetingTurnSchema', 'MinutesSchema', 'MorningBriefSchema', 'PRSchema', 'ProspectsSchema',
-      'ResearchSchema', 'ReviewNotesSchema', 'RoomRespondersSchema', 'RoutePreviewSchema', 'SearchSchema', 'StrategySchema', 'TaskResultSchema', 'TeammateAnswerSchema', 'WeeklyReviewSchema',
+      'DataFindingsSchema', 'DataPlanSchema', 'DistributionSchema', 'ExecReportSchema', 'GoalsDraftSchema', 'IntakeSchema', 'InvestorSchema', 'MeetingRequestSchema',
+      'MeetingTurnSchema', 'MinutesSchema', 'MorningBriefSchema', 'PRSchema', 'ProspectsSchema', 'RecordAnswerSchema',
+      'ResearchSchema', 'ReviewNotesSchema', 'RoomRespondersSchema', 'RouterSchema', 'SearchSchema', 'StrategySchema', 'TaskResultSchema', 'TeammateAnswerSchema', 'WeeklyReviewSchema',
     ])
   })
 

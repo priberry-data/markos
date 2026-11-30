@@ -13,8 +13,13 @@ import { analyse, renderAnalytics } from './analytics'
 import { EXECS, systemFor } from './roster'
 import { post } from './team-room'
 import { readPathsSafe } from '@/lib/company/read-paths'
-import { CapReached, spendScope, withSpend } from '@/lib/company/call'
+import { CapReached, spendScope, withItem, withSpend } from '@/lib/company/call'
 import { nowIso, nowMs } from '@/lib/utils/clock'
+import { OPEN_STATUSES, SupersededError, WIP_LIMIT, canDelegate, closeSeatRun, finishItem, openLoad, reviewItem, setStatus, startItem } from '@/lib/company/work'
+import { recordGap } from '@/lib/company/gaps'
+import type { TaintKind } from '@/lib/company/marks'
+
+export { WIP_LIMIT, openLoad }
 
 // A task is one piece of work for one exec — from the founder (via the Chief
 // of Staff) or handed over by another exec. Internal work runs on its own;
@@ -29,14 +34,21 @@ export interface TaskRow {
   why: string | null
   origin: string
   night_id: string | null
-  /** Came from outside (a customer): no files, no web, no private context. */
+  /** Came from outside (a customer, or text the founder pasted): no files, no web, no private context. */
   tainted?: boolean
+  taint_kind?: TaintKind | null
+  directive_id?: string | null
+  parent_id?: string | null
+  root_id?: string | null
+  /** A web search ran for this task or the one it was handed from: its hand-offs read no files. */
+  web?: boolean
 }
 
 export async function createTasks(rows: Array<{
   exec: ExecKey; productId: string | null; task: string; why?: string | null
   priority?: 'high' | 'normal' | 'low'; due?: string | null; origin?: string
-  directiveId?: string | null; nightId?: string | null; tainted?: boolean
+  directiveId?: string | null; nightId?: string | null; tainted?: boolean; taintKind?: TaintKind | null
+  parentId?: string | null; rootId?: string | null; checks?: string[]; tier?: 'quick' | 'standard' | 'deep' | null; web?: boolean
 }>): Promise<string[]> {
   if (rows.length === 0) return []
   const { data, error } = await db().from('tasks').insert(rows.map(r => ({
@@ -51,10 +63,20 @@ export async function createTasks(rows: Array<{
     night_id: r.nightId ?? null,
     // The Customer team works from pasted customer conversations: its tasks are always marked
     // (as markos_after_restore marks them after a restore).
-    tainted: (r.tainted ?? false) || originOf(r) === 'cx',
+    tainted: markedRow(r),
+    taint_kind: markedRow(r) ? (r.taintKind ?? 'customer') : null,
+    parent_id: r.parentId ?? null,
+    root_id: r.rootId ?? null,
+    checks: (r.checks ?? []).slice(0, 5),
+    tier: r.tier ?? null,
+    web: r.web ?? false,
   }))).select('id')
   if (error) throw new Error(`Could not save tasks: ${error.message}`)
   return (data ?? []).map(r => r.id as string)
+}
+
+function markedRow(r: { tainted?: boolean; origin?: string; directiveId?: string | null }): boolean {
+  return (r.tainted ?? false) || originOf(r) === 'cx'
 }
 
 /**
@@ -71,38 +93,61 @@ export function originOf(r: { origin?: string; directiveId?: string | null }): s
   return r.origin
 }
 
+/** A hand-off that wasn't passed on, and why (R7): written to the parent's outcome. */
+export interface RefusedHandoff { to: string; task: string; reason: string }
+
+/** The task a hand-off comes from: its marks travel with the work. */
+export interface HandoffParent { id: string; root_id?: string | null; tainted?: boolean | null; taint_kind?: TaintKind | null; web?: boolean | null }
+
 /**
  * Work one exec hands another. Capped, de-duplicated against open tasks, and
  * never chained: a task that was itself a handoff can't hand off again, so
- * execs can't keep each other busy all night.
+ * execs can't keep each other busy all night. Work built from outside text hands off nothing,
+ * and every child carries its parent's marks (tainted, taint_kind, web) as a second layer.
  */
 export async function queueHandoffs(
   handoffs: Array<{ to: ExecKey; task: string; why: string }>,
-  from: { from: ExecKey; productId: string | null; nightId: string | null },
-): Promise<string[]> {
-  if (handoffs.length === 0) return []
-  const { data: open } = await db().from('tasks').select('exec, task, product_id').in('status', ['queued', 'running'])
+  from: { from: ExecKey; productId: string | null; nightId: string | null; parent?: HandoffParent | null },
+): Promise<{ ids: string[]; refused: RefusedHandoff[] }> {
+  if (handoffs.length === 0) return { ids: [], refused: [] }
+  const refused: RefusedHandoff[] = []
+  const parent = from.parent ?? null
+  if (parent?.tainted) {
+    const reason = parent.taint_kind === 'pasted' ? 'from pasted text' : 'from a customer’s words'
+    return { ids: [], refused: handoffs.map(h => ({ to: h.to, task: h.task, reason })) }
+  }
+  const { data: open } = await db().from('tasks').select('exec, task, product_id').in('status', [...OPEN_STATUSES])
   const key = (exec: string, product: string | null, task: string) => `${exec}|${product ?? ''}|${task.trim().toLowerCase()}`
   const existing = new Set((open ?? []).map(t => key(t.exec as string, t.product_id as string | null, t.task as string)))
   // Myra books meetings and nothing else: other work handed to her stays with the sender.
   const routed = handoffs.map(h => (h.to === 'ea' && !isMeetingRequest(h.task) ? { ...h, to: from.from } : h))
   const load = await openLoad()
-  const fresh = routed.filter(h => h.to !== from.from && !existing.has(key(h.to, from.productId, h.task)))
-    .filter(h => {
-      // A teammate already at the limit doesn't get more; finish before starting.
-      const n = load.get(h.to) ?? 0
-      if (n >= WIP_LIMIT) return false
-      load.set(h.to, n + 1)
-      return true
-    })
-    .slice(0, 3)
+  const fresh: typeof routed = []
+  for (const h of routed) {
+    if (h.to === from.from) continue
+    if (existing.has(key(h.to, from.productId, h.task))) { refused.push({ to: h.to, task: h.task, reason: 'already open' }); continue }
+    // A teammate already at the limit doesn't get more; finish before starting.
+    const n = load.get(h.to) ?? 0
+    if (n >= WIP_LIMIT) { refused.push({ to: h.to, task: h.task, reason: `at the limit of ${WIP_LIMIT}` }); continue }
+    if (fresh.length >= 3) { refused.push({ to: h.to, task: h.task, reason: 'only 3 per task' }); continue }
+    load.set(h.to, n + 1)
+    fresh.push(h)
+  }
   const ids = await createTasks(fresh.map(h => ({
     exec: h.to, productId: from.productId, task: h.task, why: h.why, origin: from.from, nightId: from.nightId,
+    parentId: parent?.id ?? null, rootId: parent ? parent.root_id ?? parent.id : null,
+    tainted: parent?.tainted ?? false, taintKind: parent?.taint_kind ?? null, web: parent?.web ?? false,
   })))
   await Promise.all(fresh.map((h, i) => post({
     speaker: from.from, kind: 'handoff', to: [h.to], content: `${h.task} — ${h.why}`, productId: from.productId, taskId: ids[i],
   })))
-  return ids
+  return { ids, refused }
+}
+
+/** The refused hand-offs in plain words, for the parent's outcome. */
+export function refusedText(refused: RefusedHandoff[]): string | null {
+  if (!refused.length) return null
+  return `Not passed on: ${refused.map(r => `“${r.task}” to ${EXECS[r.to as ExecKey]?.title ?? r.to} (${r.reason})`).join('; ')}`
 }
 
 /**
@@ -119,7 +164,7 @@ export async function queueOwnMoves(
   const room = WIP_LIMIT - ((await openLoad()).get(exec) ?? 0)
   const doing = moves.filter(m => m.mode === 'doing_it' && m.task?.trim()).slice(0, Math.max(0, Math.min(2, room)))
   if (doing.length === 0) return []
-  const { data: open } = await db().from('tasks').select('task, product_id').eq('exec', exec).in('status', ['queued', 'running'])
+  const { data: open } = await db().from('tasks').select('task, product_id').eq('exec', exec).in('status', [...OPEN_STATUSES])
   const have = new Set((open ?? []).map(t => `${t.product_id ?? ''}|${String(t.task).trim().toLowerCase()}`))
   const fresh = doing.filter(m => !have.has(`${ctx.productId ?? ''}|${m.task!.trim().toLowerCase()}`))
   const ids = await createTasks(fresh.map(m => ({
@@ -129,18 +174,6 @@ export async function queueOwnMoves(
     speaker: exec, kind: 'move', content: `I'm taking this on: ${m.task} (why now: ${m.why_now})`, productId: ctx.productId, taskId: ids[i],
   })))
   return ids
-}
-
-/** No exec carries more than this many open tasks it gave itself or got from a teammate. */
-export const WIP_LIMIT = 3
-
-/** Open tasks per exec right now (the founder's own typed instructions never count against this). */
-export async function openLoad(): Promise<Map<string, number>> {
-  const { data } = await db().from('tasks').select('exec, origin, directive_id').in('status', ['queued', 'running'])
-    .or('origin.neq.founder,directive_id.is.null')
-  const load = new Map<string, number>()
-  for (const t of data ?? []) load.set(t.exec as string, (load.get(t.exec as string) ?? 0) + 1)
-  return load
 }
 
 /** Is this something Myra should act on — a meeting, call or time with the founder? */
@@ -155,51 +188,109 @@ export function dispatchTask(id: string) {
 
 /** budgetUsd: this task's own spend cap (the night gives every task one; see night.ts). */
 export async function executeTask(id: string, signal?: AbortSignal, opts: { budgetUsd?: number } = {}): Promise<void> {
-  const supabase = db()
-  const { data: task } = await supabase.from('tasks').select('*').eq('id', id).single()
-  if (!task || task.status !== 'queued') return
-  await supabase.from('tasks').update({ status: 'running', started_at: nowIso() }).eq('id', id)
+  // queued -> running, with a seat run opened for it (lib/company/work.ts). Null: not queued any more.
+  const started = await startItem(id)
+  if (!started) return
+  const task = started.task as unknown as TaskRow & { exec: ExecKey }
+  const { runId } = started
 
   try {
-    const result = opts.budgetUsd === undefined
-      ? await doTask(task as TaskRow, signal)
-      : await withSpend(spendScope({ scope: 'run', capUsd: opts.budgetUsd }), () => doTask(task as TaskRow, signal))
-    const { error } = await supabase.from('tasks').update({
-      status: 'done',
-      result: result.result,
-      result_summary: result.result.summary,
-      sources: result.sources,
-      finished_at: nowIso(),
-    }).eq('id', id)
-    if (error) throw new Error(`Could not save the task result: ${error.message}`)
-    await post({
-      speaker: task.exec === 'founder' ? 'system' : task.exec, kind: 'done', taskId: id, productId: task.product_id, tainted: !!task.tainted,
-      to: task.origin && task.origin !== 'founder' && task.origin !== task.exec && EXECS[task.origin as ExecKey] ? [task.origin] : [],
-      content: `Done — ${task.task}\n${result.result.summary}`,
+    // Every call in here, nested ones included, carries the seat run's id (the item scope). No
+    // budget goes on the context: the task's dollar cap stays in its spend scope.
+    // The review step: running -> in_review. A task cancelled or moved meanwhile stops here, before
+    // anything it made (drafts, pipeline rows, hand-offs) is kept.
+    const review = async () => { if (!(await reviewItem(id))) throw new SupersededError() }
+    const run = () => withItem({ taskId: id, seat: task.exec, runId }, () => doTask(task, signal, { review }))
+    const out = opts.budgetUsd === undefined
+      ? await run()
+      : await withSpend(spendScope({ scope: 'run', capUsd: opts.budgetUsd }), run)
+    const final = await finishItem(id, runId, {
+      result: out.result, sources: out.sources, cannotDo: out.result.cannot_do ?? null, outcome: out.outcome, web: out.web,
     })
+    if (final === 'cannot_do') {
+      const c = out.result.cannot_do!
+      if (c.reason === 'write_code' || c.reason === 'needs_access') {
+        await recordGap({ directiveId: await directiveOf(task), taskId: id, capability: c.reason === 'write_code' ? 'write_code' : 'other_access', why: c.detail, tainted: !!task.tainted })
+      }
+      await post({ speaker: task.exec, kind: 'failed', taskId: id, productId: task.product_id, tainted: !!task.tainted, content: `Couldn’t do “${task.task}”: ${c.detail}` })
+      return
+    }
+    if (final !== 'done') return
+    await post({
+      speaker: task.exec, kind: 'done', taskId: id, productId: task.product_id, tainted: !!task.tainted,
+      to: task.origin && task.origin !== 'founder' && task.origin !== task.exec && EXECS[task.origin as ExecKey] ? [task.origin] : [],
+      content: `Done — ${task.task}\n${out.result.summary}`,
+    })
+    // D18: the first question an untainted root you asked for left open waits for you in Needs
+    // you (at most one per ask). Never from marked work, a hand-off or a code-written line.
+    const question = (out.questions ?? []).find(q => typeof q === 'string' && q.trim())
+    if (question && task.origin === 'founder' && !task.tainted && !task.parent_id && task.directive_id) {
+      const { recordQuestion } = await import('@/lib/company/decisions')
+      await recordQuestion(task.directive_id, question, task.exec)
+        .catch(e => console.error('[markos] could not record the open question:', (e as Error).message))
+    }
   } catch (err) {
+    if (err instanceof SupersededError) {
+      // Whoever cancelled or moved it owns the row now: only the run is closed.
+      await closeSeatRun(runId, 'cancelled', err.message)
+      return
+    }
     const message = describeFailure(err).message
     // Stopped by the plan's usage limit, or by the night's cap: back in the queue, to run after
     // the reset or on the next night. Neither is the task's fault.
     const paused = (err instanceof ProviderError && err.kind === 'usage_limit') || (err instanceof CapReached && err.scope === 'night')
-    await supabase.from('tasks').update({
-      status: signal?.aborted ? 'cancelled' : paused ? 'queued' : 'failed',
-      error_message: message,
-      started_at: paused ? null : undefined,
-      finished_at: paused ? null : nowIso(),
-    }).eq('id', id)
+    const live = ['running', 'in_review'] as const
+    if (signal?.aborted) {
+      await setStatus(id, live, 'cancelled', { by: 'cancel', patch: { error_message: message, finished_at: nowIso() } })
+    } else if (paused && await setStatus(id, 'running', 'queued', { by: 'requeue', patch: { error_message: message, started_at: null, finished_at: null } })) {
+      // back in the queue
+    } else {
+      await setStatus(id, live, 'failed', { by: 'item', patch: { error_message: message, finished_at: nowIso() } })
+    }
+    await closeSeatRun(runId, signal?.aborted ? 'cancelled' : 'failed', message)
     if (!paused && !signal?.aborted) {
       await post({ speaker: task.exec, kind: 'failed', taskId: id, productId: task.product_id, tainted: !!task.tainted, content: `Couldn’t finish “${task.task}”: ${message}` })
     }
     // Let the night shift see a usage-limit stop and pause, rather than burn through the queue.
     throw err
+  } finally {
+    // The ask this belongs to gets its outcome once every part of it has finished.
+    await settleAsk(task).catch(e => console.error('[markos] could not write the ask outcome:', (e as Error).message))
   }
 }
 
-async function doTask(task: TaskRow, signal?: AbortSignal): Promise<{ result: TaskResult; sources: Source[] }> {
+/** Writes the ask's outcome when this was the last open part of it (lib/company/router.ts). */
+export async function settleAsk(task: Pick<TaskRow, 'directive_id' | 'root_id'>): Promise<void> {
+  const directiveId = await directiveOf(task as TaskRow)
+  if (!directiveId) return
+  const { synthesis } = await import('@/lib/company/router')
+  await synthesis(directiveId)
+}
+
+/** The ask a task belongs to: its own directive, else its root's (a hand-off has none of its own). */
+async function directiveOf(task: TaskRow): Promise<string | null> {
+  if (task.directive_id) return task.directive_id
+  if (!task.root_id) return null
+  const { data } = await db().from('tasks').select('directive_id').eq('id', task.root_id).maybeSingle()
+  return (data?.directive_id as string | null) ?? null
+}
+
+/** `questions`: open questions the model itself wrote (never code-written lines, never a Data task's caveats). */
+interface DoneWork { result: TaskResult; sources: Source[]; web?: boolean; outcome?: string | null; questions?: string[] }
+
+/** Said on a marked meeting request: Myra books nothing from outside text. */
+export const TAINTED_MEETING = 'This came from pasted or customer text, so Myra won’t book from it. Rewrite it in your words to book the meeting.'
+
+/** Said on a marked Data task, which runs without the product's database. */
+export const TAINTED_DATA_NOTE = 'This came from pasted or customer text, so it ran without your database. Rewrite it in your words to run the queries.'
+
+async function doTask(task: TaskRow, signal: AbortSignal | undefined, hooks: { review: () => Promise<void> }): Promise<DoneWork> {
   await applyModelSettings()
+  // A task built from outside text (a customer's words, text the founder pasted) gets no files,
+  // no web search, no private context and no database: decided first, before any branch below.
+  const tainted = !!task.tainted
   // The Data team answers with real queries against the product's own database.
-  if (task.exec === 'data' && task.product_id) {
+  if (task.exec === 'data' && task.product_id && !tainted) {
     const { analyseWithData } = await import('./data-team')
     const a = await analyseWithData(task.product_id, task.task, signal)
     const deliverable = [
@@ -208,14 +299,23 @@ async function doTask(task: TaskRow, signal?: AbortSignal): Promise<{ result: Ta
       a.data_quality.length ? `\nData quality:\n${a.data_quality.map(f => `- ${f}`).join('\n')}` : '',
       a.queries.length ? `\nQueries run (read-only):\n${a.queries.map(q => `- ${q.purpose}${q.error ? ` — failed: ${q.error}` : ''}`).join('\n')}` : '',
     ].join('\n').trim()
+    await hooks.review()
     return {
-      result: { summary: a.answer, deliverable, findings: [], content_drafts: [], pipeline_adds: [], numbers_needed: [], handoffs: [], open_questions: a.caveats },
+      result: { summary: a.answer, deliverable, findings: [], content_drafts: [], pipeline_adds: [], numbers_needed: [], handoffs: [], open_questions: a.caveats, cannot_do: null },
       sources: [],
     }
   }
 
   // The Executive Assistant's work is the calendar: a task for it is a meeting to book.
   if (task.exec === 'ea') {
+    // Never from outside text: a pasted or customer's words don't put anything on the calendar.
+    if (tainted) {
+      await hooks.review()
+      return {
+        result: { summary: '', deliverable: '', findings: [], content_drafts: [], pipeline_adds: [], numbers_needed: [], handoffs: [], open_questions: [], cannot_do: { reason: 'policy', detail: TAINTED_MEETING } },
+        sources: [],
+      }
+    }
     if (!isMeetingRequest(task.task)) {
       throw new Error('Myra only books meetings. This looks like other work — give it to the exec who owns it.')
     }
@@ -225,25 +325,27 @@ async function doTask(task: TaskRow, signal?: AbortSignal): Promise<{ result: Ta
       const joined = await addToUpcomingDecisionMeeting(task.task, task.origin)
       if (joined) {
         const summary = `Added to “${joined.title}” on ${new Date(joined.at).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })} instead of booking another meeting.`
-        return { result: { summary, deliverable: summary, findings: [], content_drafts: [], pipeline_adds: [], numbers_needed: [], handoffs: [], open_questions: [] }, sources: [] }
+        await hooks.review()
+        return { result: { summary, deliverable: summary, findings: [], content_drafts: [], pipeline_adds: [], numbers_needed: [], handoffs: [], open_questions: [], cannot_do: null }, sources: [] }
       }
     }
     const booked = await bookFromRequest(task.task, signal)
     const summary = booked
       ? `Booked for ${booked.scheduledAt.toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}. It's on your calendar.`
       : 'No free slot in your meeting windows over the next two weeks — widen them in Settings, or I can put it in the brief instead.'
+    await hooks.review()
     return {
-      result: { summary, deliverable: summary, findings: [], content_drafts: [], pipeline_adds: [], numbers_needed: [], handoffs: [], open_questions: [] },
+      result: { summary, deliverable: summary, findings: [], content_drafts: [], pipeline_adds: [], numbers_needed: [], handoffs: [], open_questions: [], cannot_do: null },
       sources: [],
     }
   }
   const profile = EXECS[task.exec]
-  // A task built from outside text (a customer's words) gets no files, no web search and no
-  // private context: one call with public product facts. The founder can rewrite it in their
-  // own words to give it the full team.
-  const tainted = !!task.tainted
+  // Marked work: one call with public product facts. The founder can rewrite it in their own
+  // words to give it the full team.
   const ctx = tainted ? await publicContext(task.product_id) : await workContext(task.product_id)
-  const readPaths = !tainted && profile.repo ? (task.exec === 'platform' ? [process.cwd()] : ctx.readPaths) : []
+  // Work handed on from a task that searched the web reads no files: text written off a web
+  // search never reaches a file run (FINAL "Changes after review" #3).
+  const readPaths = !tainted && !task.web && profile.repo ? (task.exec === 'platform' ? [process.cwd()] : ctx.readPaths) : []
   const call: CallContext = { agent: task.exec, productId: task.product_id, signal }
 
   // 1. Gather: search the web and/or read the repo, when the role allows.
@@ -323,11 +425,14 @@ ${task.why ? `(Why: ${task.why})` : ''}
 ${notes ? `## YOUR WORKING NOTES — your own research for this task, done a moment ago (you searched the web${readFiles ? ' and/or read the files' : ''} yourself)\n${notes}\n\n## SOURCES (cite only these URLs, copied exactly)\n${sourceList}` : codeBlock || noSearch ? '' : 'You have no web or repo access for this task: work from the context above and say what you would need.'}
 ${codeBlock ? `\n${codeBlock}\n` : ''}${noSearch ? `\nNO WEB SEARCH: ${searchFailed ? `the web search couldn’t run (${searchFailed})` : 'the AI this team runs on can’t search the web, and no AI that can is set up'}. Nothing here comes from the web: don’t state web facts or give URLs; list what needs checking in open_questions.\n` : ''}
 Deliver the result, writing as yourself${notes ? ': the notes are your own work, so never say you lack a tool or that "someone else" did the research' : ''}. If something genuinely needs access nobody on the team has (running code, production data, third-party dashboards), say so once and put it in open_questions for the founder.
+cannot_do: null unless you could not do the task at all. Then give the reason: write_code (it needs code written or run), needs_access (access the team lacks), no_data (the data isn't there), policy (the team should not do it) or other, and one plain line why. Still put any useful work in deliverable, such as the written fix.
 content_drafts only if the task asks for posts or emails; pipeline_adds only for sales, partner or recruiting work.${task.origin !== 'founder' ? '\nThis task was handed to you by another exec: do not hand it on again (handoffs must be empty).' : ''}`,
     schema: TaskResultSchema,
     purpose: 'task',
     tier: notes ? 'shape' : 'main',
   })
+  // The deliver call is back: the clean-up below is the item's review step (in_review).
+  await hooks.review()
 
   // 3. Code decides what's real.
   const verified = verifySources(data, known).data
@@ -339,7 +444,8 @@ content_drafts only if the task asks for posts or emails; pipeline_adds only for
       contact: p.contact && evidence.toLowerCase().includes(p.contact.toLowerCase().trim()) ? p.contact : null,
       pitch_body: p.pitch_body && findPlaceholder(p.pitch_body) ? null : p.pitch_body,
     })),
-    handoffs: task.origin === 'founder' ? verified.handoffs.slice(0, 3) : [],
+    // The one-hop rule: only an untainted root the founder asked for hands work on.
+    handoffs: canDelegate(task) ? verified.handoffs.slice(0, 3) : [],
     // Nothing silent: a search that was meant to run and couldn't is said where the founder reads
     // (the task, the team room and the morning brief all show the summary), and kept on the record.
     summary: searchFailed ? `${verified.summary} (Done without a web search, which couldn’t run: ${searchFailed})` : verified.summary,
@@ -347,11 +453,16 @@ content_drafts only if the task asks for posts or emails; pipeline_adds only for
       ? [...verified.open_questions, `Done without a web search, which couldn’t run: ${searchFailed}`]
       : verified.open_questions,
   }
-  await persist(task, result, sources)
-  return { result, sources }
+  // Work built from outside text hands nothing on, and says so: what it asked to pass on is
+  // written to its outcome as refused (queueHandoffs gives the reason for a marked parent).
+  const asked = tainted ? verified.handoffs.slice(0, 3) : []
+  const refused = await persist(task, result, sources, searched !== null, asked)
+  const outcome = [tainted && task.exec === 'data' ? TAINTED_DATA_NOTE : null, refusedText(refused)].filter(Boolean).join('\n') || null
+  // The web mark is what really happened: a grounded gather ran.
+  return { result, sources, web: searched !== null, outcome, questions: tainted ? [] : verified.open_questions }
 }
 
-async function persist(task: TaskRow, result: TaskResult, sources: Source[]) {
+async function persist(task: TaskRow, result: TaskResult, sources: Source[], web: boolean, markedAsks: TaskResult['handoffs'] = []): Promise<RefusedHandoff[]> {
   const supabase = db()
   if (task.product_id) {
     await recordSources(task.product_id, task.exec, null, sources)
@@ -383,5 +494,13 @@ async function persist(task: TaskRow, result: TaskResult, sources: Source[]) {
       if (error) throw new Error(`Could not save the pipeline: ${error.message}`)
     }
   }
-  await queueHandoffs(result.handoffs, { from: task.exec, productId: task.product_id, nightId: task.night_id })
+  const { ids, refused } = await queueHandoffs(task.tainted ? markedAsks : result.handoffs, {
+    from: task.exec, productId: task.product_id, nightId: task.night_id,
+    parent: { id: task.id, root_id: task.root_id ?? null, tainted: !!task.tainted, taint_kind: task.taint_kind ?? null, web: web || !!task.web },
+  })
+  // A hand-off from daytime work starts now, so the ask it belongs to can finish today. One
+  // from the night shift waits for the night's own queue, inside its budget.
+  // Paused in the meantime: the hand-off stays queued.
+  if (!task.night_id) for (const id of ids) { try { dispatchTask(id) } catch { /* paused */ } }
+  return refused
 }

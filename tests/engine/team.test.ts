@@ -1,16 +1,10 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { previewRoute } from '@/lib/engine/execs/route-preview'
 import { systemFor } from '@/lib/engine/execs/roster'
 import { ROLES } from '@/lib/engine/execs/roles'
 import { CHARTER } from '@/lib/engine/charter'
 import { EXEC_KEYS } from '@/lib/engine/schemas'
-
-const PRODUCTS = [
-  { id: '1', name: 'Acme Payroll' }, { id: '2', name: 'Northwind Hiring' },
-  { id: '3', name: 'Fable Notes' }, { id: '4', name: 'Tidewater Research Labs' },
-]
 
 describe('who’s the boss', () => {
   it('every exec’s instructions start with the chain of command', () => {
@@ -47,38 +41,9 @@ describe('roles', () => {
   })
 })
 
-describe('live preview while typing or speaking', () => {
-  it('lights up execs from English and Hinglish', () => {
-    const seats = (t: string) => previewRoute(t, PRODUCTS).seats.map(s => s.seat)
-    expect(seats('paisa kahan ja raha hai, check our pricing')).toContain('cfo')
-    expect(seats('signup page is broken, kaam nahi kar raha')).toContain('qa')
-    expect(seats('set up a meeting with the CFO tomorrow')).toEqual(expect.arrayContaining(['ea', 'cfo']))
-    expect(seats('find 10 design partners for the beta')).toContain('sales')
-  })
-
-  it('lights up products by their names and nicknames', () => {
-    const products = (t: string) => previewRoute(t, PRODUCTS).products.map(p => p.name)
-    expect(products('payroll runs are slow this month')).toEqual(['Acme Payroll'])
-    expect(products('northwind needs recruiters')).toEqual(['Northwind Hiring'])
-    expect(products('launch post for fable notes')).toEqual(['Fable Notes'])
-    expect(products('TRL fellowship applications')).toEqual(['Tidewater Research Labs'])
-  })
-
-  it('stays dark for nothing in particular', () => {
-    expect(previewRoute('hello', PRODUCTS).seats).toEqual([])
-  })
-})
-
-describe('no false lights', () => {
-  it('“design partners” is sales, not product design', () => {
-    const seats = previewRoute('Hiring ke liye 10 design partners chahiye', [{ id: '2', name: 'Northwind Hiring' }]).seats.map(s => s.seat)
-    expect(seats).toContain('sales')
-    expect(seats).not.toContain('cpo')
-  })
-})
-
 import { CAPABILITIES } from '@/lib/engine/execs/roles'
 import { EXECS } from '@/lib/engine/execs/roster'
+import { db } from '@/lib/db'
 
 describe('capabilities match the code', () => {
   it('every agent that searches the web or reads repos says so, and nothing claims a tool it lacks', () => {
@@ -87,6 +52,17 @@ describe('capabilities match the code', () => {
       expect(tools.includes('web'), `${k} web`).toBe(EXECS[k].web)
       expect(/\brepos?\b/.test(tools), `${k} repo`).toBe(EXECS[k].repo)
     }
+  })
+
+  it('the seats table says the same: web and files as the code runs them (Slice 3a-3)', async () => {
+    const { data } = await db().from('seats').select('key, capabilities')
+    const caps = new Map((data ?? []).map(s => [s.key as string, s.capabilities as string[]]))
+    for (const k of EXEC_KEYS) {
+      expect(caps.get(k)?.includes('web'), `${k} web`).toBe(EXECS[k].web)
+      expect(caps.get(k)?.includes('files'), `${k} files`).toBe(EXECS[k].repo)
+    }
+    expect(caps.get('data')).toContain('sql')
+    expect(caps.get('chief_of_staff')).toEqual(['records'])
   })
 })
 

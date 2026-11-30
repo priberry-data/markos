@@ -50,6 +50,9 @@ load() {
     echo "set session_replication_role = replica;"
     echo "delete from public.profiles;"
     echo "delete from public.company_controls;"
+    # Seeded by the migrations too (markos_ensure_seats); a backup from after Slice 3a carries
+    # its own seats rows, and markos_after_restore puts back any the backup lacks.
+    echo "delete from public.seats;"
     gunzip -c "$1"
     echo "set session_replication_role = origin;"
     if [ "$2" = hold ]; then

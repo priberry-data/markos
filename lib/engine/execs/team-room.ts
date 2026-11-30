@@ -7,6 +7,7 @@ import { applyModelSettings, portfolio, renderPortfolio, workContext } from './c
 import { EXECS, systemFor } from './roster'
 import { CHARTER } from '../charter'
 import { shown } from '@/lib/company/marks'
+import { OPEN_STATUSES } from '@/lib/company/words'
 import { assertNotPaused } from '@/lib/company/controls'
 
 // The team room: one group conversation between the founder and every agent.
@@ -83,12 +84,12 @@ async function myDesk(exec: ExecKey): Promise<string> {
   const supabase = db()
   const [{ data: report }, { data: tasks }] = await Promise.all([
     supabase.from('exec_reports').select('report, product_id').eq('exec', exec).order('created_at', { ascending: false }).limit(1).maybeSingle(),
-    supabase.from('tasks').select('task, status, result_summary, tainted').eq('exec', exec).in('status', ['queued', 'running', 'done'])
+    supabase.from('tasks').select('task, status, result_summary, tainted, taint_kind').eq('exec', exec).in('status', [...OPEN_STATUSES, 'done'])
       .order('created_at', { ascending: false }).limit(8),
   ])
   return [
     `Your latest report: ${report ? JSON.stringify(report.report).slice(0, 3000) : '(none yet)'}`,
-    `Your recent and open tasks:\n${(tasks ?? []).map(t => t.tainted ? `- [${t.status}] ${shown('', true)}` : `- [${t.status}] ${t.task}${t.result_summary ? ` → ${t.result_summary}` : ''}`).join('\n') || '- none'}`,
+    `Your recent and open tasks:\n${(tasks ?? []).map(t => t.tainted ? `- [${t.status}] ${shown('', true, t.taint_kind as string | null)}` : `- [${t.status}] ${t.task}${t.result_summary ? ` → ${t.result_summary}` : ''}`).join('\n') || '- none'}`,
   ].join('\n\n')
 }
 

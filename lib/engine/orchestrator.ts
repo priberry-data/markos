@@ -1,6 +1,7 @@
 import { db } from '@/lib/db'
 import { BudgetExceededError, InvalidOutputError, ProviderError, type CallContext } from '@/lib/llm'
-import { AGENTS, setModelOverrides, type AgentKey } from '@/lib/llm/models'
+import { AGENTS, type AgentKey } from '@/lib/llm/models'
+import { loadModelOverrides } from '@/lib/company/seats'
 import { cancelJob, startJob } from '@/lib/utils/jobs'
 import { adBudget, loadBrain, type Brain } from './brain'
 import { runResearch } from './agents/research'
@@ -36,9 +37,10 @@ export interface RunSettings {
   budgetUsd: number
 }
 
-async function loadSettings(): Promise<RunSettings> {
-  const { data } = await db().from('profiles').select('agent_models, run_budget_usd').eq('id', 1).single()
-  setModelOverrides((data?.agent_models ?? {}) as Partial<Record<AgentKey, string>>)
+export async function loadSettings(): Promise<RunSettings> {
+  const { data } = await db().from('profiles').select('run_budget_usd').eq('id', 1).single()
+  // Profiles and seat models together: a marketing run never wipes a seat's own model.
+  await loadModelOverrides()
   return { budgetUsd: Number(data?.run_budget_usd ?? 1) }
 }
 

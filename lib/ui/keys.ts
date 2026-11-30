@@ -32,5 +32,13 @@ export const ASK_EVENT = 'markos:ask'
  * Fills the Ask bar. `markKey`: the Needs-you item being edited (Edit on a decision); once
  * the edited ask is sent, that item is marked edited and leaves Needs you. `answers`: the id of
  * an ask waiting for your answer; what you send is that answer, and the ask is settled.
+ * `pasted: 'all'`: the text came from a customer's words or pasted text (a marked decision), so
+ * it is sent as pasted, never with your authority, until you clear the bar. `threadId`: the
+ * thread a reply goes to (the ask's own page sets it too).
  */
-export interface AskEventDetail { text?: string; exec?: string | null; markKey?: string | null; answers?: string | null }
+export interface AskEventDetail { text?: string; exec?: string | null; markKey?: string | null; answers?: string | null; pasted?: 'all'; threadId?: string | null }
+
+/** What fills the Ask bar. `tainted`: the whole text is marked as pasted (it came from outside). */
+export function askFill(detail: AskEventDetail, tainted: boolean): AskEventDetail {
+  return tainted ? { ...detail, pasted: 'all' } : detail
+}

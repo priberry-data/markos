@@ -3,22 +3,24 @@ import { GoToProduct } from '@/components/execs/go-to-product'
 import type { InboxItem } from '@/lib/engine/execs/inbox'
 import { hrefFor } from '@/lib/ui/route-map'
 import { seatLabel } from '@/lib/ui/what-happened'
-import { ClarifyActions, DecisionActions, SetupActions, TodoActions, WarningActions } from './actions'
+import { ClarifyActions, DecisionActions, QuestionActions, SetupActions, TodoActions, WarningActions } from './actions'
 
 // Needs you: one ranked list with one count (the same number as the nav badge). Up to three
-// decisions from the morning brief come first, then one row for drafts, then the rest.
+// decisions come first (one-way doors, then the oldest: lib/engine/execs/inbox.ts), with the
+// rest under "(n) more waiting", then one row for drafts, then everything else.
 
-const SHOWN_DECISIONS = 3
+const DECISION_KINDS = new Set<InboxItem['kind']>(['decision', 'clarify', 'question'])
 const DRAFT_KINDS = new Set<InboxItem['kind']>(['posts', 'outreach'])
 
 const linkCls = 'rounded font-medium text-mk-accent-soft underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-mk-accent'
 
 export function NeedsYou({ items, count }: { items: InboxItem[]; count: number }) {
-  const decisions = items.filter(i => i.kind === 'decision')
+  const decisions = items.filter(i => DECISION_KINDS.has(i.kind))
+  const top = decisions.filter(i => i.top)
+  const waiting = decisions.filter(i => !i.top)
   const drafts = items.filter(i => DRAFT_KINDS.has(i.kind))
   const draftCount = drafts.reduce((n, i) => n + i.count, 0)
-  const rest = items.filter(i => i.kind !== 'decision' && !DRAFT_KINDS.has(i.kind))
-  const more = decisions.length - SHOWN_DECISIONS
+  const rest = items.filter(i => !DECISION_KINDS.has(i.kind) && !DRAFT_KINDS.has(i.kind))
 
   return (
     <section data-surface="needs-you" aria-labelledby="needs-you-heading" className="space-y-3">
@@ -32,11 +34,12 @@ export function NeedsYou({ items, count }: { items: InboxItem[]; count: number }
         </p>
       ) : (
         <div className="space-y-3">
-          {decisions.slice(0, SHOWN_DECISIONS).map(d => <DecisionCard key={d.key} d={d} />)}
-          {more > 0 && (
-            <p className="px-1 text-sm text-mk-body">
-              {more} more waiting · <Link href={decisions[0].href} className={linkCls}>Read them in the brief</Link>
-            </p>
+          {top.map(d => <DecisionCard key={d.key} d={d} />)}
+          {waiting.length > 0 && (
+            <details className="rounded-2xl border border-mk-line bg-mk-card px-5 py-3">
+              <summary className="cursor-pointer text-sm text-mk-body">{waiting.length} more waiting</summary>
+              <div className="mt-3 space-y-3">{waiting.map(d => <DecisionCard key={d.key} d={d} />)}</div>
+            </details>
           )}
 
           {draftCount > 0 && (
@@ -68,19 +71,30 @@ export function reviewHref(drafts: Pick<InboxItem, 'kind' | 'count'>[]): string 
   return posts === 0 && drafts.some(d => d.kind === 'outreach') ? hrefFor('drafts', { tab: 'outreach' }) : hrefFor('drafts')
 }
 
+const DECISION_LABEL: Partial<Record<InboxItem['kind'], string>> = { decision: 'Decision', clarify: 'One question first', question: 'Left open' }
+
 function DecisionCard({ d }: { d: InboxItem }) {
   const who = seatLabel(d.exec)
+  const tainted = d.tainted === true
+  const actions = d.kind === 'clarify' && d.directiveId
+    ? <ClarifyActions itemKey={d.key} directiveId={d.directiveId} title={d.title} options={d.options} tainted={tainted} />
+    : d.kind === 'question'
+      ? <QuestionActions itemKey={d.key} exec={d.exec ?? null} title={d.title} directiveId={d.directiveId ?? null} tainted={tainted} />
+      : <DecisionActions itemKey={d.key} recommendation={d.recommendation ?? ''} exec={d.exec ?? null} question={d.title} tainted={tainted} />
   return (
     <article aria-label="A decision for you" className="space-y-3 rounded-2xl border border-mk-line bg-mk-card px-5 py-4">
-      <p className="text-sm text-mk-muted">Decision{who ? ` · ${who}` : ''}{d.product ? ` · ${d.product.name}` : ''}</p>
+      <p className="text-sm text-mk-muted">{DECISION_LABEL[d.kind] ?? 'Decision'}{who ? ` · ${who}` : ''}{d.product ? ` · ${d.product.name}` : ''}</p>
       <h3 className="font-medium leading-snug text-mk-text">{d.title}</h3>
       {d.recommendation && (
         <p className="rounded-xl border border-mk-accent/30 bg-mk-accent/5 px-3 py-2 text-mk-body">
           <span className="font-medium text-mk-text">Recommended:</span> {d.recommendation}
         </p>
       )}
+      {tainted && (
+        <p className="text-sm text-mk-body">This came from a customer’s words or text you pasted, so it can’t be answered with one click. Write it in your own words to send it.</p>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <DecisionActions itemKey={d.key} recommendation={d.recommendation ?? ''} exec={d.exec ?? null} question={d.title} />
+        {actions}
         <Link href={d.href} className={`${linkCls} text-sm`}>What happened</Link>
       </div>
     </article>
@@ -102,9 +116,8 @@ function Row({ i }: { i: InboxItem }) {
       </li>
     )
   }
-  // Warnings, asks waiting for your answer and setup cards: their own verbs, plus Open.
+  // Warnings and setup cards: their own verbs, plus Open.
   const verbs = i.kind === 'warning' ? <WarningActions itemKey={i.key} title={i.title} />
-    : i.kind === 'clarify' && i.directiveId ? <ClarifyActions itemKey={i.key} directiveId={i.directiveId} title={i.title} />
     : i.kind === 'setup' ? <SetupActions itemKey={i.key} title={i.title} />
     : null
   if (verbs) {

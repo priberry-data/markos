@@ -16,6 +16,12 @@ describe('one counter', () => {
     expect(hits).toEqual(['lib/ui/needs-you.ts'])
   })
 
+  it('Needs you reads no second list of what you did (needs_you_marks): each item keeps its own state', () => {
+    expect(read(files.find(f => rel(f) === 'lib/ui/needs-you.ts')!)).not.toMatch(/needs_you_marks/)
+    const hits = sourceFiles('lib', 'app', 'components').filter(f => /from\(\s*['"]needs_you_marks['"]/.test(read(f))).map(rel)
+    expect(hits).toEqual([])
+  })
+
   it('there is no notification bell', () => {
     const hits = sourceFiles('app', 'components').filter(f => /NotificationBell|notification-bell/.test(read(f))).map(rel)
     expect(hits).toEqual([])

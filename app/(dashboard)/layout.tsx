@@ -9,6 +9,7 @@ import { nightHealth, nightNeedsBanner, readNightSchedule, type NightRow } from 
 import { needsYou, needsYouCount } from '@/lib/ui/needs-you'
 import { aiStatus } from '@/lib/llm/ai-status'
 import { applyModelSettings } from '@/lib/engine/execs/context'
+import { askPrice, priceText } from '@/lib/company/price'
 import { localZone, now } from '@/lib/utils/clock'
 
 // Every page shows live data (products, drafts, the night shift): never pre-render.
@@ -33,6 +34,8 @@ export default async function DashboardLayout({ children }: { children: React.Re
   const schedule = readNightSchedule()
   const night = nightHealth({ lastNight: lastNight as NightRow | null, schedule, now: now(), tz: localZone() })
   const ai = aiStatus()
+  // The Ask bar's "about how many AI calls" line: once per request, never while typing.
+  const price = await askPrice().then(priceText).catch(() => null)
 
   return (
     <div className="min-h-screen bg-mk-bg">
@@ -44,7 +47,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
         nextShift={schedule ? `Next shift ${String(schedule.hour).padStart(2, '0')}:00` : 'The night shift isn’t scheduled'} />
       <div className="min-w-0 md:ml-56">
         <div className="sticky top-0 z-30 border-b border-mk-line bg-mk-bg/95 px-4 py-3 backdrop-blur-sm md:px-8">
-          <AskBar />
+          <AskBar price={price} />
         </div>
         <Presence initial={hold} />
         <SafetyBanners initial={hold} night={nightNeedsBanner(night) ? night : null} />

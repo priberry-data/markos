@@ -1,6 +1,7 @@
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { db } from '@/lib/db'
+import { OPEN_STATUSES } from '@/lib/company/words'
 import { AutoRefresh } from '@/components/execs/brief-client'
 import { TaskRow, type TaskView } from '@/components/shell/task-row'
 import { ReportCard } from '@/components/execs/report-card'
@@ -31,7 +32,7 @@ export default async function DeskPage({ params }: { params: Promise<{ seat: str
   const team = leads ? ROLES.filter(r => (r.group === 'teams' || r.group === 'marketing') && r.reportsTo === leads) : []
   const [{ data: products }, { data: open }, { data: done }, { data: reports }, view] = await Promise.all([
     supabase.from('products').select('id, name'),
-    supabase.from('tasks').select('*').eq('exec', seat).in('status', ['running', 'queued', 'failed']).order('created_at', { ascending: false }).limit(20),
+    supabase.from('tasks').select('*').eq('exec', seat).in('status', [...OPEN_STATUSES, 'failed', 'cannot_do']).order('created_at', { ascending: false }).limit(20),
     supabase.from('tasks').select('*').eq('exec', seat).eq('status', 'done').order('finished_at', { ascending: false }).limit(10),
     supabase.from('exec_reports').select('product_id, report, created_at').eq('exec', seat).order('created_at', { ascending: false }).limit(30),
     teamView(),

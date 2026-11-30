@@ -93,7 +93,8 @@ describe('the task row', () => {
   const base = { id: '00000000-0000-0000-0000-000000000009', exec: 'cfo', product: null, task: 'Price check', status: 'running', origin: 'cmo', result_summary: null, deliverable: 'Long notes', error_message: null }
 
   it('uses the five status words, plain names and readable sizes; moving work takes two steps', () => {
-    expect(['queued', 'running', 'done', 'failed', 'cancelled'].map(taskWord)).toEqual(['Working', 'Working', 'Done', "Couldn't do it", 'Off'])
+    // Cancelled counts as finished (lib/company/words.ts), as Asks has always read it.
+    expect(['queued', 'running', 'done', 'failed', 'cancelled', 'cannot_do', 'in_review'].map(taskWord)).toEqual(['Working', 'Working', 'Done', "Couldn't do it", 'Done', "Couldn't do it", 'Working'])
     const html = renderToStaticMarkup(createElement(TaskRow, { t: base })).replace(/<!-- -->/g, '')
     expect(html).toContain('Working')
     expect(html).toContain('Money · all products · passed on by Marketing')

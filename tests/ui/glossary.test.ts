@@ -10,10 +10,10 @@ import { read, rel, sourceFiles } from './source'
 import { problems } from './plain-words'
 import { RENDERED_ELSEWHERE } from './pages'
 
-const SCOPE_DIRS = ['components/shell', 'app/(dashboard)/asks', 'lib/ui', 'components/today', 'components/what-happened', 'app/(dashboard)/what-happened', 'components/team', 'app/(dashboard)/team/more', 'components/settings', 'app/(dashboard)/settings']
+const SCOPE_DIRS = ['components/shell', 'app/(dashboard)/asks', 'components/asks', 'lib/ui', 'components/today', 'components/what-happened', 'app/(dashboard)/what-happened', 'components/team', 'app/(dashboard)/team/more', 'components/settings', 'app/(dashboard)/settings']
 // The team pages themselves; the seat views under them moved unchanged and join later.
 // The morning brief email's template and its confirm page (Slice 2 step 5).
-const SCOPE_FILES = ['lib/engine/execs/inbox.ts', 'app/(dashboard)/team/page.tsx', 'app/(dashboard)/team/[seat]/page.tsx', 'app/(dashboard)/team/[seat]/layout.tsx', 'lib/company/brief-email.ts', 'app/brief-email/confirm/page.tsx',
+const SCOPE_FILES = ['lib/engine/execs/inbox.ts', 'app/(dashboard)/team/page.tsx', 'app/(dashboard)/team/[seat]/page.tsx', 'app/(dashboard)/team/[seat]/layout.tsx', 'lib/company/brief-email.ts', 'lib/company/price-text.ts', 'lib/company/price.ts', 'app/brief-email/confirm/page.tsx',
   // Everything the new screens render from older folders (tests/ui/pages.ts).
   ...RENDERED_ELSEWHERE]
 

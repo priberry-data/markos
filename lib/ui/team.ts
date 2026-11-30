@@ -8,7 +8,9 @@ import { AGENT_KEYS } from '@/lib/llm/models'
 import { now } from '@/lib/utils/clock'
 import type { StatusWord } from '@/components/shell/status-word'
 import { needsYou } from './needs-you'
+import { listSeats } from '@/lib/company/seats'
 import { SEAT_NAMES, isSeat } from './seats'
+import { statusWord } from '@/lib/company/words'
 
 // ── Whose work is it ──────────────────────────────────────────────────────────
 
@@ -64,6 +66,8 @@ export interface SeatWordInput {
   /** Tasks that failed in the last 24 hours. */
   failed: number
   doneToday: number
+  /** The seat's own state in the seats table, when it isn't taking work. */
+  seatState?: 'off' | 'retired' | null
 }
 
 export interface SeatWord {
@@ -74,7 +78,8 @@ export interface SeatWord {
 
 /** Off (Paused) > Needs you > Working > Couldn't do it > Done (today) > nothing to do. */
 export function seatWord(s: SeatWordInput): SeatWord {
-  if (s.paused) return { word: 'Off', detail: 'everything is paused' }
+  if (s.paused) { const w = statusWord({ status: 'paused' }); return { word: w.word, detail: w.reason } }
+  if (s.seatState) { const w = statusWord({ status: s.seatState }); return { word: w.word, detail: w.reason } }
   if (s.needs > 0) return { word: 'Needs you', detail: `${s.needs} waiting` }
   if (s.running || s.queued > 0) return { word: 'Working', detail: s.queued > 0 ? `${s.queued} queued` : null }
   if (s.failed > 0) return { word: "Couldn't do it", detail: s.failed === 1 ? 'once in the last day' : `${s.failed} times in the last day` }
@@ -97,6 +102,8 @@ export interface RosterInput {
   /** Seats with a task, a report or an AI call in the last 7 days. */
   activeThisWeek: SeatKey[]
   needs: Partial<Record<SeatKey, number>>
+  /** Names and status from the seats table; lib/ui/seats.ts fills in anything missing. */
+  seats?: Array<{ key: string; name: string; title: string; status: string }>
 }
 
 export interface SeatTile extends SeatWord {
@@ -122,6 +129,10 @@ export interface TeamView {
   bySeat: Record<SeatKey, SeatTile>
 }
 
+function seatStateOf(status: string | undefined): 'off' | 'retired' | null {
+  return status === 'off' || status === 'retired' ? status : null
+}
+
 export function rosterFrom(input: RosterInput): TeamView {
   const bySeat = {} as Record<SeatKey, SeatTile>
   for (const seat of SEATS) {
@@ -133,10 +144,13 @@ export function rosterFrom(input: RosterInput): TeamView {
       queued: st?.queued ?? 0,
       failed: input.failed[seat] ?? 0,
       doneToday: st?.doneToday ?? 0,
+      seatState: seatStateOf(input.seats?.find(r => r.key === seat)?.status),
     }
+    const row = input.seats?.find(r => r.key === seat)
+    const names = { ...SEAT_NAMES[seat], ...(row ? { name: row.name || SEAT_NAMES[seat].name, role: row.title || SEAT_NAMES[seat].role } : {}) }
     const callsToday = input.callsToday[seat] ?? 0
     const active = input.activeThisWeek.includes(seat) || w.needs > 0 || w.running || w.queued > 0 || w.failed > 0 || w.doneToday > 0 || callsToday > 0
-    bySeat[seat] = { seat, ...SEAT_NAMES[seat], ...seatWord(w), callsToday, href: `/team/${seat}`, active, running: w.running && !input.paused }
+    bySeat[seat] = { seat, ...names, ...seatWord(w), callsToday, href: `/team/${seat}`, active, running: w.running && !input.paused }
   }
   const all = SEATS.map(s => bySeat[s])
   const tiles = all.filter(t => t.seat === 'chief_of_staff' || t.active)
@@ -172,7 +186,7 @@ export async function teamView(): Promise<TeamView> {
   const nowIso = t.toISOString()
   const dayAgo = new Date(t.getTime() - DAY).toISOString()
   const weekAgo = new Date(t.getTime() - 7 * DAY).toISOString()
-  const [status, hold, items, failed, tasks, reports, callsToday, callsWeek] = await Promise.all([
+  const [status, hold, items, failed, tasks, reports, callsToday, callsWeek, seats] = await Promise.all([
     teamStatus(),
     holdState(t),
     needsYou(),
@@ -181,6 +195,7 @@ export async function teamView(): Promise<TeamView> {
     supabase.from('exec_reports').select('exec').gte('created_at', weekAgo).lte('created_at', nowIso),
     countCalls(midnight.toISOString(), nowIso),
     countCalls(weekAgo, nowIso),
+    listSeats(),
   ])
   for (const r of [failed, tasks, reports]) if (r.error) throw new Error(`Could not read the team: ${r.error.message}`)
 
@@ -205,5 +220,6 @@ export async function teamView(): Promise<TeamView> {
     callsToday,
     activeThisWeek: [...week],
     needs,
+    seats,
   })
 }

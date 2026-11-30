@@ -8,3 +8,8 @@
 export function marketingRuns<Q extends { not: (column: string, op: string, value: string) => Q }>(q: Q): Q {
   return q.not('run_type', 'like', 'seat%')
 }
+
+/** Keep only seat runs (run_type 'seat:<key>'): one per task, or per ask for the Chief of Staff. */
+export function seatRuns<Q extends { like: (column: string, pattern: string) => Q }>(q: Q): Q {
+  return q.like('run_type', 'seat:%')
+}

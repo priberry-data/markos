@@ -7,6 +7,7 @@ import { ChevronDown, ChevronRight } from 'lucide-react'
 import { EXEC_LABELS } from '@/lib/engine/execs/people'
 import { seatName } from '@/lib/ui/seats'
 import { StatusWordChip, type StatusWord } from './status-word'
+import { ITEM_STATUSES, statusWord, type ItemStatus } from '@/lib/company/words'
 
 // One piece of work, on an ask's page and on a seat's desk: what it is, who has it, the status
 // word, what came back. Moving it to someone else is two steps (Give it to… then Move), so a key
@@ -24,12 +25,9 @@ export interface TaskView {
   error_message: string | null
 }
 
-/** A task's status in the five status words. */
+/** A task's status in the five status words (lib/company/words.ts). An unknown status reads Off. */
 export function taskWord(status: string): StatusWord {
-  if (status === 'queued' || status === 'running') return 'Working'
-  if (status === 'done') return 'Done'
-  if (status === 'failed') return "Couldn't do it"
-  return 'Off'
+  return (ITEM_STATUSES as readonly string[]).includes(status) ? statusWord({ status: status as ItemStatus }).word : 'Off'
 }
 
 const focus = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-mk-accent'
@@ -73,7 +71,7 @@ export function TaskRow({ t }: { t: TaskView }) {
         <StatusWordChip word={taskWord(t.status)} />
       </div>
       <p className="text-sm text-mk-muted">
-        {who}{t.product ? ` · ${t.product}` : ' · all products'}{from ? ` · passed on by ${from}` : ''}{t.status === 'queued' ? ' · waiting its turn' : ''}
+        {who}{t.product ? ` · ${t.product}` : ' · all products'}{from ? ` · passed on by ${from}` : ''}{t.status === 'queued' ? ' · waiting its turn' : t.status === 'cancelled' ? ' · cancelled' : ''}
       </p>
       {t.result_summary && <p className="text-sm text-mk-body">{t.result_summary}</p>}
       {t.error_message && t.status !== 'done' && <p className="text-sm text-mk-bad">{t.error_message}</p>}
@@ -85,10 +83,10 @@ export function TaskRow({ t }: { t: TaskView }) {
             {open ? 'Hide the result' : 'Show the result'}
           </button>
         )}
-        {(t.status === 'failed' || t.status === 'cancelled') && (
+        {(t.status === 'failed' || t.status === 'cancelled' || t.status === 'cannot_do') && (
           <button type="button" className={`${small} border border-mk-control-line text-mk-text hover:bg-mk-line`} disabled={busy} onClick={() => run({ action: 'retry' }, 'Running it again')}>Try again</button>
         )}
-        {t.status !== 'running' && !moving && (
+        {t.status !== 'running' && t.status !== 'in_review' && t.status !== 'done' && t.status !== 'rejected' && !moving && (
           <button type="button" className={`${small} text-mk-body hover:bg-mk-line hover:text-mk-text`} disabled={busy} onClick={() => { setTo(t.exec); setMoving(true) }}>Give it to someone else</button>
         )}
       </div>

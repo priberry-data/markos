@@ -121,6 +121,11 @@ export interface MorningEmailInput {
   marked: string[]
   /** This install's own secret values. */
   secrets: string[]
+  /**
+   * The night's brief decisions still waiting, from the decisions table (lib/company/decisions.ts).
+   * When given, they replace the brief's own list; marked ones never reach the email.
+   */
+  decisions?: Array<{ question: string; recommendation: string; tainted: boolean }>
 }
 
 export interface BuiltEmail { subject: string; html: string; text: string }
@@ -135,8 +140,10 @@ export function buildMorningEmail(input: MorningEmailInput): BuiltEmail {
   const unfinished = ['partial', 'failed', 'cancelled'].includes(input.nightStatus)
   const why = one(input.stoppedBecause) || one(input.failedSteps[0]) || 'What happened has the details.'
   const failure = unfinished ? safe(`The night shift didn’t finish: ${why}`) : null
-  const decisions = (input.brief?.top_decisions ?? []).slice(0, MAX_DECISIONS)
-    .map(d => ({ question: safe(one(d?.question)), recommendation: safe(`Recommended: ${one(d?.recommendation)}`) }))
+  const source = input.decisions ? input.decisions.filter(d => !d.tainted) : (input.brief?.top_decisions ?? [])
+  const decisions = source.slice(0, MAX_DECISIONS)
+    // A question with nothing recommended shows as the question alone (never "Recommended: ").
+    .map(d => ({ question: safe(one(d?.question)), recommendation: one(d?.recommendation) ? safe(`Recommended: ${one(d?.recommendation)}`) : '' }))
     .filter(d => d.question)
   const n = Math.max(0, Math.floor(input.draftsWaiting))
   const drafts = n === 0 ? 'No drafts are waiting for you.' : `${n} draft${n === 1 ? ' is' : 's are'} waiting for your review.`
@@ -147,7 +154,7 @@ export function buildMorningEmail(input: MorningEmailInput): BuiltEmail {
     headline,
     ...(failure ? ['', failure] : []),
     ...(input.away ? ['', AWAY_LINE] : []),
-    ...(decisions.length ? ['', 'Decisions for you:', ...decisions.flatMap(d => [`- ${d.question}`, `  ${d.recommendation}`])] : []),
+    ...(decisions.length ? ['', 'Decisions for you:', ...decisions.flatMap(d => [`- ${d.question}`, ...(d.recommendation ? [`  ${d.recommendation}`] : [])])] : []),
     '',
     drafts,
     '',
@@ -165,7 +172,7 @@ export function buildMorningEmail(input: MorningEmailInput): BuiltEmail {
     ${p(headline, ' font-size: 18px; font-weight: 600;')}
     ${failure ? p(failure, ' color: #a12020;') : ''}
     ${input.away ? p(AWAY_LINE) : ''}
-    ${decisions.length ? `${p('Decisions for you:', ' font-weight: 600;')}<ul style="margin: 0 0 14px; padding-left: 20px;">${decisions.map(d => `<li style="margin: 0 0 8px; line-height: 1.6;">${escapeHtml(d.question)}<br>${escapeHtml(d.recommendation)}</li>`).join('')}</ul>` : ''}
+    ${decisions.length ? `${p('Decisions for you:', ' font-weight: 600;')}<ul style="margin: 0 0 14px; padding-left: 20px;">${decisions.map(d => `<li style="margin: 0 0 8px; line-height: 1.6;">${escapeHtml(d.question)}${d.recommendation ? `<br>${escapeHtml(d.recommendation)}` : ''}</li>`).join('')}</ul>` : ''}
     ${p(drafts)}
     <p style="margin: 0 0 14px; line-height: 1.6;">${links.map(l => `<a href="${escapeHtml(l.url)}" style="color: #3b33c4;">${escapeHtml(l.label)}</a>`).join(' · ')}</p>
     ${p(footer, ' color: #555566; font-size: 14px;')}
@@ -358,7 +365,7 @@ export async function sendMorningEmail(nightId: string): Promise<SendOutcome> {
     claimed = true
 
     const log = (Array.isArray(night.log) ? night.log : []) as Array<{ step?: string; status?: string; detail?: string }>
-    const [marked, drafts] = await Promise.all([markedTexts(), draftsWaiting()])
+    const [marked, drafts, waiting] = await Promise.all([markedTexts(), draftsWaiting(), nightDecisions(nightId)])
     const mail = buildMorningEmail({
       brief: (night.brief as MorningBrief | null) ?? null,
       nightStatus: String(night.status),
@@ -369,6 +376,7 @@ export async function sendMorningEmail(nightId: string): Promise<SendOutcome> {
       base: appBase(),
       marked,
       secrets: liveSecrets(process.env, readLocalToken()),
+      decisions: waiting ?? undefined,
     })
     // Pause pressed while the email was being put together still holds it.
     if (await isPaused()) {
@@ -390,6 +398,24 @@ export async function sendMorningEmail(nightId: string): Promise<SendOutcome> {
     console.error('[morning email]', msg)
     if (claimed) await db().from('brief_email_sends').update({ status: 'failed', error: msg }).eq('night_id', nightId).then(() => {}, () => {})
     return { status: 'failed', error: msg }
+  }
+}
+
+/**
+ * This night's brief decisions still waiting, from the decisions table. Null when the night has
+ * none recorded (an older night, or the rows couldn't be read): the brief's own list is used.
+ */
+async function nightDecisions(nightId: string): Promise<MorningEmailInput['decisions'] | null> {
+  try {
+    const { data, error } = await db().from('decisions').select('question, options, recommendation, tainted, state, created_at')
+      .eq('night_id', nightId).eq('kind', 'brief').order('created_at')
+    if (error || !data?.length) return null
+    return data.filter(d => d.state === 'open').map(d => {
+      const options = Array.isArray(d.options) ? (d.options as unknown[]).map(String) : []
+      return { question: String(d.question), recommendation: d.recommendation === null ? '' : options[d.recommendation as number] ?? '', tainted: d.tainted === true }
+    })
+  } catch {
+    return null
   }
 }
 

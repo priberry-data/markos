@@ -62,13 +62,13 @@ export function stringsIn(v: unknown, out: string[] = [], depth = 0): string[] {
 
 /**
  * Text marked as a customer's from the last LOOKBACK_DAYS days, newest first in each source:
- * marked tasks, issues, team messages and asks; the pasted conversations themselves and what
+ * marked tasks, issues, team messages, asks and decisions; the pasted conversations themselves and what
  * was made of them; the Customer team's reports; and drafted customer emails.
  */
 export async function markedTexts(): Promise<string[]> {
   const since = new Date(nowMs() - LOOKBACK_DAYS * DAY).toISOString()
   const supabase = db()
-  const [tasks, issues, messages, asks, notes, reports, customers] = await Promise.all([
+  const [tasks, issues, messages, asks, notes, reports, customers, decisions] = await Promise.all([
     supabase.from('tasks').select('task, why, result_summary').eq('tainted', true).gte('created_at', since)
       .order('created_at', { ascending: false }).limit(MARKED_ROWS),
     supabase.from('issues').select('title, evidence').eq('tainted', true).gte('updated_at', since)
@@ -83,8 +83,11 @@ export async function markedTexts(): Promise<string[]> {
       .order('created_at', { ascending: false }).limit(MARKED_ROWS),
     supabase.from('customers').select('draft_subject, draft_body').not('draft_body', 'is', null).gte('updated_at', since)
       .order('updated_at', { ascending: false }).limit(MARKED_ROWS),
+    // A marked decision's words: filled into the Ask bar, cleared and typed back, still marked.
+    supabase.from('decisions').select('question, options').eq('tainted', true).gte('created_at', since)
+      .order('created_at', { ascending: false }).limit(MARKED_ROWS),
   ])
-  for (const r of [tasks, issues, messages, asks, notes, reports, customers]) {
+  for (const r of [tasks, issues, messages, asks, notes, reports, customers, decisions]) {
     if (r.error) throw new Error(`Could not read marked text: ${r.error.message}`)
   }
   return [
@@ -95,6 +98,7 @@ export async function markedTexts(): Promise<string[]> {
     ...(notes.data ?? []).flatMap(n => [n.content, ...stringsIn(n.synthesis)]),
     ...(reports.data ?? []).flatMap(r => stringsIn(r.report)),
     ...(customers.data ?? []).flatMap(c => [c.draft_subject, c.draft_body]),
+    ...(decisions.data ?? []).flatMap(d => [d.question, ...stringsIn(d.options)]),
   ].filter((t): t is string => typeof t === 'string' && t.length > 0)
 }
 

@@ -384,6 +384,12 @@ export const TaskResultSchema = z.object({
   numbers_needed: numbersNeeded,
   handoffs,
   open_questions: z.array(z.string()).describe('Anything only the founder can answer'),
+  // Slice 3a-2: the item says it can't. A flat nullable field (sent as anyOf). Code decides
+  // whether to honour it (lib/company/work.ts honouredCannotDo); 'unowned' is the router's alone.
+  cannot_do: z.object({
+    reason: z.enum(['needs_access', 'write_code', 'policy', 'no_data', 'other']),
+    detail: z.string().describe('One plain line: why it can’t be done'),
+  }).nullable().default(null).describe('Null unless the task could not be done at all'),
 })
 export type TaskResult = z.infer<typeof TaskResultSchema>
 
@@ -397,19 +403,35 @@ export type Prospects = z.infer<typeof ProspectsSchema>
 
 // ── Chief of Staff · routing an instruction ─────────────────────────────────
 
-export const DirectiveSchema = z.object({
-  understanding: z.string().describe('The instruction restated in one plain English line'),
-  clarify: z.string().nullable().describe('A question for the founder ONLY if no sensible reading exists. Otherwise null.'),
-  tasks: z.array(z.object({
-    exec: execKey,
+// One flat object, not a discriminated union: a union becomes `oneOf`, which no provider path
+// sends. `seat` is a plain string that code checks against the active task seats, so an unknown
+// seat becomes a question for the founder, never a parse failure (lib/company/router.ts).
+export const ROUTER_NEEDS = ['web', 'files', 'sql', 'records', 'write_code', 'legal_filing', 'payments', 'calendar', 'other_access'] as const
+export const RouterSchema = z.object({
+  kind: z.enum(['route', 'clarify', 'unowned']),
+  understanding: z.string().describe('The ask restated in one plain English line'),
+  record_question: z.boolean().describe('True when MarkOS can answer it from its own records (what ran, what it cost, what is waiting)'),
+  parts: z.array(z.object({
+    seat: z.string().describe('The seat key that owns this part'),
     product: z.string().nullable().describe('Exactly one product name from PRODUCTS, or null when it is about the whole portfolio'),
-    task: z.string().describe('A concrete instruction this exec can act on alone'),
+    task: z.string().describe('A concrete instruction this seat can act on alone'),
     why: z.string().describe('Which part of the founder’s words this comes from'),
     priority: z.enum(['high', 'normal', 'low']),
     due: z.string().nullable().describe('YYYY-MM-DD if the founder implied a date; else null'),
-  })),
+    tier: z.enum(['quick', 'standard', 'deep']),
+    checks: z.array(z.string()).describe('1 to 5 plain checks that show this part is done'),
+    needs: z.array(z.enum(ROUTER_NEEDS)).describe('What this part needs to be done'),
+  })).describe('One per part of the ask. Empty unless kind is route.'),
+  clarify: z.object({ question: z.string(), options: z.array(z.string()).describe('2 or 3 short answers') }).nullable(),
+  unowned: z.object({ capability: z.string(), why: z.string() }).nullable(),
 })
-export type Directive = z.infer<typeof DirectiveSchema>
+export type RouterOutput = z.infer<typeof RouterSchema>
+
+// ── Chief of Staff · a question about MarkOS's own records ───────────────────
+
+export const RecordAnswerSchema = z.object({
+  answer: z.string().describe('The answer in at most 150 words, from the records given only'),
+})
 
 // ── Chief of Staff · the morning brief ──────────────────────────────────────
 
@@ -505,14 +527,6 @@ export const MeetingRequestSchema = z.object({
   kind: z.enum(['decision', 'one_on_one', 'staff', 'review', 'customer']),
   duration_min: z.number().describe('15, 20, 30 or 45'),
   earliest: z.string().nullable().describe('YYYY-MM-DD if the founder named a day; else null'),
-})
-
-export const RoutePreviewSchema = z.object({
-  seats: z.array(z.object({
-    seat: z.enum(EXEC_KEYS),
-    why: z.string().describe('A few words: which part of the instruction this exec would take'),
-  })).describe('Who would pick this up, most involved first. Empty if it is too vague yet.'),
-  products: z.array(z.string()).describe('Product names from PRODUCTS the instruction is about'),
 })
 
 // ═══ The team room ══════════════════════════════════════════════════════════

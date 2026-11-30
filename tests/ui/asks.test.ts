@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it } from 'vitest'
 import { db } from '@/lib/db'
-import { askState, getAsk, listAsks, plainReason, UNREADABLE } from '@/lib/ui/asks'
+import { askState, getAsk, listAsks, plainReason, resendFill, UNREADABLE } from '@/lib/ui/asks'
 
 const d = (status: string, extra: { clarify?: string | null; error_message?: string | null } = {}) =>
   ({ status, clarify: extra.clarify ?? null, error_message: extra.error_message ?? null })
@@ -25,6 +25,16 @@ describe('the status word for an ask', () => {
   for (const [name, dir, tasks, word, reason] of cases) {
     it(name, () => expect(askState(dir, tasks)).toEqual({ word, reason }))
   }
+
+  it('Slice 3a-3: nobody can do it, a part nobody can do, a task that couldn\'t, an answer from the records', () => {
+    expect(askState(d('unowned', { error_message: 'No one on the team can file legal papers yet.' }), [], ['legal_filing']))
+      .toEqual({ word: "Couldn't do it", reason: 'No one on the team can file legal papers yet.' })
+    expect(askState(d('routed'), [t('done')], ['write_code'])).toEqual({ word: "Couldn't do it", reason: 'No one on the team can write and run code yet.' })
+    expect(askState(d('routed'), [t('running')], ['write_code'])).toEqual({ word: 'Working', reason: null })
+    expect(askState(d('routed'), [t('cannot_do', 'There are no sign-ups recorded.')])).toEqual({ word: "Couldn't do it", reason: 'There are no sign-ups recorded.' })
+    expect(askState(d('routed'), [t('in_review')])).toEqual({ word: 'Working', reason: null })
+    expect(askState(d('answered'), [])).toEqual({ word: 'Done', reason: null })
+  })
 })
 
 describe('plainReason', () => {
@@ -49,8 +59,8 @@ describe('listAsks reads the asks and their work', () => {
   it('newest first, each with its tasks and status word', async () => {
     const at = (ms: number) => new Date(Date.UTC(2099, 0, 1) + ms).toISOString()
     const { data, error } = await db().from('directives').insert([
-      { text: 'TEST: older ask', status: 'routed', created_at: at(0) },
-      { text: 'TEST: newer ask', status: 'routed', target_exec: 'cmo', created_at: at(1000) },
+      { text: 'TEST: older ask', status: 'routed', origin: 'founder', created_at: at(0) },
+      { text: 'TEST: newer ask', status: 'routed', origin: 'founder', target_exec: 'cmo', created_at: at(1000) },
     ]).select('id, text')
     if (error) throw error
     const older = data!.find(r => r.text === 'TEST: older ask')!.id as string
@@ -71,6 +81,19 @@ describe('listAsks reads the asks and their work', () => {
 
     await db().from('tasks').update({ status: 'done' }).eq('directive_id', newer)
     expect((await getAsk(newer))?.state.word).toBe('Done')
+  })
+
+  it('“Send it again” keeps a marked ask’s words marked as pasted', async () => {
+    const { data, error } = await db().from('directives').insert([
+      { text: 'TEST: a pasted ask that failed', status: 'failed', origin: 'founder', tainted: true, pasted: [{ start: 0, end: 30 }] },
+      { text: 'TEST: a typed ask that failed', status: 'failed', origin: 'founder', tainted: false, pasted: [] },
+    ]).select('id, text')
+    if (error) throw error
+    ids.push(...data!.map(d => d.id as string))
+    const [marked, typed] = await Promise.all(data!.map(d => getAsk(d.id as string)))
+    expect(marked!.tainted).toBe(true)
+    expect(resendFill(marked!, 'cmo')).toEqual({ text: 'TEST: a pasted ask that failed', exec: 'cmo', pasted: 'all' })
+    expect(resendFill(typed!, null)).toEqual({ text: 'TEST: a typed ask that failed', exec: null })
   })
 
   it('finds no ask for an id that is not one', async () => {

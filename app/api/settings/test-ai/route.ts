@@ -1,9 +1,9 @@
 import { NextResponse } from 'next/server'
-import { db } from '@/lib/db'
 import { NO_SEARCH, generateText, searchModelFor } from '@/lib/company/llm'
 import { CapReached } from '@/lib/company/call'
 import { compatConnection } from '@/lib/llm/connection'
-import { AGENT_KEYS, modelFor, setModelOverrides, shapeModelFor, type AgentKey } from '@/lib/llm/models'
+import { AGENT_KEYS, modelFor, shapeModelFor } from '@/lib/llm/models'
+import { loadModelOverrides } from '@/lib/company/seats'
 import { claudeAuthStatus } from '@/lib/llm/providers/claude-code'
 import { claudeInstallHint } from '@/lib/llm/install-hint'
 import { listGeminiModels } from '@/lib/llm/providers/gemini'
@@ -26,8 +26,8 @@ import { nowMs } from '@/lib/utils/clock'
  */
 const TEST_DEADLINE_MS = 150_000
 export async function POST() {
-  const { data: profile } = await db().from('profiles').select('agent_models').eq('id', 1).single()
-  setModelOverrides((profile?.agent_models ?? {}) as Partial<Record<AgentKey, string>>)
+  // The team default, the marketing agents and every seat's own model (lib/company/seats.ts).
+  await loadModelOverrides()
 
   const searcher = searchModelFor('research')
   const refs: ModelRef[] = [...AGENT_KEYS.flatMap(k => [modelFor(k), shapeModelFor(k)]), ...(searcher ? [searcher] : [])]

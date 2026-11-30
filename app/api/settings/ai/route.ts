@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { db } from '@/lib/db'
+import { clearSeatModels } from '@/lib/company/seats'
 import { cleanBaseUrl, readConnections, writeConnections, type AiConnections } from '@/lib/llm/connection'
 import { DEFAULT_KEY, allowedRef, validModelId } from '@/lib/llm/models'
 import { isLocalUrl, presetById } from '@/lib/llm/presets'
@@ -101,4 +102,6 @@ async function setTeam(ref: string | null) {
   const models = ref ? { [DEFAULT_KEY]: ref } : {}
   const { error } = await db().from('profiles').update({ agent_models: models }).eq('id', 1)
   if (error) throw new Error(error.message)
+  // Every seat too: a seat left on its own model would stay on the old AI.
+  await clearSeatModels()
 }

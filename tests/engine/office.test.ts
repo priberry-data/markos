@@ -105,7 +105,7 @@ describe('meetings', () => {
 
   it('a task for Myra books a meeting', async () => {
     // The founder typed this (a directive), so Myra may book a new meeting for it.
-    const { data: d } = await db().from('directives').insert({ text: 'TEST: set up time with the CFO' }).select('id').single()
+    const { data: d } = await db().from('directives').insert({ text: 'TEST: set up time with the CFO', origin: 'founder' }).select('id').single()
     const [id] = await createTasks([{ exec: 'ea', productId, task: 'Set up time with the CFO about pricing', directiveId: d!.id }])
     await executeTask(id)
     const { data: t } = await db().from('tasks').select('status, result_summary').eq('id', id).single()

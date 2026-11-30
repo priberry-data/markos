@@ -12,7 +12,7 @@ beforeAll(async () => {
   const { data, error } = await db().from('products').insert({ name: 'TEST: authority', url: 'https://authority.example.test' }).select('id').single()
   if (error) throw error
   productId = data.id
-  const { data: d, error: e2 } = await db().from('directives').insert({ text: 'TEST: authority directive' }).select('id').single()
+  const { data: d, error: e2 } = await db().from('directives').insert({ text: 'TEST: authority directive', origin: 'founder' }).select('id').single()
   if (e2) throw e2
   directiveId = d.id
 })

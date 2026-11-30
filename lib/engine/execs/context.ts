@@ -1,7 +1,7 @@
 import { statSync } from 'node:fs'
 import path from 'node:path'
 import { db } from '@/lib/db'
-import { setModelOverrides, type AgentKey } from '@/lib/llm/models'
+import { loadModelOverrides } from '@/lib/company/seats'
 import type { Source } from '@/lib/llm/types'
 import { loadBrain, renderBrief, type ProductRow } from '../brain'
 import { normalizeUrl } from '../sources'
@@ -112,12 +112,12 @@ export function citationOk(value: string | null, known: Source[], readPaths: str
 
 /** What an exec finished since its last report, so reports carry real continuity. */
 export async function recentWork(exec: ExecKey, productId: string | null, since: Date): Promise<string> {
-  let q = db().from('tasks').select('task, status, result_summary, error_message, tainted')
+  let q = db().from('tasks').select('task, status, result_summary, error_message, tainted, taint_kind')
     .eq('exec', exec).gte('created_at', since.toISOString()).order('created_at').limit(20)
   q = productId ? q.eq('product_id', productId) : q.is('product_id', null)
   const { data } = await q
   if (!data?.length) return 'No tasks since the last report.'
-  return data.map(t => t.tainted ? `- [${t.status}] ${shown('', true)}` : `- [${t.status}] ${t.task}${t.result_summary ? ` → ${t.result_summary}` : ''}${t.error_message ? ` (failed: ${t.error_message})` : ''}`).join('\n')
+  return data.map(t => t.tainted ? `- [${t.status}] ${shown('', true, t.taint_kind as string | null)}` : `- [${t.status}] ${t.task}${t.result_summary ? ` → ${t.result_summary}` : ''}${t.error_message ? ` (failed: ${t.error_message})` : ''}`).join('\n')
 }
 
 export async function lastReport(exec: ExecKey, productId: string | null): Promise<{ headline: string; at: Date } | null> {
@@ -130,6 +130,6 @@ export async function lastReport(exec: ExecKey, productId: string | null): Promi
 
 /** Apply the founder's per-agent model choices from Settings before any AI work. */
 export async function applyModelSettings() {
-  const { data } = await db().from('profiles').select('agent_models').eq('id', 1).single()
-  setModelOverrides((data?.agent_models ?? {}) as Partial<Record<AgentKey, string>>)
+  // profiles.agent_models, then each seat's own model (lib/company/seats.ts).
+  await loadModelOverrides()
 }

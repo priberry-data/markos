@@ -4,12 +4,14 @@ import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
-import { ASK_EVENT, type AskEventDetail } from '@/lib/ui/keys'
+import { ASK_EVENT, askFill, type AskEventDetail } from '@/lib/ui/keys'
 import { askHref } from '@/lib/ui/route-map'
 
 // The verbs on Needs-you items. Each is one click on one item; the server reads the
-// decision back from the brief, so nothing typed here becomes an instruction except
-// through the Ask bar (Edit).
+// decision back from its row (a clarify answer is sent as its index, never its text), so
+// nothing typed here becomes an instruction except through the Ask bar (Edit). A decision built
+// from a customer's words or pasted text takes no one-click answer: its button fills the Ask bar
+// with the text marked as pasted, so sending it unchanged still runs as pasted work.
 
 const btn = 'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm transition-colors disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-mk-accent'
 const primary = cn(btn, 'bg-mk-accent-strong font-medium text-white hover:opacity-90')
@@ -21,10 +23,10 @@ type Verb = 'approve' | 'not_now' | 'no' | 'seen'
 function useAnswer(itemKey: string) {
   const router = useRouter()
   const [busy, setBusy] = useState<Verb | null>(null)
-  async function answer(verb: Verb) {
+  async function answer(verb: Verb, option?: number) {
     setBusy(verb)
     try {
-      const res = await fetch('/api/needs-you', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: itemKey, verb }) })
+      const res = await fetch('/api/needs-you', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(option === undefined ? { key: itemKey, verb } : { key: itemKey, verb, option }) })
       const json = await res.json().catch(() => ({})) as { error?: string; directiveId?: string; already?: boolean }
       if (res.status === 423) { toast.error('Paused. Resume to give the team new work.'); return }
       if (!res.ok) { toast.error(json.error ?? 'That didn’t go through. Try again.'); return }
@@ -50,15 +52,31 @@ function useAnswer(itemKey: string) {
 
 const Dot = () => <span aria-hidden="true" className="h-2 w-2 rounded-full bg-current mk-breathe" />
 
+export { askFill }
+
+function fillAskBar(detail: AskEventDetail, tainted: boolean) {
+  window.dispatchEvent(new CustomEvent<AskEventDetail>(ASK_EVENT, { detail: askFill(detail, tainted) }))
+}
+
+/** What a marked decision's button says: no one-click answer, only your own words. */
+export const WRITE_IT = 'Write it in the Ask bar'
+
 /** Approve · Edit · Not now · No, on a decision from the morning brief. */
-export function DecisionActions({ itemKey, recommendation, exec, question }: { itemKey: string; recommendation: string; exec: string | null; question: string }) {
+export function DecisionActions({ itemKey, recommendation, exec, question, tainted = false }: { itemKey: string; recommendation: string; exec: string | null; question: string; tainted?: boolean }) {
   const { busy, answer } = useAnswer(itemKey)
   // Your version keeps the question, so the seat knows what it decides (Approve sends the same framing).
-  const edit = () => window.dispatchEvent(new CustomEvent<AskEventDetail>(ASK_EVENT, { detail: { text: editAsk(question, recommendation), exec, markKey: itemKey } }))
+  const edit = () => fillAskBar({ text: editAsk(question, recommendation), exec, markKey: itemKey }, tainted)
   return (
     <div role="group" aria-label={`Your answer: ${question}`} className="flex flex-wrap items-center gap-2">
-      <button type="button" className={primary} disabled={busy !== null} onClick={() => answer('approve')}>{busy === 'approve' && <Dot />}Approve</button>
-      <button type="button" className={plain} disabled={busy !== null} onClick={edit}>Edit</button>
+      {tainted
+        ? <button type="button" className={primary} disabled={busy !== null} onClick={edit}>{WRITE_IT}</button>
+        : !recommendation.trim()
+          // Nothing recommended: there is nothing to approve, only your answer.
+          ? <button type="button" className={primary} disabled={busy !== null} onClick={edit}>Answer in the Ask bar</button>
+          : <>
+          <button type="button" className={primary} disabled={busy !== null} onClick={() => answer('approve')}>{busy === 'approve' && <Dot />}Approve</button>
+          <button type="button" className={plain} disabled={busy !== null} onClick={edit}>Edit</button>
+        </>}
       <button type="button" className={quiet} disabled={busy !== null} onClick={() => answer('not_now')}>{busy === 'not_now' && <Dot />}Not now</button>
       <button type="button" className={quiet} disabled={busy !== null} onClick={() => answer('no')}>{busy === 'no' && <Dot />}No</button>
     </div>
@@ -67,7 +85,7 @@ export function DecisionActions({ itemKey, recommendation, exec, question }: { i
 
 /** What Edit puts in the Ask bar: the question and the recommendation, ready to change. */
 export function editAsk(question: string, recommendation: string): string {
-  return `About “${question}”: ${recommendation}`
+  return recommendation.trim() ? `About “${question}”: ${recommendation}` : `About “${question}”: `
 }
 
 /** Got it, on a warning (a post that couldn't go out, approvals that expired, a failed run). */
@@ -80,14 +98,36 @@ export function WarningActions({ itemKey, title }: { itemKey: string; title: str
   )
 }
 
-/** Answer · Not now, on an ask your Chief of Staff needs one answer to. */
-export function ClarifyActions({ itemKey, directiveId, title }: { itemKey: string; directiveId: string; title: string }) {
+/**
+ * The Chief of Staff's one question before routing: its answers as buttons (each sends its
+ * index), Write your own (the Ask bar answers the ask), Not now and No. A marked question's
+ * answers fill the Ask bar marked as pasted instead of sending.
+ */
+export function ClarifyActions({ itemKey, directiveId, title, options = [], tainted = false }: { itemKey: string; directiveId: string; title: string; options?: string[]; tainted?: boolean }) {
   const { busy, answer } = useAnswer(itemKey)
-  const fill = () => window.dispatchEvent(new CustomEvent<AskEventDetail>(ASK_EVENT, { detail: { text: '', exec: null, answers: directiveId } }))
+  const fill = (text = '') => fillAskBar({ text, exec: null, answers: directiveId }, tainted && text !== '')
   return (
     <div role="group" aria-label={`Your answer: ${title}`} className="flex flex-wrap items-center gap-2">
-      <button type="button" className={plain} disabled={busy !== null} onClick={fill}>Answer</button>
+      {options.map((o, i) => (
+        <button key={i} type="button" className={i === 0 ? primary : plain} disabled={busy !== null}
+          onClick={() => (tainted ? fill(o) : answer('approve', i))}>{busy === 'approve' && <Dot />}{o}</button>
+      ))}
+      <button type="button" className={options.length ? quiet : plain} disabled={busy !== null} onClick={() => fill()}>{options.length ? 'Write your own' : 'Answer'}</button>
       <button type="button" className={quiet} disabled={busy !== null} onClick={() => answer('not_now')}>{busy === 'not_now' && <Dot />}Not now</button>
+      <button type="button" className={quiet} disabled={busy !== null} onClick={() => answer('no')}>{busy === 'no' && <Dot />}No</button>
+    </div>
+  )
+}
+
+/** A question a finished ask left open: Edit (answer it in the Ask bar, in that ask's thread), Not now, No. */
+export function QuestionActions({ itemKey, exec, title, directiveId = null, tainted = false }: { itemKey: string; exec: string | null; title: string; directiveId?: string | null; tainted?: boolean }) {
+  const { busy, answer } = useAnswer(itemKey)
+  const edit = () => fillAskBar({ text: tainted ? title : '', exec, markKey: itemKey, threadId: directiveId }, tainted)
+  return (
+    <div role="group" aria-label={`Your answer: ${title}`} className="flex flex-wrap items-center gap-2">
+      <button type="button" className={plain} disabled={busy !== null} onClick={edit}>{tainted ? WRITE_IT : 'Edit'}</button>
+      <button type="button" className={quiet} disabled={busy !== null} onClick={() => answer('not_now')}>{busy === 'not_now' && <Dot />}Not now</button>
+      <button type="button" className={quiet} disabled={busy !== null} onClick={() => answer('no')}>{busy === 'no' && <Dot />}No</button>
     </div>
   )
 }

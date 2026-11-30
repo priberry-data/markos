@@ -6,7 +6,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { db } from '@/lib/db'
 import { getActiveProduct } from '@/lib/products/active'
-import { AGENTS, AGENT_KEYS, MODEL_CHOICES, OPEN_PROVIDERS, modelFor, refToString, setModelOverrides, type AgentKey } from '@/lib/llm/models'
+import { AGENTS, AGENT_KEYS, MODEL_CHOICES, OPEN_PROVIDERS, modelFor, refToString } from '@/lib/llm/models'
+import { loadModelOverrides } from '@/lib/company/seats'
 import { aiStatus, modelLabel } from '@/lib/llm/ai-status'
 import type { AiStatus } from '@/lib/llm/presets'
 import { modelPriceUnknown } from '@/lib/company/spend'
@@ -92,7 +93,8 @@ export async function settingsView(): Promise<SettingsView> {
     dataConnections(),
     morningEmailView(),
   ])
-  setModelOverrides((profile?.agent_models ?? {}) as Partial<Record<AgentKey, string>>)
+  // Every render applies the seats' own models too, never profiles alone (lib/company/seats.ts).
+  await loadModelOverrides()
 
   const team = modelFor('chief_of_staff')
   const inUse = [team, ...AGENT_KEYS.map(k => modelFor(k))]

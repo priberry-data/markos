@@ -6,7 +6,10 @@ import { db } from '@/lib/db'
 import { setFakeHandler } from '@/lib/llm/providers/fake'
 import type { ProviderRequest } from '@/lib/llm/types'
 import { synthesiseNote } from '@/lib/engine/execs/customers'
-import { createTasks, executeTask } from '@/lib/engine/execs/tasks'
+import { TAINTED_DATA_NOTE, TAINTED_MEETING, createTasks, executeTask } from '@/lib/engine/execs/tasks'
+import { recentWork } from '@/lib/engine/execs/context'
+import { FROM_CUSTOMER, PASTED } from '@/lib/company/marks'
+import { newDirective } from './work-helpers'
 import { writeReport } from '@/lib/engine/execs/report'
 import { ProviderError } from '@/lib/llm/types'
 
@@ -57,6 +60,8 @@ beforeAll(async () => {
 afterAll(async () => {
   await db().from('team_messages').delete().gte('created_at', started).eq('product_id', productId)
   await db().from('tasks').delete().eq('product_id', productId)
+  await db().from('agent_runs').delete().eq('product_id', productId)
+  await db().from('directives').delete().like('text', 'TEST: taint%')
   await db().from('products').delete().eq('id', productId)
   rmSync(repo, { recursive: true, force: true })
 })
@@ -142,5 +147,71 @@ describe('outside text', () => {
     const { data: msgs } = await db().from('team_messages').select('kind, tainted').eq('task_id', id)
     expect(msgs!.find(m => m.kind === 'failed')?.tainted).toBe(true)
     expect(msgs!.every(m => m.tainted)).toBe(true)
+  })
+
+  it('pasted text the founder sent: a Data task runs without the database and says why', async () => {
+    const d = await newDirective(`TEST: taint count signups ${CUSTOMER}`, { tainted: true })
+    const [id] = await createTasks([{ exec: 'data', productId, task: `Count the signups ${CUSTOMER}`, directiveId: d, tainted: true, taintKind: 'pasted' }])
+    const before = seen.length
+    await executeTask(id)
+    const calls = seen.slice(before)
+    expect(calls.some(r => props(r).includes('queries'))).toBe(false)
+    for (const r of calls) {
+      expect(r.readPaths ?? []).toEqual([])
+      expect(r.grounded ?? false).toBe(false)
+    }
+    const { data } = await db().from('tasks').select('status, outcome, taint_kind').eq('id', id).single()
+    expect(data).toMatchObject({ status: 'done', taint_kind: 'pasted' })
+    expect(data!.outcome).toContain(TAINTED_DATA_NOTE)
+  })
+
+  it('a marked task the founder asked for hands nothing on, and its outcome says what was refused', async () => {
+    const d = await newDirective(`TEST: taint plan ${CUSTOMER}`, { tainted: true })
+    const [id] = await createTasks([{ exec: 'cmo', productId, task: `Plan a reply ${CUSTOMER}`, directiveId: d, tainted: true, taintKind: 'pasted' }])
+    setFakeHandler(req => (props(req).includes('deliverable')
+      ? { text: JSON.stringify({ summary: 'Planned.', deliverable: 'A plan.', findings: [], content_drafts: [], pipeline_adds: [], numbers_needed: [], open_questions: [],
+        handoffs: [{ to: 'cto', task: `Read the config ${CUSTOMER}`, why: 'x' }] }) }
+      : fake(req)))
+    try { await executeTask(id) } finally { setFakeHandler(fake) }
+    const { data: kids } = await db().from('tasks').select('id').eq('parent_id', id)
+    expect(kids).toEqual([])
+    const { data } = await db().from('tasks').select('status, outcome, result').eq('id', id).single()
+    expect(data!.status).toBe('done')
+    expect(data!.outcome).toContain('from pasted text')
+    expect((data!.result as { handoffs: unknown[] }).handoffs).toEqual([])
+  })
+
+  it('work handed on from a web search reads no files', async () => {
+    const [id] = await createTasks([{ exec: 'cto', productId, task: 'Check the pricing code', origin: 'cfo', web: true }])
+    const before = seen.length
+    await executeTask(id)
+    const calls = seen.slice(before)
+    expect(calls.length).toBeGreaterThan(0)
+    for (const r of calls) expect(r.readPaths ?? []).toEqual([])
+  })
+
+  it('in what the team reads back, pasted text and a customer’s words get their own placeholders', async () => {
+    const since = new Date(Date.now() - 60_000)
+    await db().from('tasks').insert([
+      { exec: 'cpo', product_id: productId, task: `Pasted ${CUSTOMER}`, origin: 'night', status: 'done', tainted: true, taint_kind: 'pasted' },
+      { exec: 'cpo', product_id: productId, task: `Customer ${CUSTOMER}`, origin: 'cx', status: 'done', tainted: true, taint_kind: 'customer' },
+    ])
+    const out = await recentWork('cpo', productId, since)
+    expect(out).not.toContain(CUSTOMER)
+    expect(out).toContain(PASTED)
+    expect(out).toContain(FROM_CUSTOMER)
+  })
+
+  it('a marked meeting request books nothing: Myra won’t put outside text on the calendar', async () => {
+    const d = await newDirective(`TEST: taint book a call ${CUSTOMER}`, { tainted: true })
+    const [id] = await createTasks([{ exec: 'ea', productId, task: `Book a call with Asha tomorrow ${CUSTOMER}`, directiveId: d, tainted: true, taintKind: 'pasted' }])
+    const { count: before } = await db().from('meetings').select('id', { count: 'exact', head: true })
+    const calls = seen.length
+    await executeTask(id)
+    const { data } = await db().from('tasks').select('status, error_message, origin').eq('id', id).single()
+    expect(data).toMatchObject({ status: 'cannot_do', error_message: TAINTED_MEETING, origin: 'founder' })
+    const { count: after } = await db().from('meetings').select('id', { count: 'exact', head: true })
+    expect(after).toBe(before)
+    expect(seen.length).toBe(calls)
   })
 })
