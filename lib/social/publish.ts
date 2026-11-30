@@ -3,6 +3,8 @@ import { findPlaceholder } from '@/lib/engine/sources'
 import { notify } from '@/lib/engine/store'
 import { bootSafety, safetySweep } from '@/lib/company/boot'
 import { nowMs } from '@/lib/utils/clock'
+import { settingsHref } from '@/lib/ui/settings'
+import { hrefFor } from '@/lib/ui/route-map'
 
 // Posting to X and LinkedIn — only ever what the founder approved.
 //
@@ -192,7 +194,7 @@ async function postClaimed(item: ClaimedPost): Promise<{ posted: true; url: stri
     if (err instanceof PostError) {
       await supabase.from('content_items').update({ status: 'approved', performance_json }).eq('id', item.id).eq('status', 'posting')
       await notify(item.product_id, {
-        type: 'post_failed', title: `Couldn’t post “${item.title ?? 'a post'}”`, message: error.message, actionUrl: err.reconnect ? '/settings' : '/content',
+        type: 'post_failed', title: `Couldn’t post “${item.title ?? 'a post'}”`, message: error.message, actionUrl: err.reconnect ? settingsHref('connections') : hrefFor('content'),
       })
     } else {
       await supabase.from('content_items').update({
@@ -200,7 +202,7 @@ async function postClaimed(item: ClaimedPost): Promise<{ posted: true; url: stri
         rejected_reason: `This may have gone out: ${error.message} Check ${item.platform === 'twitter' ? 'X' : 'LinkedIn'} before approving it again.`,
       }).eq('id', item.id).eq('status', 'posting')
       await notify(item.product_id, {
-        type: 'post_failed', title: `“${item.title ?? 'A post'}” may have gone out`, actionUrl: '/content',
+        type: 'post_failed', title: `“${item.title ?? 'A post'}” may have gone out`, actionUrl: hrefFor('content'),
         message: `${error.message} It is back in drafts and won’t be posted again by itself: check ${item.platform === 'twitter' ? 'X' : 'LinkedIn'} first.`,
       })
     }

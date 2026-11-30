@@ -11,6 +11,7 @@ import { db } from '@/lib/db'
 import { notify } from '@/lib/engine/store'
 import { supportDir } from '@/lib/utils/app-dirs'
 import { setPausedFlag } from '@/lib/utils/jobs'
+import { hrefFor } from '@/lib/ui/route-map'
 
 /** Written by `markos.mjs restore` (and restore-data.sh); read and removed here. */
 export const RESTORED_MARKER = 'restored'
@@ -32,7 +33,7 @@ export async function expireStaleApprovals(now: Date): Promise<number> {
       type: 'approvals_expired',
       title: rows.length === 1 ? `Expired without posting: “${rows[0].title ?? 'a post'}”` : `${rows.length} approved posts expired without posting`,
       message: 'An approval lasts 7 days, and nothing posts more than 12 hours late without a fresh click. They are back in drafts: approve again or drop them.',
-      actionUrl: '/content',
+      actionUrl: hrefFor('content'),
     })
   }
   return rows.length

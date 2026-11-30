@@ -5,13 +5,14 @@ import { ProductForm } from '@/components/engine/product-form'
 import { YourAi } from '@/components/engine/your-ai'
 import { aiStatus } from '@/lib/llm/ai-status'
 import { applyModelSettings } from '@/lib/engine/execs/context'
+import { hrefFor } from '@/lib/ui/route-map'
 
 export const dynamic = 'force-dynamic'
 
 /** First run: pick the AI, then add a product. REX starts researching as soon as it's saved. */
 export default async function OnboardingPage() {
   const { count } = await db().from('products').select('id', { count: 'exact', head: true })
-  if ((count ?? 0) > 0) redirect('/brief')
+  if ((count ?? 0) > 0) redirect(hrefFor('today'))
   await applyModelSettings()
 
   return (

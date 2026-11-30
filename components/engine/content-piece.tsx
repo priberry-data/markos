@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
-import { Check, History, Loader2, Pencil, Send, Sparkles, X } from 'lucide-react'
+import { Check, History, Pencil, Send, Sparkles, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { CopyButton } from './copy-button'
 
@@ -22,7 +22,18 @@ export interface ContentPieceData {
   status: string
   edited: boolean
   updated_at: string
+  /** Why it came back (for example "This may have gone out…"): shown first, so it's read before Approve. */
+  rejected_reason?: string | null
+  /** The last error when MarkOS tried to post it. */
+  last_error?: string | null
 }
+
+/** A post that may already be live: never part of Approve all, and the card says check first. */
+export function mayHaveGoneOut(piece: Pick<ContentPieceData, 'rejected_reason'>): boolean {
+  return /may have gone out/i.test(piece.rejected_reason ?? '')
+}
+
+const PLATFORM: Record<string, string> = { twitter: 'X', linkedin: 'LinkedIn', blog: 'Blog', email: 'Email' }
 
 const STATUS_STYLE: Record<string, string> = {
   draft: 'bg-mk-warn/15 text-mk-warn',
@@ -31,7 +42,7 @@ const STATUS_STYLE: Record<string, string> = {
   rejected: 'bg-mk-bad/15 text-mk-bad',
 }
 
-const input = 'w-full bg-mk-bg border border-mk-line rounded-lg px-3 py-2 text-sm text-mk-text focus:outline-none focus:border-mk-accent'
+const input = 'w-full bg-mk-bg border border-mk-control-line rounded-lg px-3 py-2 text-sm text-mk-text focus:border-mk-accent focus-visible:outline-2 focus-visible:outline-mk-accent'
 
 function toLocalInput(iso: string | null) {
   if (!iso) return ''
@@ -100,13 +111,22 @@ export function ContentPiece({ piece }: { piece: ContentPieceData }) {
   return (
     <div className={cn('bg-mk-card border rounded-2xl p-4', piece.status === 'draft' ? 'border-mk-line' : 'border-mk-line/60')}>
       <div className="flex flex-wrap items-center gap-2 mb-2">
-        <span className="text-[10px] uppercase tracking-wide px-2 py-0.5 rounded-full bg-mk-line text-mk-body">{piece.platform}</span>
-        <span className={cn('text-[10px] uppercase tracking-wide px-2 py-0.5 rounded-full', STATUS_STYLE[piece.status] ?? STATUS_STYLE.draft)}>
+        <span className="text-xs px-2 py-0.5 rounded-full bg-mk-line text-mk-body">{PLATFORM[piece.platform] ?? piece.platform}</span>
+        <span className={cn('text-xs px-2 py-0.5 rounded-full', STATUS_STYLE[piece.status] ?? STATUS_STYLE.draft)}>
           {piece.status === 'draft' ? 'needs review' : piece.status}
         </span>
-        {piece.edited && <span className="text-[10px] text-mk-muted">edited</span>}
+        {piece.edited && <span className="text-xs text-mk-muted">edited</span>}
         {when && <span className="text-xs text-mk-muted ml-auto">{when.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })} · {when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>}
       </div>
+
+      {(piece.rejected_reason || piece.last_error) && (
+        <div role="note" className="mb-3 rounded-xl border border-mk-warn/50 bg-mk-warn/10 px-3 py-2 text-sm text-mk-text">
+          {piece.rejected_reason && <p><span className="font-medium">Read this first:</span> {piece.rejected_reason}</p>}
+          {piece.last_error && !piece.rejected_reason?.includes(piece.last_error) && (
+            <p className={piece.rejected_reason ? 'mt-1' : undefined}><span className="font-medium">Last try to post it failed:</span> {piece.last_error}</p>
+          )}
+        </div>
+      )}
 
       {mode === 'edit' ? (
         <div className="space-y-2">
@@ -121,7 +141,7 @@ export function ContentPiece({ piece }: { piece: ContentPieceData }) {
               hashtags: draft.hashtags.split(/\s+/).filter(Boolean),
               scheduled_at: draft.when ? new Date(draft.when).toISOString() : null,
             }, piece.status === 'approved' ? 'Saved. Your own edits don’t need approving again.' : 'Saved')} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-mk-accent text-white disabled:opacity-50">
-              {busy && <Loader2 className="w-3 h-3 animate-spin" />} Save
+              {busy && <span aria-hidden="true" className="h-2 w-2 rounded-full bg-current mk-breathe" />} Save
             </button>
           </div>
         </div>
@@ -129,7 +149,7 @@ export function ContentPiece({ piece }: { piece: ContentPieceData }) {
         <>
           {piece.title && <p className="font-medium text-mk-text text-sm">{piece.title}</p>}
           <p className="text-sm text-mk-body whitespace-pre-wrap mt-1.5 leading-relaxed">{piece.body}</p>
-          {(piece.hashtags ?? []).length > 0 && <p className="text-xs text-mk-accent mt-2">{(piece.hashtags ?? []).join(' ')}</p>}
+          {(piece.hashtags ?? []).length > 0 && <p className="text-xs text-mk-accent-soft mt-2">{(piece.hashtags ?? []).join(' ')}</p>}
           <div className="flex flex-wrap gap-x-4 gap-y-1 mt-3 text-xs text-mk-muted">
             {piece.goal && <span>Goal: {piece.goal}</span>}
             {piece.cta && <span>CTA: {piece.cta}</span>}
@@ -145,7 +165,7 @@ export function ContentPiece({ piece }: { piece: ContentPieceData }) {
             onKeyDown={e => { if (e.key === 'Enter' && text.trim()) call('POST', { action: 'refine', instruction: text }, rewritten) }} />
           <button disabled={busy || !text.trim()} onClick={() => call('POST', { action: 'refine', instruction: text }, rewritten)}
             className="inline-flex items-center gap-1.5 px-3 rounded-lg text-xs font-medium bg-mk-accent text-white disabled:opacity-50">
-            {busy ? <Loader2 className="w-3 h-3 animate-spin" /> : <Sparkles className="w-3 h-3" />} Rewrite
+            {busy ? <span aria-hidden="true" className="h-2 w-2 rounded-full bg-current mk-breathe" /> : <Sparkles className="w-3 h-3" />} Rewrite
           </button>
         </div>
       )}
@@ -162,9 +182,9 @@ export function ContentPiece({ piece }: { piece: ContentPieceData }) {
           {versions === null ? <p className="text-xs text-mk-muted">Loading…</p> : versions.length === 0 ? <p className="text-xs text-mk-muted">No earlier versions.</p> :
             versions.map(v => (
               <div key={v.id} className="bg-mk-bg border border-mk-line rounded-lg p-2.5">
-                <div className="flex items-center gap-2 text-[11px] text-mk-muted">
+                <div className="flex items-center gap-2 text-xs text-mk-muted">
                   <span>{new Date(v.created_at).toLocaleString()}</span><span>·</span><span>{v.reason}</span>
-                  <button onClick={() => restore(v.id)} className="ml-auto text-mk-accent hover:underline">Restore</button>
+                  <button onClick={() => restore(v.id)} className="ml-auto text-mk-accent-soft hover:underline">Restore</button>
                 </div>
                 <p className="text-xs text-mk-body mt-1 line-clamp-3 whitespace-pre-wrap">{v.content.body}</p>
               </div>

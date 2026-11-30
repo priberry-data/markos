@@ -21,7 +21,7 @@ export function TeamCard({ s, role, leads = [] }: { s: SeatStatus; role: string;
   const line = s.now ?? s.headline
   return (
     <div className="bg-mk-card border border-mk-line rounded-2xl p-4 flex flex-col gap-3 hover:border-mk-accent/40 hover:shadow-sm transition-all">
-      <Link href={`/agent/${s.seat}`} className="flex items-start gap-3">
+      <Link href={`/team/${s.seat}`} className="flex items-start gap-3">
         <div className="relative">
           <Avatar seat={s.seat} />
           <span className={cn('absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full border-2 border-mk-card',
@@ -41,7 +41,7 @@ export function TeamCard({ s, role, leads = [] }: { s: SeatStatus; role: string;
         <Link href={`/room?to=${s.seat}`} className="inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1.5 rounded-lg bg-mk-accent/10 text-mk-accent hover:bg-mk-accent/20">
           <MessageSquare className="w-3.5 h-3.5" /> Message
         </Link>
-        <Link href={`/agent/${s.seat}`} className="text-xs text-mk-muted hover:text-mk-text px-2 py-1.5">Open desk</Link>
+        <Link href={`/team/${s.seat}`} className="text-xs text-mk-muted hover:text-mk-text px-2 py-1.5">Open desk</Link>
         {(s.queued > 0 || s.doneToday > 0) && (
           <span className="ml-auto text-[11px] text-mk-muted">{s.queued ? `${s.queued} queued` : ''}{s.queued && s.doneToday ? ' · ' : ''}{s.doneToday ? `${s.doneToday} done today` : ''}</span>
         )}

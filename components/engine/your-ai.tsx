@@ -3,7 +3,7 @@
 import { useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
-import { AlertCircle, Check, Loader2, Search, Globe, HardDrive } from 'lucide-react'
+import { AlertCircle, Check, Search, Globe, HardDrive } from 'lucide-react'
 import { CLAUDE_INSTALL } from '@/lib/llm/install-commands'
 import { presetById, type AiStatus, type PresetId } from '@/lib/llm/presets'
 
@@ -12,7 +12,7 @@ export type { AiStatus }
 
 type Choice = 'claude' | 'gemini' | 'anthropic' | PresetId
 
-const input = 'w-full bg-mk-bg border border-mk-line rounded-lg px-3 py-2 text-sm text-mk-text focus:outline-none focus:border-mk-accent'
+const input = 'w-full bg-mk-bg border border-mk-line rounded-lg px-3 py-2 text-sm text-mk-text focus:border-mk-accent focus-visible:outline-2 focus-visible:outline-mk-accent'
 const btn = 'inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-medium bg-mk-accent text-white hover:bg-mk-accent-strong disabled:opacity-50'
 const ghost = 'inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm border border-mk-line text-mk-text hover:border-mk-accent disabled:opacity-50'
 
@@ -122,7 +122,7 @@ export function YourAi({ status }: { status: AiStatus }) {
           <button key={o.id} onClick={() => pick(o.id)}
             className={`text-left rounded-xl border px-3 py-2 transition-colors ${choice === o.id ? 'border-mk-accent bg-mk-accent/10' : 'border-mk-line bg-mk-bg hover:border-mk-accent/60'}`}>
             <span className="block text-sm text-mk-text">{o.label}</span>
-            <span className="block text-[11px] text-mk-muted">{o.tag}</span>
+            <span className="block text-xs text-mk-muted">{o.tag}</span>
           </button>
         ))}
       </div>
@@ -133,7 +133,7 @@ export function YourAi({ status }: { status: AiStatus }) {
             <p className="text-xs text-mk-muted">Runs on your Claude plan: no API key, no per-call bill, with live web search and read-only access to your product folders. Install once: on Mac or Linux run <code className="text-mk-warn">{CLAUDE_INSTALL.unix}</code> in a terminal; on Windows run <code className="text-mk-warn">{CLAUDE_INSTALL.windows}</code> in PowerShell. Then run <code className="text-mk-warn">claude</code> and type /login.</p>
             <p className="text-xs">{status.claudeCode ? <span className="text-mk-ok">Claude Code is installed.</span> : <span className="text-mk-warn">Claude Code isn’t installed on this computer.</span>}</p>
             <button className={btn} disabled={busy !== null} onClick={() => act('claude', () => send({ action: 'claude' }), 'Team set to Claude Code')}>
-              {busy === 'claude' && <Loader2 className="w-4 h-4 animate-spin" />} Use Claude Code for the team
+              {busy === 'claude' && <span aria-hidden="true" className="h-2 w-2 rounded-full bg-current mk-breathe" />} Use Claude Code for the team
             </button>
           </div>
         )}
@@ -146,13 +146,13 @@ export function YourAi({ status }: { status: AiStatus }) {
           return (
             <div className="space-y-3">
               <p className="text-xs text-mk-muted">{gem
-                ? <>Google’s models. The free tier writes; live Google Search needs billing turned on for the key (the first 5,000 searches a month are free). Get a key at <a className="text-mk-accent hover:underline" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">aistudio.google.com/apikey</a>. A key with billing on also gives web search to a team that runs on a local model.</>
-                : <>Claude through the Anthropic API, billed per call. Get a key at <a className="text-mk-accent hover:underline" href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener noreferrer">console.anthropic.com</a>.</>}</p>
+                ? <>Google’s models. The free tier writes; live Google Search needs billing turned on for the key (the first 5,000 searches a month are free). Get a key at <a className="text-mk-accent-soft hover:underline" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">aistudio.google.com/apikey</a>. A key with billing on also gives web search to a team that runs on a local model.</>
+                : <>Claude through the Anthropic API, billed per call. Get a key at <a className="text-mk-accent-soft hover:underline" href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener noreferrer">console.anthropic.com</a>.</>}</p>
               <label className="block"><span className="block text-xs text-mk-muted mb-1.5">API key {has && <span className="text-mk-ok">· saved</span>}</span>
                 <input className={input} type="password" autoComplete="off" value={apiKey} onChange={e => setApiKey(e.target.value)} placeholder={has ? 'Saved. Paste a new key to replace it.' : 'Paste your key'} /></label>
               <div className="flex flex-wrap gap-2">
                 <button className={ghost} disabled={busy !== null || !apiKey.trim()} onClick={() => act('key', () => send({ action: 'key', provider: choice, apiKey }), 'Key saved on this computer')}>
-                  {busy === 'key' && <Loader2 className="w-4 h-4 animate-spin" />} Save key only
+                  {busy === 'key' && <span aria-hidden="true" className="h-2 w-2 rounded-full bg-current mk-breathe" />} Save key only
                 </button>
               </div>
               <label className="block"><span className="block text-xs text-mk-muted mb-1.5">Model for the team</span>
@@ -163,7 +163,7 @@ export function YourAi({ status }: { status: AiStatus }) {
                 if (apiKey.trim()) await send({ action: 'key', provider: choice, apiKey })
                 await send({ action: 'team', ref: value })
               }, `Team set to ${gem ? 'Gemini' : 'the Anthropic API'}`)}>
-                {busy === 'team' && <Loader2 className="w-4 h-4 animate-spin" />} Use for the team
+                {busy === 'team' && <span aria-hidden="true" className="h-2 w-2 rounded-full bg-current mk-breathe" />} Use for the team
               </button>
             </div>
           )
@@ -174,7 +174,7 @@ export function YourAi({ status }: { status: AiStatus }) {
             <p className="text-xs text-mk-muted">
               {preset.local ? <HardDrive className="inline w-3.5 h-3.5 mr-1 text-mk-ok" /> : null}
               {preset.note.split('`').map((part, i) => i % 2 ? <code key={i} className="text-mk-warn">{part}</code> : part)}
-              {preset.link && <> <a className="text-mk-accent hover:underline" href={preset.link} target="_blank" rel="noopener noreferrer">{preset.local ? 'Download' : 'Get a key'}</a></>}
+              {preset.link && <> <a className="text-mk-accent-soft hover:underline" href={preset.link} target="_blank" rel="noopener noreferrer">{preset.local ? 'Download' : 'Get a key'}</a></>}
             </p>
             {!preset.search && <p className="text-xs text-mk-muted"><Globe className="inline w-3.5 h-3.5 mr-1" />{status.fallbackSearch ? `This AI can’t search the web, so web searches will run on ${status.fallbackSearch}.` : 'This AI can’t search the web. Research needs Claude Code, a Gemini key with billing on, or an Anthropic API key as well. Without one, research agents stop and say web search is needed; the other agents carry on and list what needs checking instead of guessing.'}</p>}
             <label className="block"><span className="block text-xs text-mk-muted mb-1.5">Address</span>
@@ -189,20 +189,20 @@ export function YourAi({ status }: { status: AiStatus }) {
                 <input className={input} list="mk-models" value={model} onChange={e => setModel(e.target.value.trim())} placeholder={preset.modelHint} />
                 <datalist id="mk-models">{models.map(m => <option key={m} value={m} />)}</datalist>
                 <button className={`${ghost} whitespace-nowrap shrink-0`} disabled={busy !== null || !effectiveUrl} onClick={listModels} title="Ask the server which models it has">
-                  {busy === 'list' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />} List models
+                  {busy === 'list' ? <span aria-hidden="true" className="h-2 w-2 rounded-full bg-current mk-breathe" /> : <Search className="w-4 h-4" />} List models
                 </button>
               </div>
-              {models.length > 0 && <p className="text-[11px] text-mk-muted mt-1">{models.length} model(s) found. Start typing to filter.</p>}
+              {models.length > 0 && <p className="text-xs text-mk-muted mt-1">{models.length} model(s) found. Start typing to filter.</p>}
             </div>
             <button className={btn} disabled={busy !== null || !model} onClick={() => act('save', () => send({ action: 'save', preset: choice, baseUrl: effectiveUrl, apiKey, model }), `Team set to ${model}`)}>
-              {busy === 'save' && <Loader2 className="w-4 h-4 animate-spin" />} Use for the team
+              {busy === 'save' && <span aria-hidden="true" className="h-2 w-2 rounded-full bg-current mk-breathe" />} Use for the team
             </button>
           </div>
         )}
       </div>
       <div className="mt-4 flex flex-wrap items-start gap-3">
         <button className={btn} disabled={busy !== null} onClick={testAi}>
-          {busy === 'test' && <Loader2 className="w-4 h-4 animate-spin" />} Test AI connection
+          {busy === 'test' && <span aria-hidden="true" className="h-2 w-2 rounded-full bg-current mk-breathe" />} Test AI connection
         </button>
         {test && (
           <div className="text-xs flex-1 min-w-[240px]">
@@ -217,7 +217,7 @@ export function YourAi({ status }: { status: AiStatus }) {
           </div>
         )}
       </div>
-      <p className="text-[11px] text-mk-muted mt-2">Keys are saved in MarkOS’s own folder on this computer, readable only by you, and never shown again. Environment variables in .env.local still work and take priority.</p>
+      <p className="text-xs text-mk-muted mt-2">Keys are saved in MarkOS’s own folder on this computer, readable only by you, and never shown again. Environment variables in .env.local still work and take priority.</p>
     </div>
   )
 }

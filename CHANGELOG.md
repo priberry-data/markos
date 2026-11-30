@@ -1,5 +1,68 @@
 # Changelog
 
+## Unreleased: a calmer app, one place to look
+
+- **Four places instead of eight:** Today, Asks, Team and Settings, plus Products once you have a
+  second product. Pause and Away sit at the foot of the sidebar; on a narrow window everything
+  moves to one bar on top.
+- **The Ask bar tops every screen.** Type or dictate, Enter sends, Shift+Enter adds a line, and
+  `/` jumps to it from anywhere. It makes no AI call while you type (the old box did, to light up
+  the team). "See it in Asks" opens what you just asked.
+- **Asks** lists everything you asked for with one status word, and each ask shows the work it
+  became, any question for you, and "Follow up with" the seat that did it.
+- **Review** is now where drafts wait (it was "Approvals"). The weekly review moved to
+  Team › CMO › Weekly review, so an old `/review` bookmark now opens drafts.
+- **Each seat keeps its own views as tabs** under Team: `/team/cmo/strategy`,
+  `/team/sales/pipeline`, `/team/cfo/fundraising` and so on. Old addresses forward there (a
+  temporary redirect, only after the local check passes).
+- **Gone:** the notification bell (held sends and failed nights stay as banners; the rest is in
+  Needs you), the meetings tiles and the team grid on Home. The Team room and Calendar are out of
+  the sidebar and linked from Team until a later update replaces them.
+- **Light or dark follows your computer** unless you pick one.
+- **Today** is one screen: a status line ("Last night: 6 done · 1 couldn't · ≈ 18 AI calls · uses
+  your Claude plan · Next shift 02:00 · Run now"), Needs you, your latest asks and a few lines
+  from overnight. Needs you has one count, the same number as the Today badge.
+- **Answer a decision where you see it:** Approve sends the recommendation to the seat that made
+  it (once, however many times you click), Edit puts it in the Ask bar for you to change first,
+  Not now hides it until 06:00 tomorrow, and No hides it for good. Drafts are one "Review (n)
+  drafts" row. Your own to-dos have Done and Not now.
+- **What happened** shows every step of a night (time, who, the result, about how many AI calls
+  and what they cost, and where the output is) and the full morning brief, with the scoreboard
+  that used to sit on Home. The last 14 nights are one click away. Call counts are by time, so
+  they carry "≈". Text from a customer and anything shaped like a key are never shown there.
+- **Gone from Home:** the goals strip (goals are in Settings › Goals) and the scoreboard (now in
+  What happened).
+- **Team** shows who is doing what right now: the Chief of Staff and every seat that worked this
+  week, each with a plain name ("Marketing · CMO"), one status word with its dot (Working, Needs
+  you, Done, Couldn't do it, or Off while you've paused), and "today: n AI calls". The rest sit
+  under "(n) more join when there's work". Below 1024px it's a list.
+- **Each seat's desk** shows its status, what's on its desk, its latest reports and finished
+  work, and what it does. "Ask Marketing" (or any seat) fills the Ask bar; nothing is sent until
+  you press Enter.
+- **Team › More** holds how the team works, who decides what, every seat's playbooks, and the
+  Team room and Calendar until a later update replaces them.
+- **Settings in one place.** One page, with a list of links at the top and the sections in this
+  order: Your AI, Night shift (when it starts, Run now, and its limits), Connections (X, LinkedIn,
+  email and product databases), Spend and caps (the most one job and one night may spend), Away and
+  Pause, Backups (the folder they go to on this computer), Privacy and Your product. Advanced is
+  folded away: a model per seat, house rules, your working day, you, and Light, Dark or match this
+  computer.
+- **Your product and Goals live under Settings** while you have one product (`/settings/product`,
+  `/settings/goals`); `/products` opens them. With a second product, Products lists them all.
+- **Easier to read:** status and error colours are darker in the light theme, and white text on
+  the dark theme's buttons is clearer, so text keeps at least 4.5:1 contrast. Settings, goals and
+  the product card use a breathing dot instead of spinners, with no tiny or all-caps labels.
+- **The morning brief by email, to yourself (off by default).** Settings › Connections › Morning
+  brief by email: type your address and MarkOS emails a confirm link that works only on this
+  computer, once, for 24 hours (at most 3 a day). After you press Confirm there, each scheduled
+  night emails you the headline, up to 3 decisions with their recommendations, how many drafts
+  wait, and whether the night finished, with links back to Today, Review and What happened. It
+  goes through Resend, so its text leaves this computer. Nothing is sent after Run now or while
+  Paused; under Away it comes marked "while you're away". At most one per night, never retried;
+  a failed send shows in Settings. Text from a customer and anything shaped like a key become
+  "Open MarkOS to read this". With `MARKOS_KEEP_LOCAL=1` nothing is sent and no address can be
+  confirmed (Settings gets that switch in a later update).
+
 ## 30 November 2026: Pause, Away and the hold; the night shift at install; privacy fixes
 
 ### Safety: you stay in charge while you're away

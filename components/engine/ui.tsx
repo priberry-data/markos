@@ -2,6 +2,7 @@ import Link from 'next/link'
 import { AlertCircle, ExternalLink } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { hrefFor } from '@/lib/ui/route-map'
 
 // Shared building blocks for MarkOS pages, in the app's existing dark palette.
 
@@ -92,7 +93,7 @@ export function NeedsStrategy() {
   return (
     <div className="bg-mk-warn/10 border border-mk-warn/30 rounded-2xl px-5 py-4 text-sm text-mk-body">
       Every agent writes from your approved strategy.{' '}
-      <Link href="/strategy" className="text-mk-warn hover:underline">Review and approve it first →</Link>
+      <Link href={hrefFor('strategy')} className="text-mk-warn hover:underline">Review and approve it first →</Link>
     </div>
   )
 }

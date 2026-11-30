@@ -147,7 +147,7 @@ footer p{margin:6px 0}
     <tr><td><span class="check">✓</span>An AI that can't search the web is never asked to pretend: searches go to one that can, or the agent says so.</td><td><code>tests/llm/routing.test.ts</code></td></tr>
     <tr><td><span class="check">✓</span>The app answers only this computer. Other websites can't change anything.</td><td><code>tests/utils/local-guard.test.ts</code></td></tr>
     <tr><td><span class="check">✓</span>The database gives nothing to a request without the app's own key, and every table has Row Level Security on.</td><td><code>tests/engine/db-access.test.ts</code></td></tr>
-    <tr><td><span class="check">✓</span>Nothing public happens on its own: a post goes out only after you approve it, an email only when you press Send.</td><td>The product's rules, in the README</td></tr>
+    <tr><td><span class="check">✓</span>Nothing public happens on its own: a post goes out only after you approve it, an email to anyone else only when you press Send. The one email that comes by itself is the morning brief to your own confirmed address, if you turn it on.</td><td>The product's rules, in the README</td></tr>
   </table></div>
   <p class="example">The Claude Code tests check which tools and deny rules MarkOS asks Claude Code for on every call; Claude Code's permission system enforces them.</p>
 </section>

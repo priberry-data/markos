@@ -240,6 +240,16 @@ async function start() {
   }
 }
 
+/** True once process `pid` no longer exists, polling for up to `ms`. */
+function waitGone(pid, ms) {
+  const until = Date.now() + ms
+  for (;;) {
+    try { process.kill(pid, 0) } catch (e) { if (e.code === 'ESRCH') return true; if (e.code === 'EPERM') return false }
+    if (Date.now() > until) return false
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100)
+  }
+}
+
 function stop() {
   const pidFile = path.join(DIR, 'postgrest.pid')
   if (fs.existsSync(pidFile)) {
@@ -248,7 +258,12 @@ function stop() {
     const cmd = IS_WIN
       ? spawnSync('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8' }).stdout ?? ''
       : spawnSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8' }).stdout ?? ''
-    if (IS_WIN ? cmd.toLowerCase().includes('postgrest') : cmd.includes(POSTGREST)) { try { process.kill(pid) } catch { /* already gone */ } }
+    if (IS_WIN ? cmd.toLowerCase().includes('postgrest') : cmd.includes(POSTGREST)) {
+      try { process.kill(pid) } catch { /* already gone */ }
+      // Wait until it has really exited: a signal only asks. Uninstall, a restore or the next start
+      // right after this must not find PostgREST still running from the runtime folder.
+      if (!waitGone(pid, 10_000) && !IS_WIN) { try { process.kill(pid, 'SIGKILL') } catch { /* gone */ } ; waitGone(pid, 3_000) }
+    }
     fs.rmSync(pidFile)
   }
   if (pgRunning()) run(bin('pg_ctl'), ['-D', DATA, '-m', 'fast', '-w', 'stop'])

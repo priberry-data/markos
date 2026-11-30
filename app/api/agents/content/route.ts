@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { describeFailure, startAgentRun } from '@/lib/engine/orchestrator'
+import { hrefFor } from '@/lib/ui/route-map'
 
 /** Regenerate the content calendar (NOVA) from the approved strategy. */
 export async function POST(req: Request) {
@@ -11,7 +12,7 @@ export async function POST(req: Request) {
 
   try {
     await startAgentRun(productId, 'content')
-    if (!type.includes('application/json')) return NextResponse.redirect(new URL('/content', req.url), 303)
+    if (!type.includes('application/json')) return NextResponse.redirect(new URL(hrefFor('content'), req.url), 303)
     return NextResponse.json({ success: true })
   } catch (err) {
     return NextResponse.json({ error: describeFailure(err).message }, { status: 400 })

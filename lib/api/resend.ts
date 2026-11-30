@@ -1,10 +1,12 @@
-const RESEND_API_KEY = process.env.RESEND_API_KEY
-const FROM_EMAIL = process.env.RESEND_FROM_EMAIL
+// The keys are read when an email is sent, not when this file loads, so a test (or a restart
+// with a new .env.local) sees the current values.
 
 export interface SendEmailOptions {
   to: string
   subject: string
   html: string
+  /** A plain-text copy, for mail apps that don't show HTML. */
+  text?: string
   replyTo?: string
 }
 
@@ -14,6 +16,8 @@ export interface SendEmailResult {
 }
 
 export async function sendEmail(options: SendEmailOptions): Promise<SendEmailResult> {
+  const RESEND_API_KEY = process.env.RESEND_API_KEY
+  const FROM_EMAIL = process.env.RESEND_FROM_EMAIL
   if (!RESEND_API_KEY) return { error: 'Set RESEND_API_KEY in .env.local to send email.' }
   if (!FROM_EMAIL) return { error: 'Set RESEND_FROM_EMAIL in .env.local to send email.' }
 
@@ -29,6 +33,7 @@ export async function sendEmail(options: SendEmailOptions): Promise<SendEmailRes
         to: options.to,
         subject: options.subject,
         html: options.html,
+        text: options.text,
         reply_to: options.replyTo,
       }),
     })
@@ -48,7 +53,7 @@ export async function sendEmail(options: SendEmailOptions): Promise<SendEmailRes
   }
 }
 
-function escapeHtml(text: string): string {
+export function escapeHtml(text: string): string {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 }
 

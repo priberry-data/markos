@@ -1,0 +1,151 @@
+#!/usr/bin/env node
+// CI: a fresh install renders on Windows, Linux and Mac, with no browser.
+//   1. On a fresh install, / answers 307 to /onboarding.
+//   2. With one product (inserted through the database's REST API with the keys the install
+//      wrote to .env.local), / shows only week-one regions (data-surface, lib/ui/surfaces.ts).
+//   3. Every old page redirects as lib/ui/route-map.json says.
+//   4. The product is deleted again, whatever happened.
+//
+// It writes to the database it's pointed at, so it refuses to run outside CI unless you pass
+// --yes and point it at a throwaway install (MARKOS_CHECK_URL, required outside CI and never
+// port 3001, and the database keys in the environment or .env.local). Never point it at the
+// copy of MarkOS you use.
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+
+if (!process.env.CI && !process.argv.includes('--yes')) {
+  console.error('check-pages writes to the database: it runs on CI, or with --yes against a throwaway install.')
+  process.exit(2)
+}
+// Outside CI there is no default address: 3001 is where your own MarkOS answers.
+if (!process.env.CI) {
+  const target = process.env.MARKOS_CHECK_URL
+  let port = ''
+  try { port = target ? new URL(target).port || (new URL(target).protocol === 'https:' ? '443' : '80') : '' } catch { port = '' }
+  if (!target || !port) {
+    console.error('Outside CI, set MARKOS_CHECK_URL to the throwaway install to check (for example http://localhost:3999).')
+    process.exit(2)
+  }
+  if (port === '3001') {
+    console.error('Refusing to check port 3001: that is where your own MarkOS answers. Use a throwaway install on another port.')
+    process.exit(2)
+  }
+}
+
+/** .env.local, read at run time (CRLF on Windows too). Its values are never printed. */
+function envLocal() {
+  const out = {}
+  let text = ''
+  try { text = fs.readFileSync(path.join(REPO, '.env.local'), 'utf8') } catch { return out }
+  for (const line of text.split(/\r?\n/)) {
+    const m = line.match(/^([A-Z0-9_]+)=(.*)$/)
+    if (m) out[m[1]] = m[2].replace(/^"(.*)"$/, '$1')
+  }
+  return out
+}
+
+const file = envLocal()
+const env = (k) => process.env[k] || file[k] || ''
+const BASE = (process.env.MARKOS_CHECK_URL || `http://localhost:${process.env.MARKOS_PORT || 3001}`).replace(/\/+$/, '')
+const DB_URL = env('NEXT_PUBLIC_SUPABASE_URL').replace(/\/+$/, '')
+const KEY = env('SUPABASE_SERVICE_ROLE_KEY')
+// The Docker-free database serves its REST API at the root; Supabase's under /rest/v1.
+const REST = env('MARKOS_DB') === 'native' ? DB_URL : `${DB_URL}/rest/v1`
+
+const surfaces = JSON.parse(fs.readFileSync(path.join(REPO, 'lib/ui/surfaces.ts'), 'utf8')
+  .match(/WEEK_ONE = (\[[^\]]+\])/)[1].replace(/'/g, '"'))
+const routes = JSON.parse(fs.readFileSync(path.join(REPO, 'lib/ui/route-map.json'), 'utf8')).pages
+
+let failed = 0
+const fail = (msg) => { failed++; console.error(`FAIL ${msg}`) }
+const ok = (msg) => console.log(`ok   ${msg}`)
+
+const page = (p) => fetch(BASE + p, { redirect: 'manual' })
+const rest = (p, init = {}) => fetch(`${REST}${p}`, {
+  ...init,
+  headers: { apikey: KEY, Authorization: `Bearer ${KEY}`, 'Content-Type': 'application/json', Prefer: 'return=representation', ...(init.headers || {}) },
+})
+
+async function main() {
+  if (!DB_URL || !KEY) throw new Error('No database keys: run this after `markos install`.')
+
+  const { count } = await rest('/products?select=id', { headers: { Prefer: 'count=exact' } }).then(async r => {
+    if (!r.ok) throw new Error(`The database answered ${r.status}`)
+    return { count: (await r.json()).length }
+  })
+  if (count > 0) throw new Error('This install already has products: run check-pages only on a fresh install.')
+
+  // 1. Fresh install.
+  const first = await page('/')
+  const loc = first.headers.get('location') || ''
+  if (first.status === 307 && new URL(loc, BASE).pathname === '/onboarding') ok('/ on a fresh install goes to /onboarding')
+  else fail(`/ on a fresh install answered ${first.status} ${loc}`)
+
+  // 2. One product.
+  const made = await rest('/products', { method: 'POST', body: JSON.stringify({ name: 'CI check product', url: 'https://example.com', intake_status: 'confirmed', night_enabled: false }) })
+  if (!made.ok) throw new Error(`Could not add the test product: ${made.status} ${await made.text()}`)
+  const [product] = await made.json()
+  try {
+    const res = await page('/')
+    const html = await res.text()
+    if (res.status !== 200) fail(`/ with one product answered ${res.status}`)
+    const got = [...new Set([...html.matchAll(/data-surface="([^"]+)"/g)].map(m => m[1]))]
+    const extra = got.filter(s => !surfaces.includes(s))
+    if (extra.length) fail(`/ shows regions outside week one: ${extra.join(', ')}`)
+    for (const need of ['nav', 'ask-bar', 'status-line', 'needs-you', 'overnight', 'your-asks', 'stop-controls']) {
+      if (!got.includes(need)) fail(`/ is missing the ${need} region`)
+    }
+    if (!extra.length) ok(`/ shows week-one regions only: ${got.join(', ')}`)
+
+    for (const p of ['/team', '/team/more', '/team/cmo', '/what-happened', '/asks', '/review', '/settings', '/settings/product', '/settings/goals']) {
+      const r = await page(p)
+      const h = await r.text()
+      if (r.status !== 200) { fail(`${p} answered ${r.status}`); continue }
+      if (p === '/team') {
+        const extraTeam = [...h.matchAll(/data-surface="([^"]+)"/g)].map(m => m[1]).filter(s => !surfaces.includes(s))
+        if (extraTeam.length) fail(`/team shows regions outside week one: ${[...new Set(extraTeam)].join(', ')}`)
+        for (const need of ['nav', 'ask-bar', 'team-working', 'team-more']) {
+          if (!h.includes(`data-surface="${need}"`)) fail(`/team is missing the ${need} region`)
+        }
+      }
+      if (p === '/settings') {
+        // Settings in one place, in the design's order (lib/ui/settings.ts SETTINGS_SECTIONS).
+        const ids = ['your-ai', 'night-shift', 'connections', 'spend', 'away', 'backups', 'privacy', 'product', 'advanced']
+        const at = ids.map(id => h.indexOf(`<section id="${id}"`))
+        if (at.some(i => i < 0)) fail(`/settings is missing sections: ${ids.filter((_, i) => at[i] < 0).join(', ')}`)
+        else if (at.some((v, i) => i > 0 && v < at[i - 1])) fail('/settings shows its sections out of order')
+      }
+      ok(`${p} answers 200`)
+    }
+
+    // With one product, its settings live in Settings (design §9): /products hands over to them.
+    {
+      const res = await page('/products')
+      const where = res.headers.get('location') ? new URL(res.headers.get('location'), BASE).pathname : ''
+      if (res.status !== 307 || where !== '/settings/product') fail(`/products with one product answered ${res.status} ${where} (want 307 /settings/product)`)
+      else ok('/products with one product opens Settings > Your product')
+    }
+
+    // 3. Every old page redirects, once, to where the route map says.
+    for (const r of routes.filter(x => x.kind === 'redirect')) {
+      const from = r.path.replace(':seat', 'cmo')
+      const to = r.to.replace(':seat', 'cmo')
+      const res = await page(from)
+      const where = res.headers.get('location') ? new URL(res.headers.get('location'), BASE) : null
+      if (res.status !== 307 || where?.pathname !== to) fail(`${from} answered ${res.status} ${where?.pathname ?? ''} (want 307 ${to})`)
+    }
+    ok(`${routes.filter(x => x.kind === 'redirect').length} old pages redirect as the route map says`)
+  } finally {
+    // 4. Leave the install as it was.
+    const del = await rest(`/products?id=eq.${product.id}`, { method: 'DELETE' })
+    if (!del.ok) fail(`Could not delete the test product: ${del.status}`)
+  }
+}
+
+main().then(() => {
+  if (failed) { console.error(`${failed} check(s) failed`); process.exit(1) }
+  console.log('All page checks passed')
+}, (err) => { console.error(err.message); process.exit(1) })

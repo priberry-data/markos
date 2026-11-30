@@ -250,6 +250,15 @@ describe('the night shift', () => {
     // A scoped night never writes portfolio-wide reports: those would cover the founder's real products.
     for (const e of ['cfo', 'coo', 'platform']) expect(execs).not.toContain(e)
 
+    // Each step says who did it and when it began (What happened reads both).
+    const steps = (night.log as Array<{ step: string; seat?: string; startedAt?: string; at: string }>).filter(l => l.step.startsWith('CMO report'))
+    expect(steps.length).toBeGreaterThan(0)
+    for (const l of steps) {
+      expect(l.seat).toBe('cmo')
+      expect(Date.parse(l.startedAt!)).toBeLessThanOrEqual(Date.parse(l.at))
+    }
+    expect(night.log.find((l: { step: string }) => l.step.startsWith('Intake'))?.seat).toBe('cpo')
+
     const { data: note } = await db().from('notifications').select('title').eq('type', 'brief').order('created_at', { ascending: false }).limit(1).single()
     expect(note!.title).toMatch(/brief is ready/)
   })

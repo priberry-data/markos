@@ -1,0 +1,25 @@
+// The words founder-facing screens never use (design §9 "Words you meet"). Shared by the
+// glossary test, which reads the source, and tests that read rendered pages.
+
+export const BANNED: Array<{ re: RegExp; unless?: RegExp }> = [
+  { re: /\bspec\b/i },
+  { re: /\bPR\b/, unless: /pull request/i },
+  { re: /\bruntime\b/i },
+  { re: /\bsandbox\b/i },
+  { re: /\benvelope\b/i },
+  { re: /\bevals?\b/i },
+  { re: /\btaint(ed)?\b/i },
+  { re: /\bDRI\b/ },
+  { re: /\bL[0-4]\b/ },
+]
+
+/** The banned patterns a piece of text uses. */
+export function problems(text: string): string[] {
+  return BANNED.filter(b => b.re.test(text) && !(b.unless && b.unless.test(text))).map(b => b.re.source)
+}
+
+/** The text pieces of rendered HTML (between tags), entities decoded enough to read. */
+export function textOf(html: string): string[] {
+  return html.replace(/<[^>]+>/g, '\n').replace(/&amp;/g, '&').replace(/&#x27;|&#39;/g, "'").replace(/&quot;/g, '"')
+    .split('\n').map(t => t.trim()).filter(Boolean)
+}

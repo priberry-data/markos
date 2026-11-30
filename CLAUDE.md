@@ -23,8 +23,11 @@ See README.md for what it does and how it runs.
   number without a basis, no citation that isn't a retrieved page or a readable file, no
   contact that wasn't in what the web tools returned.
 - **Public actions are the founder's.** Approving a post is consent to publish it at its
-  time. Emails and pitches go out only on a click, to a confirmed address. Execs hand off
-  work one hop at most.
+  time. Emails and pitches go out only on a click, to a confirmed address. The one email
+  that goes by itself is the morning brief to the founder's own address, if they turned it
+  on: its text goes through Resend, the address is confirmed from a link on this computer,
+  and `sendMorningEmail(nightId)` takes no address (`lib/company/brief-email.ts`). Execs hand
+  off work one hop at most.
 - **Shapes are defined once** in `lib/engine/schemas.ts`. Agents, storage and pages all
   use the same zod schema — change it there, not in three places.
 - **Sourced or labelled.** Web facts must pass `verifySources` against sources the search

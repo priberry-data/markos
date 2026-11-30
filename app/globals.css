@@ -4,7 +4,10 @@
 
 @custom-variant dark (&:is(.dark *));
 
-/* MarkOS colours. Light by default; [data-theme="dark"] on <html> switches. */
+/* MarkOS colours. Light by default; [data-theme="dark"] on <html> switches. Text tokens keep
+   4.5:1 on mk-bg and mk-card, and white keeps 4.5:1 on mk-accent (tests/ui/contrast.test.ts).
+   mk-control-line edges form fields and secondary buttons at 3:1 or more (WCAG 1.4.11);
+   mk-on-bad is the icon colour on an mk-bad background. */
 @theme inline {
   --color-mk-bg: var(--mk-bg);
   --color-mk-card: var(--mk-card);
@@ -19,6 +22,8 @@
   --color-mk-ok: var(--mk-ok);
   --color-mk-warn: var(--mk-warn);
   --color-mk-bad: var(--mk-bad);
+  --color-mk-control-line: var(--mk-control-line);
+  --color-mk-on-bad: var(--mk-on-bad);
 }
 
 :root {
@@ -32,9 +37,11 @@
   --mk-accent: #5b52f0;
   --mk-accent-strong: #4a41d8;
   --mk-accent-soft: #4f46d6;
-  --mk-ok: #008c72;
+  --mk-ok: #007d66;
   --mk-warn: #b45309;
-  --mk-bad: #d92d2d;
+  --mk-bad: #cc2b2b;
+  --mk-control-line: #85859e;
+  --mk-on-bad: #ffffff;
   color-scheme: light;
 }
 
@@ -46,12 +53,14 @@
   --mk-body: #d0d0e8;
   --mk-muted: #8888aa;
   --mk-faint: #4a4a6a;
-  --mk-accent: #6c63ff;
+  --mk-accent: #6259f6;
   --mk-accent-strong: #5a52e0;
   --mk-accent-soft: #a9a4ff;
   --mk-ok: #00d4aa;
   --mk-warn: #f59e0b;
   --mk-bad: #ff6b6b;
+  --mk-control-line: #64648a;
+  --mk-on-bad: #0a0a0f;
   color-scheme: dark;
 }
 
@@ -194,3 +203,7 @@
     @apply font-sans;
   }
 }
+/* A breathing dot instead of a spinner (design §9 Look). Still when the computer asks for less motion. */
+@keyframes mk-breathe { 0%, 100% { opacity: 1 } 50% { opacity: 0.35 } }
+.mk-breathe { animation: mk-breathe 2.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .mk-breathe { animation: none; } }

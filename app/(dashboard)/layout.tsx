@@ -1,64 +1,58 @@
 import { db } from '@/lib/db'
 import { redirect } from 'next/navigation'
-import { Sidebar } from '@/components/dashboard/sidebar'
-import { ProductBar } from '@/components/dashboard/product-bar'
-import { NotificationBell } from '@/components/dashboard/notification-bell'
-import { ThemeToggle } from '@/components/theme'
-import { inboxItems } from '@/lib/engine/execs/inbox'
-import { CompanyControls, Presence, SafetyBanners } from '@/components/company/safety'
+import { Nav } from '@/components/shell/nav'
+import { AskBar } from '@/components/shell/ask-bar'
+import { Keys } from '@/components/shell/keys'
+import { Presence, SafetyBanners } from '@/components/company/safety'
 import { holdState, toView } from '@/lib/company/controls'
 import { nightHealth, nightNeedsBanner, readNightSchedule, type NightRow } from '@/lib/company/night-health'
-import { localZone, now, nowIso } from '@/lib/utils/clock'
+import { needsYou, needsYouCount } from '@/lib/ui/needs-you'
+import { aiStatus } from '@/lib/llm/ai-status'
+import { applyModelSettings } from '@/lib/engine/execs/context'
+import { localZone, now } from '@/lib/utils/clock'
 
-// Every page shows live data (products, approvals, notifications): never pre-render.
+// Every page shows live data (products, drafts, the night shift): never pre-render.
 export const dynamic = 'force-dynamic'
 
 export default async function DashboardLayout({ children }: { children: React.ReactNode }) {
   const supabase = db()
-  const dayEnd = now(); dayEnd.setHours(23, 59, 59, 999)
-
-  const [{ data: profile }, { data: products }, { data: notifications }, inbox, { count: meetingsToday }, hold, { data: lastNight }] = await Promise.all([
-    supabase.from('profiles').select('active_product_id').eq('id', 1).single(),
-    supabase.from('products').select('id, name, status, announcing_launch, raising, ad_budget_monthly').eq('status', 'active').order('created_at'),
-    supabase.from('notifications').select('*').order('created_at', { ascending: false }).limit(30),
-    inboxItems(),
-    supabase.from('meetings').select('id', { count: 'exact', head: true }).eq('status', 'scheduled')
-      .gte('scheduled_at', nowIso()).lte('scheduled_at', dayEnd.toISOString()),
+  const [{ data: products }, items, hold, { data: lastNight }] = await Promise.all([
+    supabase.from('products').select('id').eq('status', 'active'),
+    needsYou(),
     holdState().then(toView),
     supabase.from('nights').select('id, status, started_at, finished_at, error_message, paused_reason')
       .order('started_at', { ascending: false }).limit(1).maybeSingle(),
+    applyModelSettings(),
   ])
-  // Last night's shift, judged now (nothing is written at boot).
-  const night = nightHealth({ lastNight: lastNight as NightRow | null, schedule: readNightSchedule(), now: now(), tz: localZone() })
 
   // No login and no separate onboarding gate: with no products yet, the only
   // useful screen is the first-product wizard.
   if (!products || products.length === 0) redirect('/onboarding')
 
-  const active = products.find(p => p.id === profile?.active_product_id) ?? products[0]
+  // Last night's shift, judged now (nothing is written at boot).
+  const schedule = readNightSchedule()
+  const night = nightHealth({ lastNight: lastNight as NightRow | null, schedule, now: now(), tz: localZone() })
+  const ai = aiStatus()
 
   return (
-    <div className="min-h-screen bg-mk-bg flex">
-      <Sidebar inbox={inbox.reduce((n, i) => n + i.count, 0)} meetingsToday={meetingsToday ?? 0} />
-      <main className="flex-1 ml-60 min-h-screen">
-        <div className="fixed top-0 right-0 left-60 h-12 bg-mk-bg/80 backdrop-blur-sm border-b border-mk-line flex items-center justify-end gap-1 px-6 z-30">
-          <CompanyControls initial={hold} />
-          <ThemeToggle />
-          <NotificationBell
-            initialNotifications={(notifications ?? []) as Parameters<typeof NotificationBell>[0]['initialNotifications']}
-          />
+    <div className="min-h-screen bg-mk-bg">
+      <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-mk-card focus:px-4 focus:py-2 focus:text-mk-text focus:outline-2 focus:outline-mk-accent">
+        Skip to the page
+      </a>
+      <Nav productCount={products.length} needsYou={needsYouCount(items)} hold={hold}
+        aiLabel={ai.teamReady ? ai.teamLabel : 'Not set up yet'}
+        nextShift={schedule ? `Next shift ${String(schedule.hour).padStart(2, '0')}:00` : 'The night shift isn’t scheduled'} />
+      <div className="min-w-0 md:ml-56">
+        <div className="sticky top-0 z-30 border-b border-mk-line bg-mk-bg/95 px-4 py-3 backdrop-blur-sm md:px-8">
+          <AskBar />
         </div>
-        <div className="pt-12">
-          <ProductBar
-            products={products.map(p => ({ id: p.id as string, name: p.name as string }))}
-            currentId={active.id as string}
-            enabled={{ pr: Boolean(active.announcing_launch), ads: Number(active.ad_budget_monthly ?? 0) > 0, investor: Boolean(active.raising) }}
-          />
-          <Presence initial={hold} />
-          <SafetyBanners initial={hold} night={nightNeedsBanner(night) ? night : null} />
+        <Presence initial={hold} />
+        <SafetyBanners initial={hold} night={nightNeedsBanner(night) ? night : null} />
+        <main id="main" tabIndex={-1} className="focus:outline-none">
           {children}
-        </div>
-      </main>
+        </main>
+      </div>
+      <Keys />
     </div>
   )
 }

@@ -89,7 +89,15 @@ export function latestSlot(now: number, hour: number, tz: string): number {
   return zonedTime(y.getUTCFullYear(), y.getUTCMonth() + 1, y.getUTCDate(), hour, tz)
 }
 
-function clockTime(ms: number, tz: string): string {
+/** Local `hour`:00 on the calendar day after `now`'s, in `tz` (Needs you's "Not now"). */
+export function tomorrowAt(now: number, hour: number, tz: string): number {
+  const p = partsIn(tz, now)
+  const t = new Date(Date.UTC(p.y, p.m - 1, p.d + 1))
+  return zonedTime(t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate(), hour, tz)
+}
+
+/** "02:05" in `tz`. */
+export function clockTime(ms: number, tz: string): string {
   const p = partsIn(tz, ms)
   return `${String(p.h).padStart(2, '0')}:${String(p.mi).padStart(2, '0')}`
 }

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { AGENT_KEYS, type AgentKey } from '@/lib/llm/models'
 import { describeFailure, startAgentRun } from '@/lib/engine/orchestrator'
+import { hrefFor } from '@/lib/ui/route-map'
 
 /**
  * Run one agent again from the approved strategy. Accepts JSON or a plain form
@@ -22,7 +23,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ agent: 
 
   try {
     const runId = await startAgentRun(productId, agent as AgentKey)
-    if (!type.includes('application/json')) return NextResponse.redirect(new URL(req.headers.get('referer') ?? '/brief', req.url), 303)
+    if (!type.includes('application/json')) return NextResponse.redirect(new URL(req.headers.get('referer') ?? hrefFor('today'), req.url), 303)
     return NextResponse.json({ success: true, runId })
   } catch (err) {
     return NextResponse.json({ error: describeFailure(err).message }, { status: 400 })

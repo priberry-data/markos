@@ -1,95 +1,124 @@
+import Link from 'next/link'
 import { db } from '@/lib/db'
 import { getActiveProduct } from '@/lib/products/active'
-import { agentStatus, currentOutput } from '@/lib/engine/status'
-import { gatherMetrics } from '@/lib/engine/agents/review'
-import { spendLabel } from '@/lib/company/spend-label'
-import { WeeklyReviewSchema } from '@/lib/engine/schemas'
-import { LineChart, Activity, PenLine, ThumbsUp, ThumbsDown, ListChecks, Compass } from 'lucide-react'
-import { PageHeader, Card, SectionTitle, Empty, NeedsStrategy } from '@/components/engine/ui'
-import { AgentMeta } from '@/components/engine/agent-meta'
-import { RunAgentButton } from '@/components/engine/run-agent-button'
 import { RunWatcher } from '@/components/engine/run-watcher'
-import { AddMetric, ApplyChanges } from '@/components/engine/review-actions'
+import { ContentPiece, mayHaveGoneOut, type ContentPieceData } from '@/components/engine/content-piece'
+import { OutreachCard, type OutreachTarget } from '@/components/engine/outreach-card'
+import { BulkApproveButton } from '@/components/engine/bulk-approve-button'
+import { hrefFor } from '@/lib/ui/route-map'
+import { cn } from '@/lib/utils'
 
 export const dynamic = 'force-dynamic'
 
-function Stat({ label, value }: { label: string; value: number | string }) {
-  return <div className="bg-mk-bg border border-mk-line rounded-xl p-3"><p className="text-xl font-semibold text-mk-text">{value}</p><p className="text-xs text-mk-muted">{label}</p></div>
-}
+const pill = 'rounded-lg px-3 py-1.5 text-sm focus-visible:outline-2 focus-visible:outline-mk-accent'
 
-export default async function ReviewPage() {
+type Row = ContentPieceData & { product_id: string; performance_json?: { last_error?: unknown } | null }
+
+// Review: every draft waiting for you, from every product, grouped by product and shown as it
+// will go out. The counts are the same ones Today shows. Nothing is posted or sent until you
+// approve it. ?product= narrows the page to one product.
+export default async function ReviewPage({ searchParams }: { searchParams: Promise<{ tab?: string; product?: string }> }) {
+  const { tab: asked, product: wanted } = await searchParams
+  const tab = asked === 'outreach' ? 'outreach' : 'content'
   const supabase = db()
-  const { product } = await getActiveProduct(supabase)
-  if (!product) return null
-  const [{ data: brain }, status, output, metrics, { data: numbers }] = await Promise.all([
-    supabase.from('product_brains').select('strategy_status').eq('product_id', product.id).maybeSingle(),
-    agentStatus(product.id, 'review'),
-    currentOutput(product.id, 'review'),
-    gatherMetrics(product.id),
-    supabase.from('metric_entries').select('metric, value, note, recorded_for').eq('product_id', product.id).order('recorded_for', { ascending: false }).limit(10),
+  const { products } = await getActiveProduct(supabase)
+  // The same products Today counts drafts for.
+  const live = products.filter(p => p.status === 'active')
+  if (live.length === 0) return null
+  const only = wanted ? live.find(p => p.id === wanted) ?? null : null
+  const ids = only ? [only.id] : live.map(p => p.id)
+
+  const [{ data: pieces }, { data: targets }, { data: brains }] = await Promise.all([
+    supabase.from('content_items').select('id, product_id, platform, content_type, title, hook, body, hashtags, cta, goal, visual_idea, scheduled_at, status, edited, updated_at, rejected_reason, performance_json')
+      .in('product_id', ids).eq('status', 'draft').order('scheduled_at'),
+    supabase.from('outreach_targets').select('*').in('product_id', ids).eq('status', 'identified').order('verified', { ascending: false }),
+    supabase.from('product_brains').select('product_id, strategy_status').in('product_id', ids),
   ])
-  const parsed = output ? WeeklyReviewSchema.safeParse(output.content_json) : null
-  const review = parsed?.success ? parsed.data : null
-  const replyRate = metrics.outreach.contacted ? `${Math.round((metrics.outreach.replied / metrics.outreach.contacted) * 100)}%` : '—'
+  const drafts = ((pieces ?? []) as Row[]).map(({ performance_json, ...p }) => ({
+    ...p, last_error: typeof performance_json?.last_error === 'string' ? performance_json.last_error : null,
+  }))
+  const outreach = (targets ?? []) as Array<OutreachTarget & { product_id: string }>
+  const canEmail = Boolean(process.env.RESEND_API_KEY && process.env.RESEND_FROM_EMAIL)
+  const shownProducts = live.filter(p => ids.includes(p.id))
+  const tabs = [
+    { key: 'content', label: 'Posts', n: drafts.length },
+    { key: 'outreach', label: 'Outreach messages', n: outreach.length },
+  ]
+  const keep = only?.id
+  const groups = shownProducts.map(p => ({
+    product: p,
+    posts: drafts.filter(d => d.product_id === p.id),
+    outreach: outreach.filter(t => t.product_id === p.id),
+    strategyWaiting: (brains ?? []).some(b => b.product_id === p.id && b.strategy_status === 'draft'),
+  }))
+  const visible = groups.filter(g => (tab === 'content' ? g.posts.length : g.outreach.length) > 0)
+  const many = live.length > 1
 
   return (
-    <div className="p-8 max-w-5xl space-y-5">
-      <RunWatcher productId={product.id} />
-      <PageHeader icon={LineChart} title="Weekly review" subtitle={<AgentMeta name="PULSE" status={status} />}
-        actions={brain?.strategy_status === 'approved' && <RunAgentButton productId={product.id} agent="review" name="PULSE" label="Run this week’s review" running={status.running} />} />
+    <div className="mx-auto max-w-4xl space-y-6 px-4 py-8 md:px-8">
+      {shownProducts.map(p => <RunWatcher key={p.id} productId={p.id} />)}
+      <header>
+        <h1 className="text-2xl font-bold text-mk-text">Review</h1>
+        <p className="mt-1 text-mk-body">
+          {only ? `Drafts for ${only.name}` : many ? 'Drafts from every product' : `Drafts for ${live[0].name}`}, each shown as it will go out. Nothing is posted or sent until you approve it.
+        </p>
+      </header>
 
-      {brain?.strategy_status !== 'approved' ? <NeedsStrategy /> : (
-        <>
-          <Card>
-            <SectionTitle icon={Activity}>Last 7 days — what actually happened</SectionTitle>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <Stat label="Pieces posted" value={metrics.content.posted} />
-              <Stat label="Approved, not yet posted" value={metrics.content.approved} />
-              <Stat label="Rejected" value={metrics.content.rejected} />
-              <Stat label="Edited by you" value={metrics.content.edited} />
-              <Stat label="People contacted" value={metrics.outreach.contacted} />
-              <Stat label="Reply rate" value={replyRate} />
-              <Stat label="In talks / won" value={`${metrics.outreach.inTalks} / ${metrics.outreach.won}`} />
-              <Stat label="AI spend" value={spendLabel({ usd: metrics.aiCostUsd, unknownCalls: metrics.aiCostUnknownCalls })} />
-            </div>
-            <p className="text-xs text-mk-muted mt-3">MarkOS only counts what it can see. Traffic, signups and revenue come from you, below.</p>
-          </Card>
+      {groups.filter(g => g.strategyWaiting).map(g => (
+        <Link key={g.product.id} href={hrefFor('strategy')} className="block rounded-2xl border border-mk-warn/40 bg-mk-card px-5 py-4 hover:border-mk-warn focus-visible:outline-2 focus-visible:outline-mk-accent">
+          <p className="font-medium text-mk-text">{many ? `${g.product.name}: the` : 'The'} marketing strategy is waiting for your approval</p>
+          <p className="text-sm text-mk-muted">Nothing new is written until you approve it. Open the strategy →</p>
+        </Link>
+      ))}
 
-          <Card>
-            <SectionTitle icon={PenLine}>Your numbers</SectionTitle>
-            <AddMetric productId={product.id} />
-            {(numbers ?? []).length > 0 && (
-              <ul className="mt-4 space-y-1">{(numbers ?? []).map((n, i) => (
-                <li key={i} className="text-sm text-mk-body"><span className="text-mk-muted">{n.recorded_for}</span> · {n.metric}: <span className="text-mk-text">{Number(n.value).toLocaleString()}</span>{n.note ? <span className="text-mk-muted"> — {n.note}</span> : null}</li>
-              ))}</ul>
-            )}
-          </Card>
+      <nav aria-label="Kinds of draft" className="flex flex-wrap gap-2">
+        {tabs.map(t => (
+          <Link key={t.key} href={hrefFor('drafts', { tab: t.key === 'content' ? undefined : t.key, product: keep })} aria-current={tab === t.key ? 'page' : undefined}
+            className={cn(pill, tab === t.key ? 'bg-mk-line/70 font-medium text-mk-text' : 'text-mk-muted hover:text-mk-text')}>
+            {t.label} <span className={tab === t.key ? undefined : 'text-mk-muted'}>{t.n}</span>
+          </Link>
+        ))}
+      </nav>
 
-          {!review ? (
-            <Empty icon={LineChart} title="No review yet">Run PULSE at the end of a week. It reviews only what happened — never made-up numbers.</Empty>
-          ) : (
-            <>
-              <Card><SectionTitle icon={LineChart}>Summary</SectionTitle><p className="text-sm text-mk-body whitespace-pre-wrap">{review.summary}</p></Card>
-              <div className="grid md:grid-cols-2 gap-5">
-                <Card><SectionTitle icon={ThumbsUp}>What worked</SectionTitle><ul className="space-y-1.5">{review.what_worked.map((w, i) => <li key={i} className="text-sm text-mk-body">• {w}</li>)}</ul></Card>
-                <Card><SectionTitle icon={ThumbsDown}>What didn’t</SectionTitle><ul className="space-y-1.5">{review.what_didnt.map((w, i) => <li key={i} className="text-sm text-mk-body">• {w}</li>)}</ul></Card>
-              </div>
-              <Card><SectionTitle icon={ListChecks}>Next week</SectionTitle>
-                <ul className="space-y-2">{review.recommendations.map((r, i) => <li key={i} className="text-sm"><span className="text-mk-text">{r.change}</span><span className="block text-xs text-mk-muted">{r.why}</span></li>)}</ul>
-              </Card>
-              {review.strategy_changes.length > 0 && (
-                <Card>
-                  <SectionTitle icon={Compass} right={<ApplyChanges productId={product.id} changes={review.strategy_changes} />}>Suggested strategy changes</SectionTitle>
-                  <ul className="space-y-2">{review.strategy_changes.map((c, i) => (
-                    <li key={i} className="bg-mk-bg border border-mk-line rounded-xl p-3 text-sm"><span className="text-xs text-mk-accent uppercase">{c.area}</span><p className="text-mk-text">{c.change}</p><p className="text-xs text-mk-muted">{c.why}</p></li>
-                  ))}</ul>
-                  <p className="text-xs text-mk-muted mt-3">Nothing changes until you approve SAGE’s revised draft.</p>
-                </Card>
-              )}
-            </>
-          )}
-        </>
+      {many && (
+        <nav aria-label="Products" className="flex flex-wrap items-center gap-2 text-sm">
+          <Link href={hrefFor('drafts', { tab: tab === 'content' ? undefined : tab })} aria-current={!only ? 'page' : undefined}
+            className={cn(pill, !only ? 'bg-mk-line/70 font-medium text-mk-text' : 'text-mk-muted hover:text-mk-text')}>All products</Link>
+          {live.map(p => (
+            <Link key={p.id} href={hrefFor('drafts', { tab: tab === 'content' ? undefined : tab, product: p.id })} aria-current={only?.id === p.id ? 'page' : undefined}
+              className={cn(pill, only?.id === p.id ? 'bg-mk-line/70 font-medium text-mk-text' : 'text-mk-muted hover:text-mk-text')}>{p.name}</Link>
+          ))}
+        </nav>
       )}
+
+      {visible.length === 0
+        ? <Nothing what={tab === 'content' ? 'posts' : 'outreach messages'} />
+        : visible.map(g => (
+          <section key={g.product.id} aria-labelledby={`review-${g.product.id}`} className="space-y-3">
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <h2 id={`review-${g.product.id}`} className="text-lg font-semibold text-mk-text">
+                {g.product.name} <span className="font-normal text-mk-muted">· {tab === 'content' ? g.posts.length : g.outreach.length}</span>
+              </h2>
+              {tab === 'content' && (() => {
+                // A post that may already be live needs its own click, after checking.
+                const safe = g.posts.filter(p => !mayHaveGoneOut(p))
+                return safe.length > 0 ? <BulkApproveButton productId={g.product.id} items={safe.map(p => ({ id: p.id, version: p.updated_at }))} /> : null
+              })()}
+            </div>
+            {tab === 'content'
+              ? <div className="grid gap-3">{g.posts.map(p => <ContentPiece key={p.id} piece={p} />)}</div>
+              : <div className="grid gap-3">{g.outreach.map(t => <OutreachCard key={t.id} target={t} canEmail={canEmail} />)}</div>}
+          </section>
+        ))}
+    </div>
+  )
+}
+
+function Nothing({ what }: { what: string }) {
+  return (
+    <div className="rounded-2xl border border-dashed border-mk-line bg-mk-card p-10 text-center">
+      <p className="font-medium text-mk-text">No {what} waiting</p>
+      <p className="mt-1 text-mk-body">You’re all caught up.</p>
     </div>
   )
 }

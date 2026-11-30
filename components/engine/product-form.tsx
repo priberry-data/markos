@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { Loader2 } from 'lucide-react'
+import { hrefFor } from '@/lib/ui/route-map'
 
 export interface ProductFields {
   id?: string
@@ -52,7 +53,7 @@ export function ProductForm({ initial, mode }: { initial: ProductFields; mode: '
       const body = await res.json()
       if (!res.ok) throw new Error(body.error ?? 'Could not save')
       toast.success(mode === 'create' ? 'Product added — REX is researching your market' : 'Saved')
-      router.push(mode === 'create' ? '/strategy' : '/portfolio')
+      router.push(mode === 'create' ? hrefFor('strategy') : hrefFor('products'))
       router.refresh()
     } catch (err) {
       toast.error((err as Error).message)

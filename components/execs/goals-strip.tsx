@@ -1,9 +1,10 @@
 import Link from 'next/link'
 import { Target } from 'lucide-react'
 import { Avatar } from './team-card'
-import { ConfirmGoals, ProposeGoals } from './goals-client'
+import { ConfirmGoals, ProposeGoals } from '@/components/settings/goals'
 import type { Goal } from '@/lib/engine/execs/goals'
 import { nowMs } from '@/lib/utils/clock'
+import { hrefFor } from '@/lib/ui/route-map'
 
 // "What we're working toward" — the first thing on Home and in the room.
 
@@ -29,7 +30,7 @@ export function GoalsStrip({ goals, products, compact = false }: { goals: Goal[]
         <Target className="w-5 h-5 text-mk-accent" />
         <p className="font-semibold text-mk-text">What we’re working toward</p>
         {proposed && <span className="text-[10px] uppercase tracking-wide px-2 py-0.5 rounded-full bg-mk-warn/15 text-mk-warn">drafted — waiting for you</span>}
-        <Link href="/goals" className="ml-auto text-sm text-mk-accent hover:underline">{proposed ? 'Review' : 'Edit'} goals →</Link>
+        <Link href={hrefFor('goals')} className="ml-auto text-sm text-mk-accent hover:underline">{proposed ? 'Review' : 'Edit'} goals →</Link>
       </div>
       {company && (
         <div className="rounded-xl bg-mk-accent/10 border border-mk-accent/20 px-4 py-3">

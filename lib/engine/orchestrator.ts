@@ -20,6 +20,7 @@ import { findPlaceholder } from './sources'
 import { marketingRuns } from '@/lib/engine/runs'
 import { assertNotPaused } from '@/lib/company/controls'
 import { nowIso } from '@/lib/utils/clock'
+import { hrefFor } from '@/lib/ui/route-map'
 
 // ARIA — the orchestrator.
 //
@@ -148,7 +149,7 @@ async function planningPhase(runId: string, productId: string, signal: AbortSign
       type: 'approval_needed',
       title: 'Your strategy is ready',
       message: `SAGE drafted a strategy for ${brain.product.name} from ${research.sources.length} live sources. Review it, edit anything, then approve to start the content.`,
-      actionUrl: '/strategy',
+      actionUrl: hrefFor('strategy'),
     })
   } catch (err) {
     await failRun(runId, productId, err, signal)
@@ -255,7 +256,7 @@ export async function reviseStrategy(productId: string, notes: string): Promise<
         type: 'approval_needed',
         title: 'SAGE revised your strategy',
         message: 'A new draft is ready for your review.',
-        actionUrl: '/strategy',
+        actionUrl: hrefFor('strategy'),
       })
     } catch (err) {
       await failRun(run.id, productId, err, signal)
@@ -456,7 +457,7 @@ async function finishRun(runId: string, productId: string, warnings: string[], l
     type: warnings.length ? 'run_warnings' : 'agent_complete',
     title: warnings.length ? `${label} finished with ${warnings.length} note(s)` : `${label} finished`,
     message: warnings.length ? warnings[0] : 'Your content, search plan and distribution targets are ready for review.',
-    actionUrl: '/approvals',
+    actionUrl: hrefFor('drafts'),
   })
 }
 
@@ -524,7 +525,7 @@ export async function startWeeklyReview(productId: string): Promise<string> {
       })
       await updateRun(run.id, { status: warnings.length ? 'failed' : 'completed', phase: null, progress: 100, warnings, error: warnings[0] ?? null })
       if (!warnings.length) {
-        await notify(productId, { type: 'analytics_ready', title: 'Your weekly review is ready', message: 'PULSE reviewed the week from what actually happened.', actionUrl: '/review' })
+        await notify(productId, { type: 'analytics_ready', title: 'Your weekly review is ready', message: 'PULSE reviewed the week from what actually happened.', actionUrl: hrefFor('weekly') })
       }
     } catch (err) {
       await failRun(run.id, productId, err, signal)

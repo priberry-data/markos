@@ -41,7 +41,12 @@ jobs:
           node scripts/markos.mjs start
           node -e "fetch('http://localhost:3001/api/health').then(r=>r.json()).then(j=>{console.log(j);if(!j.ok)process.exit(1)})"
       - name: pages answer
-        run: node -e "Promise.all(['/','/settings'].map(p=>fetch('http://localhost:3001'+p).then(r=>{console.log(p,r.status);if(r.status>=500)process.exit(1)}))).catch(e=>{console.error(e);process.exit(1)})"
+        run: node -e "Promise.all(['/','/asks','/team','/team/more','/team/cmo','/review','/what-happened','/settings','/settings/product','/settings/goals'].map(p=>fetch('http://localhost:3001'+p).then(r=>{console.log(p,r.status);if(r.status>=500)process.exit(1)}))).catch(e=>{console.error(e);process.exit(1)})"
+      - name: a fresh install shows only the week-one screens, and every old page redirects
+        # Adds one product through the database's REST API, reads / and the main pages without a
+        # browser, then deletes the product again (scripts/check-pages.mjs).
+        timeout-minutes: 5
+        run: node scripts/check-pages.mjs
       - name: backup
         run: node scripts/markos.mjs backup
       - name: night shift, end to end (fake AI, no plan used)

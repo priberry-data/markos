@@ -99,7 +99,7 @@ describe('publishing approved posts', () => {
     expect(res.failed).toBe(1)          // the second is not attempted
     const { data: n } = await db().from('notifications').select('action_url').eq('product_id', productId).eq('type', 'post_failed')
       .order('created_at', { ascending: false }).limit(1).single()
-    expect(n!.action_url).toBe('/settings')
+    expect(n!.action_url).toBe('/settings#connections')
   })
 })
 

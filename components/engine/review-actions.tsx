@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { Loader2, Plus, Sparkles } from 'lucide-react'
+import { hrefFor } from '@/lib/ui/route-map'
 
 const input = 'bg-mk-bg border border-mk-line rounded-lg px-3 py-2 text-sm text-mk-text focus:outline-none focus:border-mk-accent'
 
@@ -46,7 +47,7 @@ export function ApplyChanges({ productId, changes }: { productId: string; change
       setBusy(false)
       if (!res.ok) return toast.error((await res.json()).error)
       toast.success('SAGE is drafting a revised strategy — review it on the Strategy page')
-      router.push('/strategy')
+      router.push(hrefFor('strategy'))
     }} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-medium bg-mk-accent text-white disabled:opacity-50">
       {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />} Ask SAGE to apply these
     </button>

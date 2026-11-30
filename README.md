@@ -173,7 +173,8 @@ alone.
    asleep at 02:00 runs it when it wakes (Mac, Windows, systemd), and one that was off runs it when
    it next starts (Windows and systemd, not a Mac). With cron, a missed night is skipped.
 4. Optional, in `.env.local`:
-   - `RESEND_API_KEY` + `RESEND_FROM_EMAIL` to send outreach you approve
+   - `RESEND_API_KEY` + `RESEND_FROM_EMAIL` to send outreach you approve, and, if you turn it on
+     in Settings › Connections, the morning brief to your own address
    - your own X / LinkedIn app keys, then connect them in Settings so approved posts go out on time
    - `GEMINI_API_KEY` / `ANTHROPIC_API_KEY`, if you'd rather keep those keys here than in
      Settings (these win over Settings)
@@ -227,19 +228,19 @@ them: set a spending limit with that provider.
 
 ## Finding your way
 
-MarkOS has six places, in the sidebar:
+MarkOS has four places, in the sidebar (a bar along the top on a phone-sized window), and the
+Ask bar on top of every screen. Press `/` anywhere to jump to it; Enter sends.
 
 | | What it answers |
 |---|---|
-| **Home** | Who's on my team and what are they doing? Your team as cards (working now, queued, latest report), what's waiting for you, one box to tell the team anything (typed or spoken), and the morning brief. Click anyone to open their desk. |
-| **Goals** | What are we all working toward? One company goal and a few per product, each with an owner, a number and a date. Drafted from your docs; you confirm. Every agent reads them. |
-| **Team room** | What are they saying? The group chat. @mention someone, or just talk. |
-| **Inbox** | What's waiting for me? Every decision, approval, draft and to-do across all products, most important first. |
-| **Calendar** | When am I meeting whom? The meetings Myra booked, and your action items. |
-| **Products** | Everything about one product. Open its workspace for these tabs: To approve, Research, Strategy, Content, Distribution, Search & AI, Creative, Pipeline, Customers, Quality, Weekly review. |
+| **Today** | What needs me? Everything waiting for you, most important first, then the morning brief. **Review** (from Today) shows every draft post and outreach message exactly as it will go out; nothing goes out until you approve it. |
+| **Asks** | What did I ask for, and how far did it get? Each ask with one status word: Working, Needs you, Done or Couldn't do it, and the work it became. |
+| **Team** | Who does what? Each seat has a desk, and the seats that own views keep them as tabs: Marketing's research, strategy, content, images, search, communities and creators, and weekly review; Sales' pipeline; the Customer team's customers; QA's quality; the CFO's fundraising. The Team room and Calendar are linked from here for now. |
+| **Settings** | Your AI, the night shift, connections and limits. Goals live under Settings too. |
 
-At the bottom: **Team & roles** (who does what, the chain of command, the skills) and
-**Settings**.
+With a second product, **Products** joins the sidebar. Pause and Away sit at the foot of the
+sidebar. Old addresses (`/brief`, `/inbox`, `/approvals`, `/strategy` and the rest) still work:
+they forward to the new place.
 
 ## How it keeps your machine safe
 
@@ -310,6 +311,12 @@ on your computer. These are the things that do go out, and how to change each:
 - **Only after you say so:** emails and pitches go out through Resend when you click Send; posts
   go to X or LinkedIn at their scheduled time once you've approved them; and the sign-in to
   connect those accounts happens when you start it.
+- **The morning brief by email, if you turn it on** (Settings › Connections, off by default): after
+  each scheduled night, its text goes through Resend to your own address, which you confirm from
+  a link that only works on this computer. It holds the headline, up to 3 decisions, how many
+  drafts wait and whether the night finished; text from a customer and anything shaped like a key
+  are replaced by "Open MarkOS to read this". Nothing is sent while Paused or after Run now, and
+  `MARKOS_KEEP_LOCAL=1` in `.env.local` turns it off entirely.
 - **Databases you connect** (Settings → Data connections): MarkOS runs read-only queries against
   them, wherever they are hosted.
 - **Installing and building.** `npm install` downloads packages from npm (the database too). The
@@ -368,7 +375,7 @@ switches, and your choice is remembered.
 - In the meeting room you talk to the execs. When you end the meeting, Myra writes the
   minutes, and every action item becomes a dated task. Yours show as your to-dos.
 - She books at most one decision meeting a day (the five decisions that matter most),
-  plus a weekly staff meeting early in the week. Everything else stays in your Inbox.
+  plus a weekly staff meeting early in the week. Everything else waits in Needs you, on Today.
 
 Every exec carries a **skill**: a playbook distilled, with credit, from the best
 operators in its field. Its reports run that skill on **analytics the code
@@ -381,7 +388,8 @@ hop only, never a chain). Anything public waits for your one-tap OK:
 - approving a post is your OK to publish it at its scheduled time; if the AI rewrites it
   after that (or you restore an earlier version), it waits for your OK again, while your
   own edits keep it
-- an email or pitch goes out only when you press Send, to an address you confirmed
+- an email or pitch goes out only when you press Send, to an address you confirmed; the one
+  email that goes by itself is the morning brief to your own confirmed address, if you turn it on
 
 **The night shift** reads any new product, works your queued instructions first,
 gives two products (the longest-waiting) a full marketing and prospecting pass,

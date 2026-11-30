@@ -1,0 +1,119 @@
+// Today (`/`): the status line, Needs you, what happened overnight and your latest asks.
+// todayView() reads everything once; statusLine() is pure, so every state is tested.
+import { db } from '@/lib/db'
+import type { InboxItem } from '@/lib/engine/execs/inbox'
+import type { LogEntry } from '@/lib/engine/execs/night'
+import { readNightSchedule } from '@/lib/company/night-health'
+import { localZone, now, nowMs } from '@/lib/utils/clock'
+import { listAsks, type Ask } from './asks'
+import { callsLabel, costLabel, type CallRow } from './calls'
+import { needsYou, needsYouCount } from './needs-you'
+import { lastFinishedNight, nightDetail, runningNight } from './nights'
+import { overnightLines, stepCounts, type NightRow } from './what-happened'
+
+export interface StatusInput {
+  /** The shift running now, with the step it's on (already safe to show). */
+  running: { step: string } | null
+  /** The latest night that ended, with the calls made while it ran. */
+  last: {
+    status: string; log: LogEntry[] | null; paused_reason?: string | null; calls: CallRow[]
+    /** schedule or manual (Run now); with started_at, picks "Last night", "Thursday’s shift"… */
+    trigger?: string; started_at?: string | null
+  } | null
+  schedule: { hour: number } | null
+  /** The clock and time zone the label is read in (lib/utils/clock). */
+  now?: number
+  tz?: string
+}
+
+export type StatusAction = 'run' | 'stop' | 'settings'
+export interface StatusLine { parts: string[]; action: StatusAction | null }
+
+const hh = (h: number) => `${String(h).padStart(2, '0')}:00`
+
+/**
+ * "Last night: 6 done · 1 couldn’t · ≈ 18 AI calls · uses your Claude plan · Next shift 02:00"
+ * and Run now (shiftLabel names an older or manual shift instead of "Last night"); "Tonight’s shift is working: <step>" and Stop; "No night shift yet"; or "The
+ * night shift isn’t scheduled" and Settings.
+ */
+const HOUR = 3600_000
+
+/**
+ * What to call the latest finished shift: "Last night" only for a scheduled night that started
+ * in the last 24 hours. A Run now from today is "The shift you started at 15:10"; an older one
+ * is "Thursday’s shift" within a week, else "The shift on 3 Nov".
+ */
+export function shiftLabel(last: { trigger?: string; started_at?: string | null }, now?: number, tz?: string): string {
+  if (!last.started_at || now === undefined) return 'Last night'
+  const at = Date.parse(last.started_at)
+  if (Number.isNaN(at)) return 'Last night'
+  const age = now - at
+  const day = (ms: number) => new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(ms)
+  if (last.trigger === 'schedule' && age >= 0 && age < 24 * HOUR) return 'Last night'
+  if (last.trigger !== 'schedule' && day(at) === day(now)) {
+    return `The shift you started at ${new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(at)}`
+  }
+  if (age < 7 * 24 * HOUR) return `${new Intl.DateTimeFormat('en-GB', { timeZone: tz, weekday: 'long' }).format(at)}’s shift`
+  return `The shift on ${new Intl.DateTimeFormat('en-GB', { timeZone: tz, day: 'numeric', month: 'short' }).format(at)}`
+}
+
+export function statusLine(v: StatusInput): StatusLine {
+  if (v.running) return { parts: [`Tonight’s shift is working: ${v.running.step}`], action: 'stop' }
+  const next = v.schedule ? `Next shift ${hh(v.schedule.hour)}` : 'The night shift isn’t scheduled'
+  const action: StatusAction = v.schedule ? 'run' : 'settings'
+  if (!v.last) return { parts: ['No night shift yet', next], action }
+  const { done, failed } = stepCounts(v.last.log)
+  const parts = [`${shiftLabel(v.last, v.now, v.tz)}: ${done} done`, `${failed} couldn’t`]
+  if (v.last.status === 'failed' || (v.last.status === 'partial' && v.last.paused_reason)) parts.push('stopped early')
+  if (v.last.status === 'cancelled') parts.push('stopped before it finished')
+  parts.push(callsLabel(v.last.calls.length))
+  const cost = costLabel(v.last.calls)
+  if (cost) parts.push(cost)
+  parts.push(next)
+  return { parts, action }
+}
+
+export interface Overnight { nightId: string; headline: string | null; lines: NightRow[] }
+
+export interface TodayView {
+  greeting: string
+  status: StatusLine
+  running: boolean
+  items: InboxItem[]
+  count: number
+  overnight: Overnight | null
+  asks: Ask[]
+}
+
+export function greetingAt(hour: number, name: string | null): string {
+  const g = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening'
+  return name ? `${g}, ${name}` : g
+}
+
+export async function todayView(): Promise<TodayView> {
+  const [running, last, items, asks, { data: profile }] = await Promise.all([
+    runningNight(), lastFinishedNight(), needsYou(), listAsks(5),
+    db().from('profiles').select('name').eq('id', 1).maybeSingle(),
+  ])
+  const [lastDetail, runDetail] = await Promise.all([
+    last ? nightDetail(last) : null,
+    running ? nightDetail(running) : null,
+  ])
+  const schedule = readNightSchedule()
+  const runningStep = runDetail ? (runDetail.rows.at(-1)?.step ?? 'starting') : null
+  return {
+    greeting: greetingAt(now().getHours(), (profile?.name as string | null)?.split(' ')[0] || null),
+    status: statusLine({
+      running: runningStep ? { step: runningStep } : null,
+      last: last && lastDetail ? { status: last.status, log: last.log, paused_reason: last.paused_reason, calls: lastDetail.calls, trigger: last.trigger, started_at: last.started_at } : null,
+      schedule,
+      now: nowMs(),
+      tz: localZone(),
+    }),
+    running: Boolean(running),
+    items,
+    count: needsYouCount(items),
+    overnight: last && lastDetail ? { nightId: last.id, headline: last.brief?.headline ?? null, lines: overnightLines(lastDetail.rows) } : null,
+    asks,
+  }
+}

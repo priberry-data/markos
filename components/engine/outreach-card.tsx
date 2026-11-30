@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
-import { Check, ExternalLink, Loader2, Mail, Pencil, ShieldCheck, Sparkles, X } from 'lucide-react'
+import { Check, ExternalLink, Mail, Pencil, ShieldCheck, Sparkles, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { CopyButton } from './copy-button'
 
@@ -37,7 +37,7 @@ const STAGES = [
   { key: 'not_a_fit', label: 'Not a fit' },
 ]
 
-const input = 'w-full bg-mk-bg border border-mk-line rounded-lg px-3 py-2 text-sm text-mk-text focus:outline-none focus:border-mk-accent'
+const input = 'w-full bg-mk-bg border border-mk-control-line rounded-lg px-3 py-2 text-sm text-mk-text focus:border-mk-accent focus-visible:outline-2 focus-visible:outline-mk-accent'
 
 export function OutreachCard({ target, canEmail }: { target: OutreachTarget; canEmail: boolean }) {
   const router = useRouter()
@@ -75,7 +75,7 @@ export function OutreachCard({ target, canEmail }: { target: OutreachTarget; can
       <div className="flex flex-wrap items-start gap-2">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[10px] uppercase tracking-wide px-2 py-0.5 rounded-full bg-mk-line text-mk-body">{target.type}</span>
+            <span className="text-xs px-2 py-0.5 rounded-full bg-mk-line text-mk-body">{target.type}</span>
             {target.url
               ? <a href={target.url} target="_blank" rel="noopener noreferrer" className="font-medium text-mk-text hover:underline inline-flex items-center gap-1">{target.name} <ExternalLink className="w-3 h-3 text-mk-muted" /></a>
               : <span className="font-medium text-mk-text">{target.name}</span>}
@@ -108,7 +108,7 @@ export function OutreachCard({ target, canEmail }: { target: OutreachTarget; can
             <button disabled={busy !== null} onClick={() => req(`/api/items/outreach/${target.id}`, 'PATCH', {
               handle_or_email: draft.email || null, draft_subject: draft.subject || null, outreach_draft: draft.body,
             }, 'Saved', 'save')} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-mk-accent text-white">
-              {busy === 'save' && <Loader2 className="w-3 h-3 animate-spin" />} Save
+              {busy === 'save' && <span aria-hidden="true" className="h-2 w-2 rounded-full bg-current mk-breathe" />} Save
             </button>
           </div>
         </div>
@@ -138,7 +138,7 @@ export function OutreachCard({ target, canEmail }: { target: OutreachTarget; can
             onKeyDown={e => { if (e.key === 'Enter' && text.trim()) action({ action: 'refine', instruction: text }, 'Rewritten', 'refine') }} />
           <button disabled={busy !== null || !text.trim()} onClick={() => action({ action: 'refine', instruction: text }, 'Rewritten', 'refine')}
             className="inline-flex items-center gap-1.5 px-3 rounded-lg text-xs font-medium bg-mk-accent text-white disabled:opacity-50">
-            {busy === 'refine' ? <Loader2 className="w-3 h-3 animate-spin" /> : <Sparkles className="w-3 h-3" />} Rewrite
+            {busy === 'refine' ? <span aria-hidden="true" className="h-2 w-2 rounded-full bg-current mk-breathe" /> : <Sparkles className="w-3 h-3" />} Rewrite
           </button>
         </div>
       )}
@@ -162,7 +162,7 @@ export function OutreachCard({ target, canEmail }: { target: OutreachTarget; can
             <button disabled={busy !== null} onClick={() => req(`/api/outreach/${target.id}/send`, 'POST',
               { version: target.updated_at, to: target.handle_or_email, subject: target.draft_subject, body: target.outreach_draft }, `Sent to ${target.handle_or_email}`, 'send')}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-mk-ok/15 text-mk-ok disabled:opacity-50">
-              {busy === 'send' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Mail className="w-3.5 h-3.5" />} Send email
+              {busy === 'send' ? <span aria-hidden="true" className="h-2 w-2 rounded-full bg-current mk-breathe" /> : <Mail className="w-3.5 h-3.5" />} Send email
             </button>
           )}
           {target.sent_at && <span className="text-xs text-mk-ok px-2">Sent {new Date(target.sent_at).toLocaleDateString()}</span>}

@@ -19,6 +19,8 @@ import { runChecks } from './qa'
 import { draftOutreach } from './customers'
 import { markMissedMeetings, planMeetings, retryCalendarSync } from './office'
 import { EXECS } from './roster'
+import { hrefFor } from '@/lib/ui/route-map'
+import { sendMorningEmail } from '@/lib/company/brief-email'
 
 const NOTHING_NEW = 'Nothing new since the last report'
 
@@ -46,7 +48,13 @@ const NIGHT_LOCAL_MINUTES = 300
 /** The same limit in hours, as Settings shows it. */
 export const NIGHT_HOURS = NIGHT_LOCAL_MINUTES / 60
 
-type LogEntry = { at: string; step: string; status: 'done' | 'failed' | 'skipped'; detail?: string }
+/**
+ * One line of the night's log. `at` is when the step ended; `startedAt` when its last attempt
+ * began, and `seat` who did it (What happened shows both). Nights before Slice 2 have neither.
+ */
+export type LogEntry = { at: string; startedAt?: string; seat?: string; step: string; status: 'done' | 'failed' | 'skipped'; detail?: string }
+/** A step's seat: an exec key, or 'chief_of_staff'. */
+type Seat = ExecKey | 'chief_of_staff'
 
 /**
  * How small tonight is (design §9, Pause and Away):
@@ -158,15 +166,18 @@ export async function runNight(nightId: string, signal: AbortSignal, opts: { onl
   }
 
   /** Run one step; usage limits wait for the reset when that's before morning. */
-  const step = async (name: string, fn: () => Promise<string | void>) => {
+  const step = async (name: string, fn: () => Promise<string | void>, seat?: Seat) => {
     if (signal.aborted) throw new StopNight('Stopped by you.')
     await syncNight()
     const hit = spendCapHit(night, nowMs())
     if (hit) throw new StopNight(hit.message)
     for (;;) {
+      // Per attempt, so a wait for a usage-limit reset isn't counted inside the step.
+      const startedAt = nowIso()
+      const entry = (status: LogEntry['status'], detail?: string): LogEntry => ({ at: nowIso(), startedAt, ...(seat ? { seat } : {}), step: name, status, detail })
       try {
         const detail = await withSpend(night, fn)
-        log.push({ at: nowIso(), step: name, status: 'done', detail: detail || undefined })
+        log.push(entry('done', detail || undefined))
         await save()
         return
       } catch (err) {
@@ -180,14 +191,14 @@ export async function runNight(nightId: string, signal: AbortSignal, opts: { onl
           const team = teamDefault()
           if (team && team.provider !== 'claude-code') {
             const when = err.resetAt ? ` (it resets at ${err.resetAt.toLocaleTimeString()})` : ''
-            log.push({ at: nowIso(), step: name, status: 'skipped', detail: `Claude Code reached the Claude plan’s usage limit${when}. This team runs on another AI, so just this step is skipped (an instruction you queued stays queued for the next run); the rest of the night goes on.` })
+            log.push(entry('skipped', `Claude Code reached the Claude plan’s usage limit${when}. This team runs on another AI, so just this step is skipped (an instruction you queued stays queued for the next run); the rest of the night goes on.`))
             await save()
             return
           }
           const reset = err.resetAt
           const morning = now(); morning.setHours(MORNING_HOUR, 0, 0, 0)
           if (reset && reset < morning && reset > now()) {
-            log.push({ at: nowIso(), step: name, status: 'skipped', detail: `Usage limit — waiting until ${reset.toLocaleTimeString()}` })
+            log.push(entry('skipped', `Usage limit — waiting until ${reset.toLocaleTimeString()}`))
             await save({ paused_reason: 'Waiting for the Claude plan’s usage limit to reset', resume_after: reset.toISOString() })
             await sleepUntil(reset.getTime() + 120_000, signal)
             await save({ paused_reason: null, resume_after: null })
@@ -198,7 +209,7 @@ export async function runNight(nightId: string, signal: AbortSignal, opts: { onl
         if (err instanceof ProviderError && (err.kind === 'auth' || err.kind === 'not_configured')) {
           throw new StopNight(err.message)
         }
-        log.push({ at: nowIso(), step: name, status: 'failed', detail: describeFailure(err).message })
+        log.push(entry('failed', describeFailure(err).message))
         await save()
         return
       }
@@ -219,7 +230,7 @@ export async function runNight(nightId: string, signal: AbortSignal, opts: { onl
         const checks = await runChecks(p.id)
         const failing = checks.filter(c => !c.ok).length
         return `${checks.length} pages checked${failing ? `, ${failing} failing` : ', all up'}`
-      })
+      }, 'qa')
     }
 
     // Paused or Away: the checks above, then the brief. Nothing else runs tonight.
@@ -251,12 +262,12 @@ export async function runNight(nightId: string, signal: AbortSignal, opts: { onl
         exec: 'data', productId: c.id, origin: 'night', nightId,
         task: 'Compute this week’s core numbers: total users, new sign-ups this week vs last, active users this week, the main key action, and paying users and revenue this month if those tables exist. Exclude test and internal accounts, and say how.',
       }])
-      await step(`Data · ${c.name}`, async () => { await executeTask(id, signal, { budgetUsd: runBudget }); return 'Core numbers computed from the database' })
+      await step(`Data · ${c.name}`, async () => { await executeTask(id, signal, { budgetUsd: runBudget }); return 'Core numbers computed from the database' }, 'data')
     }
 
     // 1. Learn any product the team hasn't read yet (a draft for the founder to confirm).
     for (const p of products.filter(p => p.intake_status === 'none')) {
-      await step(`Intake · ${p.name}`, async () => { await runIntake(p.id, signal); return 'Profile drafted — confirm it in Portfolio' })
+      await step(`Intake · ${p.name}`, async () => { await runIntake(p.id, signal); return 'Profile drafted — confirm it in Portfolio' }, 'cpo')
     }
 
     // Goals: if the company has none, the Chief of Staff drafts them for the founder.
@@ -265,7 +276,7 @@ export async function runNight(nightId: string, signal: AbortSignal, opts: { onl
       await step('Chief of Staff · drafting goals', async () => {
         const { proposeGoals } = await import('./goals')
         return `${await proposeGoals(signal)} goals drafted for you to confirm`
-      })
+      }, 'chief_of_staff')
     }
 
     // 2. The founder's queued instructions come before anything the team chose.
@@ -273,7 +284,7 @@ export async function runNight(nightId: string, signal: AbortSignal, opts: { onl
 
     // 3. Marketing work, rotating through the portfolio.
     for (const p of plan.deep) {
-      await step(`Marketing · ${p.name}`, () => marketingPass(p, signal))
+      await step(`Marketing · ${p.name}`, () => marketingPass(p, signal), 'cmo')
       await supabase.from('products').update({ last_deep_night: nowIso() }).eq('id', p.id)
       const [prospecting] = await createTasks([{
         exec: 'sales', productId: p.id, origin: 'night', nightId,
@@ -282,13 +293,13 @@ export async function runNight(nightId: string, signal: AbortSignal, opts: { onl
       await step(`Prospecting · ${p.name}`, async () => {
         await executeTask(prospecting, signal, { budgetUsd: runBudget })
         return 'Prospects added to the pipeline'
-      })
+      }, 'sales')
     }
 
     // 4. The Customer team drafts this week's conversations, where there are customers.
     for (const p of products) {
       const { count } = await db().from('customers').select('id', { count: 'exact', head: true }).eq('product_id', p.id)
-      if (count) await step(`Customer outreach · ${p.name}`, async () => `${await draftOutreach(p.id, signal)} drafts for you to approve`)
+      if (count) await step(`Customer outreach · ${p.name}`, async () => `${await draftOutreach(p.id, signal)} drafts for you to approve`, 'cx')
     }
 
     // 5. Every exec reports.
@@ -303,7 +314,7 @@ export async function runNight(nightId: string, signal: AbortSignal, opts: { onl
           if (!(await shouldReport(exec, p.id, p.repo_paths))) return NOTHING_NEW
           const { report } = await writeReport({ exec, productId: p.id, nightId, signal, budgetUsd: runBudget })
           return report.headline
-        })
+        }, exec)
       }
     }
     for (const exec of (scoped ? [] : ['cfo', 'coo', 'platform']) as ExecKey[]) {
@@ -311,7 +322,7 @@ export async function runNight(nightId: string, signal: AbortSignal, opts: { onl
         if (!(await shouldReport(exec, null, exec === 'platform' ? [process.cwd()] : []))) return NOTHING_NEW
         const { report } = await writeReport({ exec, productId: null, nightId, signal, budgetUsd: runBudget })
         return report.headline
-      })
+      }, exec)
     }
 
     // 6. Work the execs handed each other, and moves they decided to make.
@@ -322,7 +333,7 @@ export async function runNight(nightId: string, signal: AbortSignal, opts: { onl
       await retryCalendarSync()
       const booked = await planMeetings(nightId, signal)
       return booked.length ? `${booked.length} meeting(s) booked` : 'No meetings needed'
-    })
+    }, 'ea')
   } catch (err) {
     if (!(err instanceof ShortNight)) {
       stopped = err instanceof StopNight ? err.message : describeFailure(err).message
@@ -366,7 +377,10 @@ export async function runNight(nightId: string, signal: AbortSignal, opts: { onl
     finished_at: nowIso(),
   })
   if (brief) {
-    await notify(null, { type: 'brief', title: 'Your morning brief is ready', message: brief.headline, actionUrl: '/brief' })
+    await notify(null, { type: 'brief', title: 'Your morning brief is ready', message: brief.headline, actionUrl: hrefFor('today') })
+    // The morning brief by email, if you turned it on (scheduled nights only). It catches
+    // everything itself and records its outcome; it never fails or changes the night.
+    await sendMorningEmail(nightId).catch(() => null)
   }
 }
 
@@ -435,7 +449,7 @@ async function waitForRun(runId: string, signal: AbortSignal): Promise<string> {
 
 async function runQueuedTasks(
   nightId: string,
-  step: (name: string, fn: () => Promise<string | void>) => Promise<void>,
+  step: (name: string, fn: () => Promise<string | void>, seat?: ExecKey) => Promise<void>,
   signal: AbortSignal,
   runBudget: number,
   onlyProducts?: string[],
@@ -449,7 +463,7 @@ async function runQueuedTasks(
     await step(`${EXECS[t.exec as ExecKey]?.title ?? t.exec} · ${String(t.task).slice(0, 60)}`, async () => {
       await db().from('tasks').update({ night_id: nightId }).eq('id', t.id)
       await executeTask(t.id as string, signal, { budgetUsd: runBudget })
-    })
+    }, (EXECS[t.exec as ExecKey] ? t.exec : undefined) as ExecKey | undefined)
   }
 }
 
