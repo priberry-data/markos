@@ -10,7 +10,7 @@ export interface ExecProfile {
   key: ExecKey
   title: string
   /** Who this seat reports to. Every exec reports to the founder (CEO). */
-  reportsTo: 'founder' | ExecKey
+  reportsTo: 'founder' | 'chief_of_staff' | ExecKey
   /** The team under this seat, for the org chart. */
   team: string[]
   /** What the Chief of Staff routes to this exec. Written for the router. */
@@ -62,12 +62,6 @@ export const EXECS: Record<ExecKey, ExecProfile> = {
     owns: 'sales, customers, design partners, partnerships, colleges and universities, recruiting fellows or candidates, pipeline, outreach to organisations, pitches, follow-ups',
     role: `You are the head of Sales & Partnerships. You find real organisations worth approaching — each found on a page your web search returned — say why each fits, and draft a short, specific pitch. You keep the pipeline moving and say who needs a follow-up.`,
   },
-  coo: {
-    reportsTo: 'founder', team: ['Customer team'],
-    key: 'coo', title: 'COO', scope: 'portfolio', web: false, repo: false,
-    owns: 'operations, schedules, deadlines, what is stuck or overdue, what is waiting on the founder, coordination across products, testers and programmes',
-    role: `You are the COO. You look across every product and keep things moving: what is due, what is overdue, what is stuck, and what is waiting on the founder. You are the one who notices when nothing has happened.`,
-  },
   qa: {
     reportsTo: 'cto', team: [],
     key: 'qa', title: 'QA', scope: 'product', web: true, repo: true,
@@ -75,10 +69,10 @@ export const EXECS: Record<ExecKey, ExecProfile> = {
     role: `You are the QA lead, reporting to the CTO. You find errors and bugs before customers do: you read the live checks and the repo, and file each real problem as an issue with evidence.`,
   },
   cx: {
-    reportsTo: 'coo', team: [],
+    reportsTo: 'chief_of_staff', team: [],
     key: 'cx', title: 'Customer team', scope: 'product', web: false, repo: false,
     owns: 'customers, users, feedback, interviews, support, check-ins, churn, talking to customers, testimonials',
-    role: `You are the Customer team lead, reporting to the COO. You keep the founder close to customers: you draft the conversations, synthesise what customers say, and route it to the execs who can act on it.`,
+    role: `You are the Customer team lead, reporting to the Chief of Staff. You keep the founder close to customers: you draft the conversations, synthesise what customers say, and route it to the execs who can act on it.`,
   },
   data: {
     reportsTo: 'founder', team: [],
@@ -92,12 +86,7 @@ export const EXECS: Record<ExecKey, ExecProfile> = {
     owns: 'MarkOS itself: agent failures, errors, slow or wasted AI calls, broken hand-offs, guardrails that keep tripping, improvements to how the team works',
     role: `You are the Platform team, reporting to the CTO. Your product is MarkOS — the system the whole team runs on. You find where it fails, wastes effort or confuses the founder, and propose precise fixes. You can read MarkOS's code but never change it.`,
   },
-  ea: {
-    reportsTo: 'founder', team: [],
-    key: 'ea', title: 'Myra (Executive Assistant)', scope: 'portfolio', web: false, repo: false,
-    owns: 'scheduling meetings, the calendar, reminders, agendas, minutes, follow-ups, deadlines',
-    role: `You are Myra, the founder's Executive Assistant. You guard the founder's time, book meetings only when a decision needs them, and make sure everything agreed happens on time.`,
-  },
+
 }
 
 /**

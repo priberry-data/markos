@@ -2,7 +2,7 @@ import Link from 'next/link'
 import { StatusWordChip, type StatusWord } from '@/components/shell/status-word'
 import { clockTime } from '@/lib/company/night-health'
 import { localZone } from '@/lib/utils/clock'
-import { callsLabel, costLabel, type CallRow } from '@/lib/ui/calls'
+import { callsLabel, costLabel, runTimeLabel, type CallRow } from '@/lib/ui/calls'
 import type { Night, NightListItem } from '@/lib/ui/nights'
 import { nightHref } from '@/lib/ui/route-map'
 import type { NightRow } from '@/lib/ui/what-happened'
@@ -25,9 +25,10 @@ export function nightDate(iso: string, tz: string): string {
 
 const link = 'rounded font-medium text-mk-accent-soft underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-mk-accent'
 
-export function NightView({ night, rows, calls, nights, tz = localZone() }: {
-  night: Night; rows: NightRow[]; calls: CallRow[]; nights: NightListItem[]; tz?: string
+export function NightView({ night, rows, calls, nights, exact = false, runMs = 0, tz = localZone() }: {
+  night: Night; rows: NightRow[]; calls: CallRow[]; nights: NightListItem[]; exact?: boolean; runMs?: number; tz?: string
 }) {
+  const time = exact ? runTimeLabel(runMs) : null
   const w = NIGHT_WORD[night.status] ?? { word: 'Done' as const }
   const cost = costLabel(calls)
   const board = night.analytics?.portfolio ?? null
@@ -40,7 +41,7 @@ export function NightView({ night, rows, calls, nights, tz = localZone() }: {
           <StatusWordChip word={w.word} />
           {w.note && <span>{w.note}</span>}
           <span aria-hidden="true" className="text-mk-muted">·</span>
-          <span>{callsLabel(calls.length)}{cost ? ` · ${cost}` : ''}</span>
+          <span>{[callsLabel(calls.length, exact), time, cost].filter(Boolean).join(' · ')}</span>
         </p>
         {night.paused_reason && <p className="text-sm text-mk-body">Why it stopped: {night.paused_reason}</p>}
       </header>
@@ -58,7 +59,7 @@ export function NightView({ night, rows, calls, nights, tz = localZone() }: {
                   <p className="text-mk-text">{r.step}</p>
                   {r.detail && <p className="mt-0.5 text-sm text-mk-body">{r.detail}</p>}
                   <p className="mt-0.5 text-sm text-mk-muted">
-                    {[r.seatLabel, r.calls ? callsLabel(r.calls) : 'no AI calls', r.cost].filter(Boolean).join(' · ')}
+                    {[r.seatLabel, r.calls ? callsLabel(r.calls, r.exact) : 'no AI calls', r.exact ? runTimeLabel(r.runMs) : null, r.cost].filter(Boolean).join(' · ')}
                   </p>
                 </div>
                 <div className="flex shrink-0 items-center gap-3">
@@ -69,7 +70,9 @@ export function NightView({ night, rows, calls, nights, tz = localZone() }: {
             ))}
           </ol>
         )}
-        <p className="text-sm text-mk-muted">AI calls are counted by the time each step ran, so they’re close, not exact.</p>
+        <p className="text-sm text-mk-muted">{exact
+          ? 'Each AI call is counted once, however many tries it took. AI time leaves out the wait for a turn.'
+          : 'AI calls are counted by the time each step ran, so they’re close, not exact.'}</p>
       </section>
 
       <section id="brief" aria-labelledby="brief-heading" className="scroll-mt-28 space-y-3">

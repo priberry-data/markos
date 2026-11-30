@@ -59,7 +59,7 @@ export async function proposeGoals(signal?: AbortSignal): Promise<number> {
   }).join('\n\n')
 
   const { data } = await generateObject({ agent: 'chief_of_staff', signal }, {
-    system: `${CHARTER}\n\nYou are the Chief of Staff drafting the company's goals for the founder to confirm. Good goals are few, measurable, dated, owned, and come from the founder's own plans — not invented ambition.\nTHE TEAM: ${EXEC_KEYS.filter(k => k !== 'ea').map(k => `${k} (${EXECS[k].title})`).join(', ')}`,
+    system: `${CHARTER}\n\nYou are the Chief of Staff drafting the company's goals for the founder to confirm. Good goals are few, measurable, dated, owned, and come from the founder's own plans — not invented ambition.\nTHE TEAM: ${EXEC_KEYS.map(k => `${k} (${EXECS[k].title})`).join(', ')}`,
     prompt: `PRODUCTS:\n${renderPortfolio(products)}\n\n${docs}\n\nToday is ${nowIso().slice(0, 10)}. Draft one company goal for this quarter and at most two goals per product, using the targets and dates the docs already state wherever they exist.`,
     schema: GoalsDraftSchema,
     purpose: 'goals',

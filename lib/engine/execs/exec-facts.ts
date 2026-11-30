@@ -2,14 +2,12 @@ import { db } from '@/lib/db'
 import { pendingCounts } from '../status'
 import type { ExecKey } from '../schemas'
 import { businessFacts, renderRepoFacts, repoFacts } from './facts'
-import { portfolio } from './context'
 import { qaFacts } from './qa'
 import { customerFacts } from './customers'
 import { EXECS } from './roster'
 import { marketingRuns } from '@/lib/engine/runs'
 import { shown } from '@/lib/company/marks'
-import { OPEN_STATUSES } from '@/lib/company/words'
-import { nowIso, nowMs } from '@/lib/utils/clock'
+import { nowMs } from '@/lib/utils/clock'
 import { priceUnknown, spendLabel } from '@/lib/company/spend'
 
 // The facts each exec works from — gathered by code, the same for a report
@@ -109,18 +107,6 @@ export async function execFacts(exec: ExecKey, productId: string | null, since: 
   }
 
   if (exec === 'platform') parts.push(await platformFacts(since))
-
-  if (exec === 'coo') {
-    const [{ data: open }, products] = await Promise.all([
-      supabase.from('tasks').select('exec, task, status, due, created_at, product_id, tainted, taint_kind').in('status', [...OPEN_STATUSES, 'failed', 'cannot_do']).order('created_at').limit(40),
-      portfolio(),
-    ])
-    const name = new Map(products.map(p => [p.id, p.name]))
-    const today = nowIso().slice(0, 10)
-    parts.push(`Open or failed tasks:\n${(open ?? []).map(t => `- ${t.exec} · ${t.product_id ? name.get(t.product_id) : 'portfolio'} · ${t.status}${t.due ? ` · due ${t.due}${t.due < today ? ' (OVERDUE)' : ''}` : ''}: ${shown(t.task as string, t.tainted as boolean, t.taint_kind as string | null)}`).join('\n') || '- none'}`)
-    const waiting = await Promise.all(products.map(async p => ({ p, c: await pendingCounts(p.id) })))
-    parts.push(`Waiting on the founder, per product:\n${waiting.map(({ p, c }) => `- ${p.name}: ${c.content} drafts, ${c.outreach} outreach, ${c.strategy ? 'strategy to approve' : 'no strategy waiting'}; intake ${p.intake_status}`).join('\n')}`)
-  }
 
   return parts.join('\n\n')
 }

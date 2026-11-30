@@ -9,7 +9,6 @@ import { knownSources } from '../store'
 import type { ExecKey } from '../schemas'
 import { isSecretFile } from './repo-digest'
 import { shown } from '@/lib/company/marks'
-import { nowIso } from '@/lib/utils/clock'
 
 export type PortfolioProduct = Pick<ProductRow, 'id' | 'name' | 'url' | 'description'> & {
   repo_paths: string[]
@@ -55,13 +54,9 @@ export async function workContext(productId: string | null, opts: { brief?: 'fil
   const products = await portfolio()
   const { renderGoals } = await import('./goals')
   const goals = await renderGoals(productId)
-  // The founder's real calendar — so nobody refers to a meeting that was moved or cancelled.
-  const { data: meetings } = await db().from('meetings').select('title, scheduled_at, duration_min').eq('status', 'scheduled')
-    .gte('scheduled_at', nowIso()).order('scheduled_at').limit(5)
-  const calendar = `## THE FOUNDER'S CALENDAR (current — only these meetings exist)\n${(meetings ?? []).map(m => `- ${new Date(m.scheduled_at as string).toLocaleString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}: ${m.title} (${m.duration_min} min)`).join('\n') || '- no meetings booked'}`
   if (!productId) {
     return {
-      text: `${goals ? `${goals}\n\n` : ''}${calendar}\n\n## PORTFOLIO\n${renderPortfolio(products)}`,
+      text: `${goals ? `${goals}\n\n` : ''}## PORTFOLIO\n${renderPortfolio(products)}`,
       readPaths: products.flatMap(p => p.repo_paths),
       known: [],
     }
@@ -69,7 +64,7 @@ export async function workContext(productId: string | null, opts: { brief?: 'fil
   const [brain, known] = await Promise.all([loadBrain(productId), knownSources(productId)])
   const self = products.find(p => p.id === productId)
   return {
-    text: `${goals ? `${goals}\n\n` : ''}${calendar}\n\n${renderBrief(brain, { research: true, strategy: true, audience: opts.brief ?? 'full' })}\n\n## THE REST OF THE PORTFOLIO\n${renderPortfolio(products.filter(p => p.id !== productId))}`,
+    text: `${goals ? `${goals}\n\n` : ''}${renderBrief(brain, { research: true, strategy: true, audience: opts.brief ?? 'full' })}\n\n## THE REST OF THE PORTFOLIO\n${renderPortfolio(products.filter(p => p.id !== productId))}`,
     readPaths: self?.repo_paths ?? [],
     known,
   }

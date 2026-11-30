@@ -15,7 +15,8 @@
 //     and so any model, can't choose the recipient.
 //
 // The email is built only by code: the headline, up to 3 decisions with their recommendations,
-// how many drafts wait, and whether the night finished. Any line that shares 40 characters with
+// how many drafts wait, whether the night finished, and (Slice 3b-6, D10) "Waiting over a day":
+// up to 3 questions and gap cards open for 24 hours or more, each listed in one email only. Any line that shares 40 characters with
 // text marked as a customer's (the last 14 days: see lib/company/marked-text.ts) or holds
 // something key-shaped, or one of this install's own secret values, is replaced by "Open MarkOS
 // to read this". Links go to fixed pages on this computer only. One email per night at most;
@@ -35,6 +36,7 @@ import { nowIso, nowMs } from '@/lib/utils/clock'
 import { keepEverythingLocal } from './privacy'
 import { hideSecrets, holdsSecret, liveSecrets } from './secret-scan'
 import { markedTexts, sharesMarkedText } from './marked-text'
+import { seatName } from '@/lib/ui/seats'
 
 export { LOOKBACK_DAYS, SHARED_CHARS, sharesMarkedText } from './marked-text'
 
@@ -42,7 +44,33 @@ export const MAX_STARTS_PER_DAY = 3
 export const TOKEN_HOURS = 24
 export const MAX_FAILED_CONFIRMS = 10
 export const MAX_DECISIONS = 3
+/** "Waiting over a day" (3b-6): at most this many, open at least WAITING_HOURS by the app clock. */
+export const MAX_WAITING = 3
+export const WAITING_HOURS = 24
+export const WAITING_TITLE = 'Waiting over a day'
 export const HIDDEN_LINE = 'Open MarkOS to read this'
+export const LINK_REMOVED = '(link removed)'
+/**
+ * A web address in text a model wrote (the email's only links are its own fixed ones): any
+ * `scheme://...` (no word boundary first, so "foohttps://x" is caught), `www.` with something
+ * after it ("the www. prefix" is left alone), or a bare `label.tld[/path]` whose tld has 2 or
+ * more letters ("evil.com/login", "bit.ly/abc", "t.co/x"; never "e.g." or "v1.2"). A word like
+ * "Node.js" is removed too: better a word too many than a link.
+ */
+const WEB_ADDRESS = new RegExp([
+  '[a-z][a-z0-9+.-]*:\\/\\/[^\\s<>"]*',
+  'www\\.[^\\s<>"]+',
+  '(?<![\\w.-])[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\\.[a-z0-9-]+)*\\.[a-z]{2,}(?![\\w-])(?:\\/[^\\s<>"]*)?',
+].join('|'), 'gi')
+/** Punctuation that ends a sentence, not the address: left outside the replacement. */
+const TRAILING = /[.,;:!?)]+$/
+/** Text a model wrote, with every web address replaced by LINK_REMOVED. Pure. */
+export function withoutLinks(text: string): string {
+  return text.replace(WEB_ADDRESS, m => {
+    const tail = TRAILING.exec(m)?.[0] ?? ''
+    return tail.length === m.length ? m : `${LINK_REMOVED}${tail}`
+  })
+}
 export const CONFIRM_PATH = '/brief-email/confirm'
 /** The only pages the morning email links to. */
 export const EMAIL_LINKS = [
@@ -50,6 +78,8 @@ export const EMAIL_LINKS = [
   { path: '/review', label: 'Review drafts' },
   { path: '/what-happened', label: 'What happened' },
 ] as const
+/** "Waiting over a day" links to Today (above) and to your asks, only when it lists something. */
+export const WAITING_LINK = { path: '/asks', label: 'Your asks' } as const
 export const BRIEF_SUBJECT = 'Your MarkOS morning brief'
 export const CONFIRM_SUBJECT = 'Confirm your address for MarkOS'
 export const AWAY_LINE = 'While you’re away: posts and emails wait for you. This is the one email MarkOS sends you each morning.'
@@ -126,6 +156,11 @@ export interface MorningEmailInput {
    * When given, they replace the brief's own list; marked ones never reach the email.
    */
   decisions?: Array<{ question: string; recommendation: string; tainted: boolean }>
+  /**
+   * Questions and gap cards open for a day or more and not in an earlier email (3b-6). The
+   * question and the seat only; a marked one shows as HIDDEN_LINE.
+   */
+  waiting?: Array<{ question: string; seat: string | null; tainted: boolean }>
 }
 
 export interface BuiltEmail { subject: string; html: string; text: string }
@@ -135,16 +170,23 @@ export function buildMorningEmail(input: MorningEmailInput): BuiltEmail {
   const isMarked = sharesMarkedText(input.marked)
   const safe = (line: string) => (holdsSecret(line, input.secrets) || isMarked(line) ? HIDDEN_LINE : line)
   const one = (s: unknown) => (typeof s === 'string' ? s.replace(/\s+/g, ' ').trim() : '')
+  // Model-written text (the headline, decisions, questions) never carries a link of its own.
+  const written = (s: unknown) => withoutLinks(one(s))
 
-  const headline = safe(one(input.brief?.headline) || 'Last night’s shift left no brief.')
+  const headline = safe(written(input.brief?.headline) || 'Last night’s shift left no brief.')
   const unfinished = ['partial', 'failed', 'cancelled'].includes(input.nightStatus)
-  const why = one(input.stoppedBecause) || one(input.failedSteps[0]) || 'What happened has the details.'
+  const why = written(input.stoppedBecause) || written(input.failedSteps[0]) || 'What happened has the details.'
   const failure = unfinished ? safe(`The night shift didn’t finish: ${why}`) : null
   const source = input.decisions ? input.decisions.filter(d => !d.tainted) : (input.brief?.top_decisions ?? [])
   const decisions = source.slice(0, MAX_DECISIONS)
     // A question with nothing recommended shows as the question alone (never "Recommended: ").
-    .map(d => ({ question: safe(one(d?.question)), recommendation: one(d?.recommendation) ? safe(`Recommended: ${one(d?.recommendation)}`) : '' }))
+    .map(d => ({ question: safe(written(d?.question)), recommendation: one(d?.recommendation) ? safe(`Recommended: ${written(d?.recommendation)}`) : '' }))
     .filter(d => d.question)
+  const waiting = (input.waiting ?? []).slice(0, MAX_WAITING).map(w => {
+    const question = w.tainted ? HIDDEN_LINE : safe(written(w.question))
+    return question ? `${question} (${seatName(w.seat) ?? 'Chief of Staff'})` : ''
+  }).filter(Boolean)
+  const waitingLink = `${input.base}${WAITING_LINK.path}`
   const n = Math.max(0, Math.floor(input.draftsWaiting))
   const drafts = n === 0 ? 'No drafts are waiting for you.' : `${n} draft${n === 1 ? ' is' : 's are'} waiting for your review.`
   const links = EMAIL_LINKS.map(l => ({ label: l.label, url: `${input.base}${l.path}` }))
@@ -155,6 +197,7 @@ export function buildMorningEmail(input: MorningEmailInput): BuiltEmail {
     ...(failure ? ['', failure] : []),
     ...(input.away ? ['', AWAY_LINE] : []),
     ...(decisions.length ? ['', 'Decisions for you:', ...decisions.flatMap(d => [`- ${d.question}`, ...(d.recommendation ? [`  ${d.recommendation}`] : [])])] : []),
+    ...(waiting.length ? ['', `${WAITING_TITLE}:`, ...waiting.map(w => `- ${w}`), `${WAITING_LINK.label}: ${waitingLink}`] : []),
     '',
     drafts,
     '',
@@ -173,6 +216,7 @@ export function buildMorningEmail(input: MorningEmailInput): BuiltEmail {
     ${failure ? p(failure, ' color: #a12020;') : ''}
     ${input.away ? p(AWAY_LINE) : ''}
     ${decisions.length ? `${p('Decisions for you:', ' font-weight: 600;')}<ul style="margin: 0 0 14px; padding-left: 20px;">${decisions.map(d => `<li style="margin: 0 0 8px; line-height: 1.6;">${escapeHtml(d.question)}${d.recommendation ? `<br>${escapeHtml(d.recommendation)}` : ''}</li>`).join('')}</ul>` : ''}
+    ${waiting.length ? `${p(`${WAITING_TITLE}:`, ' font-weight: 600;')}<ul style="margin: 0 0 14px; padding-left: 20px;">${waiting.map(w => `<li style="margin: 0 0 8px; line-height: 1.6;">${escapeHtml(w)}</li>`).join('')}</ul><p style="margin: 0 0 14px; line-height: 1.6;"><a href="${escapeHtml(waitingLink)}" style="color: #3b33c4;">${escapeHtml(WAITING_LINK.label)}</a></p>` : ''}
     ${p(drafts)}
     <p style="margin: 0 0 14px; line-height: 1.6;">${links.map(l => `<a href="${escapeHtml(l.url)}" style="color: #3b33c4;">${escapeHtml(l.label)}</a>`).join(' · ')}</p>
     ${p(footer, ' color: #555566; font-size: 14px;')}
@@ -345,6 +389,9 @@ async function claim(nightId: string, status: 'sending' | 'skipped', error: stri
  */
 export async function sendMorningEmail(nightId: string): Promise<SendOutcome> {
   let claimed = false
+  // "Waiting over a day" items recorded as listed before the send; taken back if it fails.
+  let listed: string[] = []
+  let delivered = false
   try {
     const row = await readRow()
     if (!row?.enabled || !row.verified_at || !row.address) return { status: 'off' }
@@ -365,8 +412,8 @@ export async function sendMorningEmail(nightId: string): Promise<SendOutcome> {
     claimed = true
 
     const log = (Array.isArray(night.log) ? night.log : []) as Array<{ step?: string; status?: string; detail?: string }>
-    const [marked, drafts, waiting] = await Promise.all([markedTexts(), draftsWaiting(), nightDecisions(nightId)])
-    const mail = buildMorningEmail({
+    const [marked, drafts, waiting, overADay] = await Promise.all([markedTexts(), draftsWaiting(), nightDecisions(nightId), waitingOverADay(nightId)])
+    const build = (overADayItems: typeof overADay) => buildMorningEmail({
       brief: (night.brief as MorningBrief | null) ?? null,
       nightStatus: String(night.status),
       stoppedBecause: (night.paused_reason as string | null) ?? null,
@@ -377,23 +424,45 @@ export async function sendMorningEmail(nightId: string): Promise<SendOutcome> {
       marked,
       secrets: liveSecrets(process.env, readLocalToken()),
       decisions: waiting ?? undefined,
+      waiting: overADayItems,
     })
+    let mail = build(overADay)
     // Pause pressed while the email was being put together still holds it.
     if (await isPaused()) {
       const reason = 'Paused: nothing is sent.'
       await db().from('brief_email_sends').update({ status: 'skipped', error: reason }).eq('night_id', nightId)
       return { status: 'skipped', reason }
     }
+    // Each item in "Waiting over a day" goes in one email only: it is recorded as listed before
+    // the send (on conflict do nothing) and taken back if the send fails. If it can't be
+    // recorded, the email goes without the section rather than list it twice.
+    if (overADay.length) {
+      const at = nowIso()
+      const { data: rows, error: listedErr } = await db().from('brief_email_waiting')
+        .upsert(overADay.map(w => ({ decision_id: w.id, night_id: nightId, at })), { onConflict: 'decision_id', ignoreDuplicates: true })
+        .select('decision_id')
+      if (listedErr) {
+        console.error('[morning email] could not record the waiting items:', hideSecrets(listedErr.message).slice(0, 300))
+        mail = build([])
+      } else {
+        listed = (rows ?? []).map(r => String(r.decision_id))
+        // An item another send recorded first stays out of this one.
+        if (listed.length !== overADay.length) mail = build(overADay.filter(w => listed.includes(w.id)))
+      }
+    }
     // One recipient, read from the confirmed row; no cc, bcc or reply-to.
     const sent = await sendEmail({ to: row.address, subject: mail.subject, html: mail.html, text: mail.text })
     if (sent.error) {
+      await unlist(nightId, listed)
       const msg = hideSecrets(sent.error).slice(0, 500)
       await db().from('brief_email_sends').update({ status: 'failed', error: msg }).eq('night_id', nightId)
       return { status: 'failed', error: msg }
     }
+    delivered = true
     await db().from('brief_email_sends').update({ status: 'sent', resend_id: sent.id ?? null, error: null }).eq('night_id', nightId)
     return { status: 'sent', id: sent.id ?? null }
   } catch (err) {
+    if (!delivered) await unlist(nightId, listed).catch(() => {})
     const msg = hideSecrets((err as Error).message ?? String(err)).slice(0, 500)
     console.error('[morning email]', msg)
     if (claimed) await db().from('brief_email_sends').update({ status: 'failed', error: msg }).eq('night_id', nightId).then(() => {}, () => {})
@@ -416,6 +485,34 @@ async function nightDecisions(nightId: string): Promise<MorningEmailInput['decis
     })
   } catch {
     return null
+  }
+}
+
+/** Takes back this night's "listed" rows after a send that didn't go out. */
+async function unlist(nightId: string, ids: string[]): Promise<void> {
+  if (!ids.length) return
+  const { error } = await db().from('brief_email_waiting').delete().eq('night_id', nightId).in('decision_id', ids)
+  if (error) console.error('[morning email] could not take back the waiting items:', hideSecrets(error.message).slice(0, 300))
+}
+
+/**
+ * "Waiting over a day" (3b-6): questions, clarify questions and gap cards still open after
+ * WAITING_HOURS by the app clock, not listed in an earlier email, oldest first, at most
+ * MAX_WAITING (markos_waiting_decisions leaves the listed ones out in the query, so any number
+ * of them never crowds out a new one). Brief decisions are left out: each night withdraws the
+ * last night's (D14), and this night's are listed above. Empty when they can't be read, so the
+ * email still goes.
+ */
+async function waitingOverADay(nightId: string): Promise<Array<{ id: string; question: string; seat: string | null; tainted: boolean }>> {
+  try {
+    const before = new Date(nowMs() - WAITING_HOURS * HOUR).toISOString()
+    const { data, error } = await db().rpc('markos_waiting_decisions', { p_before: before, p_night: nightId, p_limit: MAX_WAITING })
+    if (error || !Array.isArray(data)) return []
+    return (data as Array<{ id: string; question: string; seat: string | null; tainted: boolean }>).slice(0, MAX_WAITING).map(d => ({
+      id: String(d.id), question: String(d.question), seat: d.seat ?? null, tainted: d.tainted === true,
+    }))
+  } catch {
+    return []
   }
 }
 

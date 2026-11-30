@@ -66,8 +66,17 @@ describe('whose AI calls are whose', () => {
   })
 
   it('callsBySeat tallies and leaves out what is nobody’s', () => {
-    expect(callsBySeat(['content', 'director', 'cmo', 'investor', 'intake', 'chief_of_staff', 'chief_of_staff']))
+    expect(callsBySeat(['content', 'director', 'cmo', 'investor', 'intake', 'chief_of_staff', 'chief_of_staff'].map(agent => ({ seat: null, agent }))))
       .toEqual({ cmo: 3, cfo: 1, chief_of_staff: 2 })
+  })
+
+  it('callsBySeat (3b-3): a call in a seat run counts toward that seat, whatever agent made it', () => {
+    expect(callsBySeat([
+      { seat: 'cto', agent: 'research', n: 2 }, // a nested call inside an Engineering task
+      { seat: 'cto', agent: 'cto', n: 1 },
+      { seat: null, agent: 'content', n: 3 }, // no seat run: by its agent
+      { seat: 'founder', agent: 'intake', n: 1 }, // not a seat, and nobody's agent
+    ])).toEqual({ cto: 3, cmo: 3 })
   })
 
   it('Needs-you items belong to the seat that owns them', () => {
@@ -86,13 +95,13 @@ describe('whose AI calls are whose', () => {
 describe('the roster', () => {
   const render = (input: RosterInput) => renderToStaticMarkup(createElement(TeamScreen, { view: rosterFrom(input) }))
 
-  it('a fresh install: 0 active seats, the Chief of Staff, and 11 more join when there’s work', () => {
+  it('a fresh install: 0 active seats, the Chief of Staff, and 9 more join when there’s work (3b-5: the COO is gone)', () => {
     const v = rosterFrom(EMPTY)
     expect(v.activeCount).toBe(0)
     expect(v.tiles.map(t => t.seat)).toEqual(['chief_of_staff'])
-    expect(v.resting).toHaveLength(11)
+    expect(v.resting).toHaveLength(9)
     const html = render(EMPTY)
-    expect(html).toContain('11 more join when there’s work')
+    expect(html).toContain('9 more join when there’s work')
     expect(html).toContain('Chief of Staff')
     expect(html).toContain('today: 0 AI calls')
     // No open-roles row: hiring comes later.
@@ -110,12 +119,14 @@ describe('the roster', () => {
     })
     expect(v.tiles.map(t => t.seat)).toEqual(['chief_of_staff', 'cmo', 'sales', 'cfo', 'data', 'qa'])
     expect(v.activeCount).toBe(5)
-    expect(v.resting).toHaveLength(6)
+    expect(v.resting).toHaveLength(4)
     expect(v.bySeat.cmo).toMatchObject({ name: 'Marketing', role: 'CMO', callsToday: 4, word: null })
     expect(v.bySeat.sales).toMatchObject({ word: 'Working', detail: '2 queued' })
     expect(v.bySeat.cfo).toMatchObject({ name: 'Money', word: 'Needs you', detail: '1 waiting' })
     expect(v.bySeat.qa.word).toBe("Couldn't do it")
-    expect(v.bySeat.ea.name).toBe('Myra · your calendar')
+    expect(v.bySeat.chief_of_staff.name).toBe('Myra · Chief of Staff')
+    // Myra's calendar seat is retired (3b-4): no tile, at rest or otherwise.
+    expect(Object.keys(v.bySeat)).not.toContain('ea')
   })
 
   it('every status word shows as text next to its dot, never colour alone', () => {
@@ -173,17 +184,38 @@ describe('today’s calls are counted per seat (database)', () => {
     expect(v.bySeat.cmo.active).toBe(true)
     expect(v.tiles.map(t => t.seat)).toContain('cmo')
   })
+
+  it('a call made in a seat run counts toward that run\'s seat (llm_calls.run_id -> agent_runs.seat)', async () => {
+    setClockForTests(new Date('2099-06-16T13:00:00Z'))
+    const { data: run, error: re } = await db().from('agent_runs').insert({ run_type: 'seat:cto', seat: 'cto', status: 'completed', started_at: '2099-06-16T12:00:00Z' }).select('id').single()
+    if (re) throw re
+    try {
+      const row = (agent: string, runId: string | null) => ({ agent, run_id: runId, purpose: 'test', provider: 'claude-code', model: 'sonnet', status: 'ok', cost_usd: 0, created_at: '2099-06-16T12:30:00Z' })
+      const { data, error } = await db().from('llm_calls').insert([row('research', run.id), row('cto', run.id), row('content', null)]).select('id')
+      if (error) throw error
+      ids.push(...data!.map(r => r.id as string))
+      const v = await teamView()
+      expect(v.bySeat.cto.callsToday).toBe(2)
+      expect(v.bySeat.cmo.callsToday).toBe(1)
+    } finally {
+      await db().from('llm_calls').delete().in('id', ids)
+      await db().from('agent_runs').delete().eq('id', run.id)
+    }
+  })
 })
 
 describe('the desk and Team › More render, in plain words', () => {
   const banned = (html: string) => textOf(html).flatMap(t => problems(t).map(p => `"${t}" (${p})`))
 
-  it('Team › More: how we work, the team room and calendar links, no org chart', async () => {
+  it('Team › More: how we work, no team room or calendar links (3b-4), no org chart', async () => {
     const { default: More } = await import('@/app/(dashboard)/team/more/page')
     const html = renderToStaticMarkup(More())
     expect(html).toContain('How we work together')
-    expect(html).toContain('href="/room"')
-    expect(html).toContain('href="/meetings"')
+    expect(html).not.toContain('href="/room"')
+    expect(html).not.toContain('href="/meetings"')
+    expect(html).not.toMatch(/Team room/i)
+    expect(html).toContain('Myra · Chief of Staff')
+    expect(html).not.toContain('Myra · Chief of Staff <span class="text-sm font-normal text-mk-muted">· Chief of Staff')
     expect(html).not.toMatch(/Org chart/i)
     expect(html).not.toMatch(/\bInbox\b|on Home/)
     expect(banned(html)).toEqual([])
@@ -194,7 +226,7 @@ describe('the desk and Team › More render, in plain words', () => {
     const html = renderToStaticMarkup(await Desk({ params: Promise.resolve({ seat }) }))
     expect(html).toContain('On the desk')
     expect(html).toMatch(/today: \d+ AI calls?/)
-    expect(html).toMatch(/>Ask (Marketing|your Chief of Staff|Quality checks)</)
+    expect(html).toMatch(/>Ask (Marketing|Myra|Quality checks)</)
     // The old desk sent you to the team room; the Ask bar replaces it.
     expect(html).not.toContain('/room')
     expect(banned(html)).toEqual([])

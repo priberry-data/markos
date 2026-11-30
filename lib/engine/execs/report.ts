@@ -6,7 +6,7 @@ import { execFacts } from './exec-facts'
 import { repoDigestBlock } from './repo-digest'
 import { EXECS, systemFor } from './roster'
 import { queueHandoffs, queueOwnMoves } from './tasks'
-import { post } from './team-room'
+import { recordNote } from '@/lib/company/events'
 import { analyse, renderAnalytics } from './analytics'
 import { readPathsSafe } from '@/lib/company/read-paths'
 import { nowIso, nowMs } from '@/lib/utils/clock'
@@ -74,7 +74,7 @@ If nothing happened, say that in one line rather than padding.`,
     .insert({ night_id: nightId, exec, product_id: productId, report })
     .select('id').single()
   if (error) throw new Error(`Could not save the ${EXECS[exec].title} report: ${error.message}`)
-  await post({ speaker: exec, kind: 'report', productId, content: report.headline })
+  await recordNote({ seat: exec, about: 'report', nightId, text: report.headline })
   await queueHandoffs(report.handoffs, { from: exec, productId, nightId })
   await queueOwnMoves(exec, report.moves, { productId, nightId })
   if (productId && report.issues.length) {

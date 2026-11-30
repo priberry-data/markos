@@ -13,7 +13,7 @@ export function navItems(productCount: number): NavItem[] {
   const items: NavItem[] = [
     { key: 'today', href: '/', label: 'Today', match: ['/', '/review', '/what-happened'] },
     { key: 'asks', href: '/asks', label: 'Asks', match: ['/asks'] },
-    { key: 'team', href: '/team', label: 'Team', match: ['/team', '/room', '/meetings'] },
+    { key: 'team', href: '/team', label: 'Team', match: ['/team'] },
   ]
   if (productCount >= 2) items.push({ key: 'products', href: '/products', label: 'Products', match: ['/products'] })
   items.push({ key: 'settings', href: '/settings', label: 'Settings', match: ['/settings'] })

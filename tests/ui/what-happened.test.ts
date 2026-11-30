@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { FROM_CUSTOMER } from '@/lib/company/marks'
 import type { LogEntry } from '@/lib/engine/execs/night'
-import type { CallRow } from '@/lib/ui/calls'
+import { callsLabel, runTimeLabel, type CallRow, type EventCall } from '@/lib/ui/calls'
 import { nightRows, overnightLines, type NightInfo, type NightTask } from '@/lib/ui/what-happened'
 
 const T = (min: number) => new Date(Date.UTC(2099, 0, 1, 2, min)).toISOString()
@@ -35,6 +35,24 @@ describe('What happened: one night as rows', () => {
     expect(rows[2].cost).toBe('uses your Claude plan')
     // Where each step's output is.
     expect(rows.map(r => r.href)).toEqual([null, '/team/data', '/team/cmo/content', '/asks/d-1', '/team/cmo'])
+  })
+
+  it('Slice 3b-3: a night with call events counts each step from them, exactly, with AI time and no "≈"', () => {
+    const ev = (min: number, seat: string | null, runMs: number, over: Partial<EventCall> = {}): EventCall => ({ ...call(min), seat, runMs, ...over })
+    // Two calls in the Marketing window but one is Sales' (seats differ): counted by seat.
+    const events = [ev(8, 'data', 4000), ev(16, 'cmo', 30_000), ev(20, 'cmo', 30_000), ev(22, 'sales', 1000), ev(31, 'sales', 2000), ev(45, 'cmo', 5000), ev(46, null, 1000)]
+    const rows = nightRows(night(log), [call(16), call(16), call(16)], tasks, [], [], events)
+    expect(rows).toHaveLength(5)
+    expect(rows.map(r => r.calls)).toEqual([0, 1, 2, 1, 2])
+    expect(rows.every(r => r.exact)).toBe(true)
+    expect(rows.map(r => r.runMs)).toEqual([0, 4000, 60_000, 2000, 6000])
+    expect(callsLabel(rows[2].calls, rows[2].exact)).toBe('2 AI calls')
+    expect(runTimeLabel(rows[2].runMs)).toBe('1 min of AI time')
+    expect(runTimeLabel(rows[1].runMs)).toBe('4 s of AI time')
+    // An older night (no events): by window, with "≈".
+    const old = nightRows(night(log), calls, tasks, [], [])
+    expect(old.every(r => !r.exact)).toBe(true)
+    expect(callsLabel(old[2].calls, old[2].exact)).toBe('≈ 3 AI calls')
   })
 
   it('a night from before Slice 2 (no startedAt) uses the previous line’s end', () => {

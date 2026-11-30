@@ -30,7 +30,7 @@ export default async function PRPage({ params }: { params: Promise<{ seat: strin
   return (
     <div className="p-8 max-w-4xl space-y-5">
       <RunWatcher productId={product.id} />
-      <PageHeader icon={Newspaper} title="PR & Launch" subtitle={<AgentMeta name="ECHO" status={status} />}
+      <PageHeader icon={Newspaper} title="Press & launch" subtitle={<AgentMeta name="ECHO" status={status} />}
         actions={enabled && brain?.strategy_status === 'approved' && <RunAgentButton productId={product.id} agent="pr" name="ECHO" running={status.running} />} />
       {!enabled && !pr ? (
         <OptionalAgentOff icon={Newspaper} title="ECHO is off for this product" reason="ECHO writes launch press materials when you’re announcing a launch." productId={product.id} />

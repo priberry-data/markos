@@ -23,16 +23,20 @@ type Verb = 'approve' | 'not_now' | 'no' | 'seen'
 function useAnswer(itemKey: string) {
   const router = useRouter()
   const [busy, setBusy] = useState<Verb | null>(null)
-  async function answer(verb: Verb, option?: number) {
+  async function answer(verb: Verb, option?: number | string) {
     setBusy(verb)
     try {
       const res = await fetch('/api/needs-you', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(option === undefined ? { key: itemKey, verb } : { key: itemKey, verb, option }) })
-      const json = await res.json().catch(() => ({})) as { error?: string; directiveId?: string; already?: boolean }
+      const json = await res.json().catch(() => ({})) as { error?: string; directiveId?: string; already?: boolean; did?: string }
       if (res.status === 423) { toast.error('Paused. Resume to give the team new work.'); return }
       if (!res.ok) { toast.error(json.error ?? 'That didn’t go through. Try again.'); return }
       if (verb === 'approve' && json.directiveId) {
         const id = json.directiveId
         toast.success('Approved. The team is on it.', { action: { label: 'See it in Asks', onClick: () => router.push(askHref(id)) } })
+      } else if (verb === 'approve' && json.did) {
+        toast.success(json.did === 'draft' ? 'The draft is ready. It’s on the ask, nothing was sent.'
+          : json.did === 'fix' ? 'Done. The rest is with you.'
+          : 'Added to your to-dos.')
       } else if (verb === 'not_now') {
         toast.success('Hidden until tomorrow morning')
       } else if (verb === 'no') {
@@ -115,6 +119,62 @@ export function ClarifyActions({ itemKey, directiveId, title, options = [], tain
       <button type="button" className={options.length ? quiet : plain} disabled={busy !== null} onClick={() => fill()}>{options.length ? 'Write your own' : 'Answer'}</button>
       <button type="button" className={quiet} disabled={busy !== null} onClick={() => answer('not_now')}>{busy === 'not_now' && <Dot />}Not now</button>
       <button type="button" className={quiet} disabled={busy !== null} onClick={() => answer('no')}>{busy === 'no' && <Dot />}No</button>
+    </div>
+  )
+}
+
+/**
+ * A card for work nobody on the team can do. Its options come from the server, fixed by code
+ * (lib/company/gaps.ts gapOptions); each sends its key, never its index or text. With a written fix, the fix shows with a
+ * Copy button. A marked card has no options: only your own words in the Ask bar, Not now and No.
+ */
+export function GapActions({ itemKey, title, options = [], optionKeys = [], fix, directiveId = null, tainted = false }: { itemKey: string; title: string; options?: string[]; optionKeys?: string[]; fix?: string; directiveId?: string | null; tainted?: boolean }) {
+  const { busy, answer } = useAnswer(itemKey)
+  const write = () => fillAskBar({ text: tainted ? title : '', exec: null, markKey: itemKey, threadId: directiveId }, tainted)
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(fix ?? '')
+      toast.success('Copied')
+    } catch {
+      toast.error('Couldn’t copy. Select the text and copy it yourself.')
+    }
+  }
+  return (
+    <div className="w-full space-y-3">
+      {fix && !tainted && (
+        <div className="space-y-2">
+          <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-xl border border-mk-line bg-mk-bg px-3 py-2 text-sm text-mk-body">{fix}</pre>
+          <button type="button" className={plain} onClick={copy}>Copy the fix</button>
+        </div>
+      )}
+      <div role="group" aria-label={`Your answer: ${title}`} className="flex flex-wrap items-center gap-2">
+        {tainted
+          ? <button type="button" className={primary} disabled={busy !== null} onClick={write}>{WRITE_IT}</button>
+          : options.map((o, i) => optionKeys[i] && (
+            <button key={optionKeys[i]} type="button" className={i === 0 ? primary : plain} disabled={busy !== null}
+              onClick={() => answer('approve', optionKeys[i])}>{busy === 'approve' && <Dot />}{o}</button>
+          ))}
+        <button type="button" className={quiet} disabled={busy !== null} onClick={() => answer('not_now')}>{busy === 'not_now' && <Dot />}Not now</button>
+        <button type="button" className={quiet} disabled={busy !== null} onClick={() => answer('no')}>{busy === 'no' && <Dot />}No</button>
+      </div>
+    </div>
+  )
+}
+
+/** A draft the Chief of Staff prepared for a gap, on its ask: the text and a Copy button. Nothing was sent. */
+export function GapDraft({ draft }: { draft: string }) {
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(draft)
+      toast.success('Copied')
+    } catch {
+      toast.error('Couldn’t copy. Select the text and copy it yourself.')
+    }
+  }
+  return (
+    <div className="space-y-2">
+      <pre className="max-h-96 overflow-auto whitespace-pre-wrap rounded-xl border border-mk-line bg-mk-bg px-3 py-2 text-sm text-mk-body">{draft}</pre>
+      <button type="button" className={plain} onClick={copy}>Copy the draft</button>
     </div>
   )
 }

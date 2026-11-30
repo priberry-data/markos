@@ -211,8 +211,8 @@ export async function approveStrategy(productId: string, edited?: Strategy): Pro
       .update({ status: 'current', ...(edited ? { content_json: strategy } : {}) })
       .eq('id', brainRow.strategy_output_id)
   }
-  await supabase.from('approvals').update({ status: 'approved', approved_at: nowIso() })
-    .eq('product_id', productId).eq('output_type', 'strategy_document').eq('status', 'pending')
+  // The old approvals table is no longer written (3b-7); the strategy's own status above is the
+  // record. The table itself stays until Slice 5.
 
   // Continue the paused launch, if there is one.
   const { data: run } = await marketingRuns(supabase.from('agent_runs').select('id')

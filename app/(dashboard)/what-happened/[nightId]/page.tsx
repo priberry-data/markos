@@ -10,11 +10,11 @@ export default async function NightPage({ params }: { params: Promise<{ nightId:
   const { nightId } = await params
   const night = await readNight(nightId)
   if (!night) notFound()
-  const [{ rows, calls }, nights] = await Promise.all([nightDetail(night), recentNights(14)])
+  const [{ rows, calls, exact, runMs }, nights] = await Promise.all([nightDetail(night), recentNights(14)])
   return (
     <>
       <AutoRefresh active={night.status === 'running'} every={6000} />
-      <NightView night={night} rows={rows} calls={calls} nights={nights} />
+      <NightView night={night} rows={rows} calls={calls} nights={nights} exact={exact} runMs={runMs} />
     </>
   )
 }

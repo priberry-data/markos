@@ -68,6 +68,14 @@ export async function safetySweep(now: Date): Promise<SafetyReport> {
   return { expired, heldForAway, heldForRestore, paused }
 }
 
+/** Whether this process has reopened the drafts left mid-way (once, after the first success). */
+let draftsChecked = false
+/** Tests only: lets bootSafety reopen stuck drafts again. */
+export function resetDraftCheckForTests(): void {
+  if (!process.env.VITEST) throw new Error('resetDraftCheckForTests is for tests only')
+  draftsChecked = false
+}
+
 /** Runs once at startup, after run recovery and before the publisher starts. */
 export async function bootSafety(now: Date): Promise<SafetyReport> {
   // Any seed seat an old database or a restore lacks comes back (markos_ensure_seats).
@@ -77,6 +85,26 @@ export async function bootSafety(now: Date): Promise<SafetyReport> {
     if (added) console.warn(`[markos] boot: added ${added} missing seat(s)`)
   } catch (err) {
     console.error('[markos] boot: could not check the seats:', (err as Error).message)
+  }
+  // The event log keeps 30 days.
+  try {
+    const { purgeOldEvents } = await import('./events')
+    await purgeOldEvents(now.getTime())
+  } catch (err) {
+    console.error('[markos] boot: could not trim the event log:', (err as Error).message)
+  }
+  // A gap draft left mid-way when MarkOS stopped: its card goes back to Needs you. Once per
+  // process (bootSafety is retried on every tick until the safety sweep passes, and by then a
+  // draft may be live), and never a draft this process is writing.
+  if (!draftsChecked) {
+    try {
+      const { reopenStuckDrafts } = await import('./decisions')
+      const n = await reopenStuckDrafts()
+      draftsChecked = true
+      if (n) console.warn(`[markos] boot: ${n} unfinished draft(s) back in Needs you`)
+    } catch (err) {
+      console.error('[markos] boot: could not check unfinished drafts:', (err as Error).message)
+    }
   }
   const report = await safetySweep(now)
   if (report.expired || report.heldForAway || report.heldForRestore) {

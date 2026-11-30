@@ -1,8 +1,9 @@
 // How each seat is named: one plain name on every founder-facing screen (Team, Today, the Ask
 // bar, Asks, What happened), with the role beside it only on Team ("Marketing · CMO").
-// Slice 2 keeps today's 12 seats; Myra is still the calendar assistant until Slice 3.
-// PEOPLE (lib/engine/execs/people.ts) keeps the old short labels for the old screens (room,
-// meetings) that Slice 3 removes.
+// Slice 3b-4: Myra is the Chief of Staff ("Myra · Chief of Staff"); her calendar seat (`ea`) is
+// retired, and its old rows read "Myra (calendar, retired)". 3b-5: the COO is retired too ("Operations
+// (retired)"); its record questions go to the Chief of Staff.
+// PEOPLE (lib/engine/execs/people.ts) keeps the old short labels for the old screens.
 // Type-only: team-status reads the database, and client components (the Ask bar, the task row)
 // import this file.
 import type { SeatKey } from '@/lib/engine/execs/team-status'
@@ -18,8 +19,7 @@ export interface SeatName {
 }
 
 export const SEAT_NAMES: Record<SeatKey, SeatName> = {
-  chief_of_staff: { name: 'Chief of Staff', role: 'passes your asks on and writes the morning brief', short: 'your Chief of Staff' },
-  ea: { name: 'Myra · your calendar', role: 'Executive assistant', short: 'Myra' },
+  chief_of_staff: { name: 'Myra · Chief of Staff', role: 'passes your asks on and writes the morning brief', short: 'Myra' },
   cmo: { name: 'Marketing', role: 'CMO', short: 'Marketing' },
   sales: { name: 'Sales', role: 'Sales and partnerships', short: 'Sales' },
   cfo: { name: 'Money', role: 'CFO', short: 'Money' },
@@ -29,7 +29,17 @@ export const SEAT_NAMES: Record<SeatKey, SeatName> = {
   qa: { name: 'Quality checks', role: 'QA', short: 'Quality checks' },
   platform: { name: 'Platform', role: 'keeps MarkOS itself working', short: 'Platform' },
   cx: { name: 'Customers', role: 'Customer team', short: 'Customers' },
-  coo: { name: 'Operations', role: 'COO', short: 'Operations' },
+}
+
+/** Seats MarkOS retired: their old rows keep this name, and their page goes to the seat that took over. */
+export const RETIRED_SEATS: Record<string, { name: string; to: SeatKey }> = {
+  ea: { name: 'Myra (calendar, retired)', to: 'chief_of_staff' },
+  coo: { name: 'Operations (retired)', to: 'chief_of_staff' },
+}
+
+/** Where a retired seat's page goes now, or null. */
+export function retiredSeatPage(seat: string): string | null {
+  return Object.prototype.hasOwnProperty.call(RETIRED_SEATS, seat) ? `/team/${RETIRED_SEATS[seat].to}` : null
 }
 
 export function isSeat(seat: string | null | undefined): seat is SeatKey {
@@ -37,14 +47,16 @@ export function isSeat(seat: string | null | undefined): seat is SeatKey {
 }
 
 /**
- * The one name a seat goes by on the new screens ("Money", "Marketing", "Myra"), "You" for
- * the founder, or null for anything else.
+ * The one name a seat goes by in running text ("Money", "Marketing", "Chief of Staff": lines
+ * like "Your Chief of Staff passed it on" use the role, and Team shows "Myra · Chief of Staff"),
+ * "You" for the founder, a retired seat's old name, or null for anything else.
  */
 export function seatName(seat: string | null | undefined): string | null {
   if (seat === 'founder') return 'You'
   if (seat === 'system') return 'MarkOS'
+  if (typeof seat === 'string' && Object.prototype.hasOwnProperty.call(RETIRED_SEATS, seat)) return RETIRED_SEATS[seat].name
   if (!isSeat(seat)) return null
-  return seat === 'ea' ? 'Myra' : SEAT_NAMES[seat].name
+  return seat === 'chief_of_staff' ? 'Chief of Staff' : SEAT_NAMES[seat].name
 }
 
 /** The seat key the Ask bar can send to, or null (the Chief of Staff gets every ask without one). */

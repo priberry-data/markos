@@ -106,6 +106,21 @@ describe('the redirects run after the local guard', () => {
     expect(res.headers.get('location')).toBeNull()
   })
 
+  it('the team room and meetings land on Asks (3b-4): GET and HEAD only, after the guard', async () => {
+    for (const p of ['/room', '/meetings', '/meetings/abc']) {
+      expect(redirectFor(p), p).toBe('/asks')
+      const res = proxy(req(p))
+      expect(res.status, p).toBe(307)
+      expect(res.headers.get('location'), p).toBe('http://localhost:3001/asks')
+      expect(proxy(req(p, { method: 'HEAD' })).status, p).toBe(307)
+      expect(proxy(req(p, { host: 'evil.example' })).status, p).toBe(403)
+    }
+    const nonce = proxy(req('/')).cookies.get(NONCE_COOKIE)?.value
+    const post = proxy(req('/room', { method: 'POST', headers: { origin: 'http://localhost:3001', [NONCE_HEADER]: nonce! } }))
+    expect(post.status).not.toBe(307)
+    expect(post.headers.get('location')).toBeNull()
+  })
+
   it('lets current pages through untouched', async () => {
     for (const p of ['/', '/review', '/asks', '/team/cmo/content', '/products/new']) {
       const res = proxy(req(p))
@@ -140,5 +155,33 @@ describe('the links Needs you writes', () => {
       expect(redirectFor(path), `${i.kind}: ${i.href}`).toBeNull()
       expect(pageFileFor(path), `${i.kind}: ${i.href}`).not.toBeNull()
     }
+  })
+})
+
+describe('a retired seat\'s page (3b-4)', () => {
+  const digest = (e: unknown) => String((e as { digest?: string })?.digest ?? e)
+
+  it('/team/ea goes to the Chief of Staff from the seat page itself; /agent/ea takes one route-map hop, then that redirect', async () => {
+    expect(redirectFor('/agent/ea')).toBe('/team/ea')
+    // Not a route-map entry: /agent/:seat already points at /team/:seat, so one there would chain.
+    expect(redirectFor('/team/ea')).toBeNull()
+    const { default: SeatLayout } = await import('@/app/(dashboard)/team/[seat]/layout')
+    const { default: DeskPage } = await import('@/app/(dashboard)/team/[seat]/page')
+    const params = Promise.resolve({ seat: 'ea' })
+    const layout = await Promise.resolve().then(() => SeatLayout({ children: null, params })).catch(e => e)
+    expect(digest(layout)).toMatch(/^NEXT_REDIRECT;[a-z]+;\/team\/chief_of_staff;30\d;/)
+    const page = await Promise.resolve().then(() => DeskPage({ params })).catch(e => e)
+    expect(digest(page)).toMatch(/^NEXT_REDIRECT;[a-z]+;\/team\/chief_of_staff;30\d;/)
+  })
+
+  it('/team/coo goes to the Chief of Staff too (3b-5)', async () => {
+    expect(redirectFor('/team/coo')).toBeNull()
+    const { default: SeatLayout } = await import('@/app/(dashboard)/team/[seat]/layout')
+    const { default: DeskPage } = await import('@/app/(dashboard)/team/[seat]/page')
+    const params = Promise.resolve({ seat: 'coo' })
+    const layout = await Promise.resolve().then(() => SeatLayout({ children: null, params })).catch(e => e)
+    expect(digest(layout)).toMatch(/^NEXT_REDIRECT;[a-z]+;\/team\/chief_of_staff;30\d;/)
+    const page = await Promise.resolve().then(() => DeskPage({ params })).catch(e => e)
+    expect(digest(page)).toMatch(/^NEXT_REDIRECT;[a-z]+;\/team\/chief_of_staff;30\d;/)
   })
 })

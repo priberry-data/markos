@@ -1,13 +1,14 @@
 // What the Ask bar says an ask takes (Slice 3a-5, gap B): pure text, no database, so pages and
-// tests can use it. The numbers come from lib/company/price.ts askPrice(). No minutes in 3a.
+// tests can use it. The numbers come from lib/company/price.ts askPrice(). Minutes appear from
+// Slice 3b-3, once 5 finished asks have call events (AI time without the wait for a turn).
 
 export type PriceLabel = 'plan' | 'local' | 'priced' | 'unknown'
 
 export interface AskPrice {
   /** AI calls for a typical ask: [low, high]. */
   calls: [number, number]
-  /** Always null in 3a (3b adds minutes). */
-  minutes: null
+  /** Minutes of AI time for a typical ask, [low, high], from call events (3b-3); null until 5 finished asks have them. */
+  minutes: [number, number] | null
   label: PriceLabel
   /** Dollars [low, high], only when label is 'priced'. */
   usd?: [number, number]
@@ -48,13 +49,21 @@ export function whoPays(label: string, usd?: [number, number] | null): string {
   return 'price unknown'
 }
 
+/** "about 2–4 min of AI time"; "under a minute of AI time" when even the high end rounds to 0. */
+export function minutesText([lo, hi]: [number, number]): string {
+  const l = Math.round(lo)
+  const h = Math.max(l, Math.round(hi))
+  if (h < 1) return 'under a minute of AI time'
+  return `about ${band([Math.max(1, l), h])} min of AI time`
+}
+
 /** The Ask bar's line, and its tooltip. Pure. */
 export function priceText(p: AskPrice): { line: string; detail: string } {
   const calls = p.measured
     ? `Usually ${band(p.calls)} AI call${p.calls[1] === 1 ? '' : 's'}, up to ${TRIES} tries each`
     : `A typical one-part ask: ${band(p.calls)} AI calls, up to ${TRIES} tries each`
   return {
-    line: `${calls} · ${whoPays(p.label, p.usd)}`,
+    line: `${calls}${p.minutes ? ` · ${minutesText(p.minutes)}` : ''} · ${whoPays(p.label, p.usd)}`,
     detail: `Bigger asks take more: up to ${PARTS} parts, and each part can pass work to up to ${HANDOFFS} teammates. Every call is tried up to ${TRIES} times.`,
   }
 }

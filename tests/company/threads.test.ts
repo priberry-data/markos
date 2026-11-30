@@ -197,7 +197,7 @@ describe('the thread page', () => {
   const ask = (id: string, m: number, over: Partial<ThreadAsk>): ThreadAsk => ({
     id, text: `TEST: ask ${id}`, target_exec: null, clarify: null, status: 'routed', error_message: null, created_at: at(m),
     answer: null, outcome: null, thread_id: id === 'a1' ? null : 'a1', tainted: false,
-    tasks: [], state: { word: 'Done', reason: null }, understanding: null, price: null, pasted: [], decisions: [], ...over,
+    tasks: [], gaps: [], state: { word: 'Done', reason: null }, understanding: null, price: null, pasted: [], decisions: [], ...over,
   })
 
   it('renders Working, Needs you, Couldn’t do it and Done in one thread, top to bottom', () => {

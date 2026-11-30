@@ -2,7 +2,6 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { db } from '@/lib/db'
 import { pause, resume } from '@/lib/company/controls'
 import { startAgentRun } from '@/lib/engine/orchestrator'
-import { founderSays } from '@/lib/engine/execs/team-room'
 import { DIAGNOSTIC_PREFIX, isJobRunning, PausedError, startJob } from '@/lib/utils/jobs'
 import { POST as intake } from '@/app/api/products/[id]/intake/route'
 import { POST as directive } from '@/app/api/directives/route'
@@ -62,12 +61,8 @@ describe('Pause and jobs', () => {
     expect(data).toEqual([])
   })
 
-  it('the team room and the repo read are refused while Paused, with nothing written', async () => {
+  it('the repo read is refused while Paused, with nothing written', async () => {
     await pause()
-    const marker = `paused-room-${Date.now()}`
-    await expect(founderSays(marker)).rejects.toThrow(PausedError)
-    const { data: posts } = await db().from('team_messages').select('id').eq('content', marker)
-    expect(posts).toEqual([])
     const res = await intake(new Request('http://localhost') as never, { params: Promise.resolve({ id: productId }) })
     expect(res.status).toBe(423)
     const { data: p } = await db().from('products').select('intake_status').eq('id', productId).single()

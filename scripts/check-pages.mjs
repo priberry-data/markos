@@ -150,13 +150,22 @@ async function main() {
 
     // 3. Every old page redirects, once, to where the route map says.
     for (const r of routes.filter(x => x.kind === 'redirect')) {
-      const from = r.path.replace(':seat', 'cmo')
+      const from = r.path.replace(':seat', 'cmo').replace(':id', '00000000-0000-0000-0000-000000000000')
       const to = r.to.replace(':seat', 'cmo')
       const res = await page(from)
       const where = res.headers.get('location') ? new URL(res.headers.get('location'), BASE) : null
       if (res.status !== 307 || where?.pathname !== to) fail(`${from} answered ${res.status} ${where?.pathname ?? ''} (want 307 ${to})`)
     }
     ok(`${routes.filter(x => x.kind === 'redirect').length} old pages redirect as the route map says`)
+
+    // A retired seat's page goes to the seat that took over (Slice 3b-4: Myra's calendar seat;
+    // 3b-5: the COO).
+    for (const seat of ['ea', 'coo']) {
+      const res = await page(`/team/${seat}`)
+      const where = res.headers.get('location') ? new URL(res.headers.get('location'), BASE).pathname : ''
+      if (![307, 308].includes(res.status) || where !== '/team/chief_of_staff') fail(`/team/${seat} answered ${res.status} ${where} (want a redirect to /team/chief_of_staff)`)
+      else ok(`/team/${seat} goes to the Chief of Staff`)
+    }
   } finally {
     // 4. Leave the install as it was.
     const del = await rest(`/products?id=eq.${product.id}`, { method: 'DELETE' })

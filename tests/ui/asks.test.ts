@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it } from 'vitest'
 import { db } from '@/lib/db'
-import { askState, getAsk, listAsks, plainReason, resendFill, UNREADABLE } from '@/lib/ui/asks'
+import { askState, getAsk, listAsks, plainReason, resendFill, UNREADABLE, WITH_YOU } from '@/lib/ui/asks'
 
 const d = (status: string, extra: { clarify?: string | null; error_message?: string | null } = {}) =>
   ({ status, clarify: extra.clarify ?? null, error_message: extra.error_message ?? null })
@@ -27,13 +27,24 @@ describe('the status word for an ask', () => {
   }
 
   it('Slice 3a-3: nobody can do it, a part nobody can do, a task that couldn\'t, an answer from the records', () => {
-    expect(askState(d('unowned', { error_message: 'No one on the team can file legal papers yet.' }), [], ['legal_filing']))
+    expect(askState(d('unowned', { error_message: 'No one on the team can file legal papers yet.' }), []))
       .toEqual({ word: "Couldn't do it", reason: 'No one on the team can file legal papers yet.' })
-    expect(askState(d('routed'), [t('done')], ['write_code'])).toEqual({ word: "Couldn't do it", reason: 'No one on the team can write and run code yet.' })
-    expect(askState(d('routed'), [t('running')], ['write_code'])).toEqual({ word: 'Working', reason: null })
+    expect(askState(d('routed'), [t('running')], [{ capability: 'write_code', state: 'open' }])).toEqual({ word: 'Working', reason: null })
     expect(askState(d('routed'), [t('cannot_do', 'There are no sign-ups recorded.')])).toEqual({ word: "Couldn't do it", reason: 'There are no sign-ups recorded.' })
     expect(askState(d('routed'), [t('in_review')])).toEqual({ word: 'Working', reason: null })
     expect(askState(d('answered'), [])).toEqual({ word: 'Done', reason: null })
+  })
+
+  it('Slice 3b-2: a part nobody can do reads Needs you while its card waits, never a false Done', () => {
+    const open = { capability: 'write_code', state: 'open' }
+    expect(askState(d('routed'), [t('done')], [open])).toEqual({ word: 'Needs you', reason: '1 part needs you' })
+    expect(askState(d('routed'), [t('done')], [open, { capability: 'payments', state: 'drafting' }])).toEqual({ word: 'Needs you', reason: '2 parts need you' })
+    expect(askState(d('unowned'), [], [{ capability: 'legal_filing', state: 'open' }])).toEqual({ word: 'Needs you', reason: 'No one on the team can file legal papers yet.' })
+    // You took it on: the rest is with you. You said No: nothing waits.
+    expect(askState(d('routed'), [t('done')], [{ capability: 'write_code', state: 'owned_by_founder' }])).toEqual({ word: 'Done', reason: WITH_YOU })
+    expect(askState(d('unowned'), [], [{ capability: 'legal_filing', state: 'owned_by_founder' }])).toEqual({ word: 'Done', reason: WITH_YOU })
+    expect(askState(d('unowned'), [], [{ capability: 'legal_filing', state: 'declined' }])).toEqual({ word: 'Done', reason: 'You said no.' })
+    expect(askState(d('routed'), [t('done')], [{ capability: 'write_code', state: 'declined' }])).toEqual({ word: 'Done', reason: null })
   })
 })
 

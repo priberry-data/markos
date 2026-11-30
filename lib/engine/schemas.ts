@@ -271,8 +271,12 @@ export type WeeklyReview = z.infer<typeof WeeklyReviewSchema>
 
 // ═══ The executive team ═════════════════════════════════════════════════════
 
-export const EXEC_KEYS = ['cmo', 'cfo', 'cpo', 'cto', 'sales', 'coo', 'qa', 'cx', 'ea', 'data', 'platform'] as const
+export const EXEC_KEYS = ['cmo', 'cfo', 'cpo', 'cto', 'sales', 'qa', 'cx', 'data', 'platform'] as const
 export type ExecKey = (typeof EXEC_KEYS)[number]
+/** Seats MarkOS retired (3b-4: Myra's calendar seat; 3b-5: the COO). They take no new work; their old rows stay readable. */
+export const RETIRED_SEAT_KEYS: readonly string[] = ['ea', 'coo']
+/** Said on open work left with a retired seat (the migration writes the same words). */
+export const RETIRED_SEAT_TEXT = 'This seat was retired'
 const execKey = z.enum(EXEC_KEYS)
 
 const handoffs = z.array(z.object({
@@ -465,32 +469,7 @@ export const MorningBriefSchema = z.object({
 })
 export type MorningBrief = z.infer<typeof MorningBriefSchema>
 
-// ═══ The founder's office ═══════════════════════════════════════════════════
-
-export const AgendaSchema = z.object({
-  title: z.string().describe('Short, e.g. "CFO · Pro plan pricing decision"'),
-  purpose: z.string().describe('One line: why this meeting needs the founder'),
-  agenda: z.array(z.object({
-    item: z.string(),
-    owner: z.string().describe('Who presents it: an exec key or "founder"'),
-    decision_needed: z.boolean(),
-  })),
-  pre_read: z.string().describe('What the founder should know before walking in — the facts, the options, the recommendation. Markdown.'),
-})
-export type Agenda = z.infer<typeof AgendaSchema>
-
-export const MinutesSchema = z.object({
-  summary: z.string(),
-  decisions: z.array(z.object({ decision: z.string(), by: z.string().describe('founder, or the exec it was delegated to') })),
-  action_items: z.array(z.object({
-    owner: z.enum([...EXEC_KEYS, 'founder'] as [string, ...string[]]),
-    product: z.string().nullable().describe('A product name, or null for the portfolio'),
-    task: z.string(),
-    due: z.string().nullable().describe('YYYY-MM-DD'),
-  })),
-  open_questions: z.array(z.string()),
-})
-export type Minutes = z.infer<typeof MinutesSchema>
+// ═══ The Customer team ══════════════════════════════════════════════════════
 
 export const CustomerSynthesisSchema = z.object({
   summary: z.string(),
@@ -510,48 +489,6 @@ export const CustomerDraftSchema = z.object({
     subject: z.string(),
     body: z.string().describe('Short, personal, one ask. No placeholders.'),
   })),
-})
-
-export const MeetingTurnSchema = z.object({
-  replies: z.array(z.object({
-    speaker: z.enum(EXEC_KEYS),
-    text: z.string().describe('What this exec says — specific, grounded in their report and the numbers. Plain text.'),
-  })).describe('Usually one reply, from the exec the founder addressed or who owns the topic. Several only if each adds something.'),
-})
-export type MeetingTurn = z.infer<typeof MeetingTurnSchema>
-
-export const MeetingRequestSchema = z.object({
-  execs: z.array(z.enum(EXEC_KEYS)).describe('Who should be in the meeting'),
-  product: z.string().nullable(),
-  topic: z.string(),
-  kind: z.enum(['decision', 'one_on_one', 'staff', 'review', 'customer']),
-  duration_min: z.number().describe('15, 20, 30 or 45'),
-  earliest: z.string().nullable().describe('YYYY-MM-DD if the founder named a day; else null'),
-})
-
-// ═══ The team room ══════════════════════════════════════════════════════════
-
-export const RoomRespondersSchema = z.object({
-  responders: z.array(z.enum(EXEC_KEYS)).describe('Who should answer the founder — the one or two whose area it is. Never more than three.'),
-})
-
-const roomAction = z.object({
-  type: z.enum(['task', 'ask', 'meeting']).describe('task = work you (or a teammate) will do now; ask = a question for a teammate; meeting = ask Myra to book time with the founder'),
-  to: z.enum(EXEC_KEYS).nullable().describe('For task: who does it (yourself or a teammate). For ask: who you are asking. Null for meeting.'),
-  product: z.string().nullable().describe('A product name from PRODUCTS, or null'),
-  content: z.string().describe('The task, the question, or what the meeting is about'),
-  due: z.string().nullable().describe('YYYY-MM-DD if there is a date'),
-})
-
-export const AgentReplySchema = z.object({
-  text: z.string().describe('What you say in the room — like a sharp colleague in a group chat: direct, specific, short. No headings.'),
-  actions: z.array(roomAction).describe('What you will actually do because of this message. Empty if it is just an answer.'),
-})
-export type AgentReply = z.infer<typeof AgentReplySchema>
-
-export const TeammateAnswerSchema = z.object({
-  text: z.string().describe('Your answer to your teammate, in the room. Specific; say if you don’t know.'),
-  task: z.string().nullable().describe('If answering properly needs work, the task you will take on; else null'),
 })
 
 // ═══ Goals ══════════════════════════════════════════════════════════════════

@@ -1,11 +1,13 @@
-// What happened: one night's steps as rows (time, seat, step, result, ≈ calls, cost, output).
+// What happened: one night's steps as rows (time, seat, step, result, calls, cost, output).
 // Pure, so it can be tested without a database; the page reads the rows and passes them in.
+// A night with call events (Slice 3b) counts each step's calls, cost and AI time from them,
+// exactly; an older night counts llm_calls rows by time window, shown with "≈".
 import type { LogEntry } from '@/lib/engine/execs/night'
 import { FROM_CUSTOMER } from '@/lib/company/marks'
 import { hideSecrets } from '@/lib/company/secret-scan'
 import { seatName } from './seats'
 import { askHref, hrefFor } from './route-map'
-import { callsIn, costLabel, type CallRow } from './calls'
+import { callsIn, costLabel, type CallRow, type EventCall } from './calls'
 
 export interface NightInfo {
   id: string
@@ -34,6 +36,10 @@ export interface NightRow {
   calls: number
   cost: string | null
   href: string | null
+  /** Counted from call events (exact), rather than by time window (≈). */
+  exact: boolean
+  /** AI time without the wait for a turn, from call events; 0 for an older night. */
+  runMs: number
 }
 
 /** Log lines about the night itself, not a step someone did. */
@@ -58,8 +64,9 @@ const echoes = (step: string, t: NightTask) => {
  * A step that came from text marked as a customer's shows the placeholder, and anything
  * key-shaped in a detail is hidden.
  */
-export function nightRows(night: NightInfo, calls: CallRow[], tasks: NightTask[], reports: NightReport[], runs: NightRun[]): NightRow[] {
+export function nightRows(night: NightInfo, calls: CallRow[], tasks: NightTask[], reports: NightReport[], runs: NightRun[], events: EventCall[] | null = null, complete = true): NightRow[] {
   const log = night.log ?? []
+  const exact = !!events && events.length > 0
   const rows: NightRow[] = []
   let prevEnd = Date.parse(night.started_at)
   for (const e of log) {
@@ -69,8 +76,11 @@ export function nightRows(night: NightInfo, calls: CallRow[], tasks: NightTask[]
     const inWin = (iso: string | null) => { if (!iso) return false; const t = Date.parse(iso); return t >= start && t <= end }
     const task = tasks.find(t => inWin(t.started_at) && (!e.seat || t.exec === e.seat)) ?? tasks.find(t => echoes(e.step, t))
     const fromCustomer = tasks.some(t => t.tainted && (echoes(e.step, t) || (t === task)))
-    const win = callsIn(calls, start, end + 1)
     const seat = e.seat ?? null
+    // From events: this step's window and, when both name one, its seat (steps can overlap).
+    const win: Array<CallRow & { runMs?: number }> = exact
+      ? (callsIn(events!, start, end + 1) as EventCall[]).filter(c => !seat || !c.seat || c.seat === seat)
+      : callsIn(calls, start, end + 1)
     let href: string | null = null
     if (task) href = task.directive_id ? askHref(task.directive_id) : `/team/${task.exec}`
     else if (seat && reports.some(r => r.exec === seat && inWin(r.created_at))) href = `/team/${seat}`
@@ -85,6 +95,9 @@ export function nightRows(night: NightInfo, calls: CallRow[], tasks: NightTask[]
       calls: win.length,
       cost: costLabel(win),
       href,
+      // Every call event read: exact; a night with more than could be read carries "≈".
+      exact: exact && complete,
+      runMs: win.reduce((n, c) => n + (c.runMs ?? 0), 0),
     })
   }
   return rows

@@ -3,7 +3,21 @@
 ## Unreleased: a calmer app, one place to look
 
 - **Ask in plain words.** Your Chief of Staff passes it to the person who owns it, asks one
-  question when it's unclear, or tells you no one on the team can do it.
+  question when it's unclear, and turns any part no one on the team can do into a card with
+  your choices.
+- **Gap cards.** When no one on the team can do part of an ask, that part becomes a card in
+  Needs you with your choices, like doing it yourself or getting a draft checklist. The rest of
+  the ask still runs.
+- **Myra is now your Chief of Staff.** Her calendar seat and the COO are retired. Old work for
+  them reads "Couldn't do it" with "This seat was retired", and their pages open the Chief of
+  Staff's.
+- **The Chief of Staff answers how much is stuck, overdue or waiting on you**, from MarkOS's own
+  records.
+- **The Customer team reports to the Chief of Staff.**
+- **Customer conversations you paste are marked**, like text you paste into the Ask bar.
+- **What happened on an ask** shows each step and each AI call. MarkOS removes keys, email
+  addresses and phone numbers it recognises from these step records and deletes them after 30
+  days.
 - **Every ask ends Done, Needs you, or Couldn't do it.** Needs you and Couldn't do it say why.
 - **Follow up in the same thread and it goes back to whoever did the last part, or MarkOS asks
   which one when several did.** Asks shows one row per thread, and each thread reads top to
@@ -28,8 +42,11 @@
   `/team/sales/pipeline`, `/team/cfo/fundraising` and so on. Old addresses forward there (a
   temporary redirect, only after the local check passes).
 - **Gone:** the notification bell (held sends and failed nights stay as banners; the rest is in
-  Needs you), the meetings tiles and the team grid on Home. The Team room and Calendar are out of
-  the sidebar and linked from Team until a later update replaces them.
+  Needs you), the meetings tiles and the team grid on Home, the team room, and AI meetings with
+  their calendar. Old links open Asks.
+- **Mac Calendar sync is gone.** If you used Mac Calendar sync, delete the "MarkOS" calendar in
+  the Calendar app; MarkOS no longer updates it. Meetings that were still scheduled are marked
+  cancelled when you update.
 - **Light or dark follows your computer** unless you pick one.
 - **Today** is one screen: a status line ("Last night: 6 done · 1 couldn't · ≈ 18 AI calls · uses
   your Claude plan · Next shift 02:00 · Run now"), Needs you, your latest asks and a few lines
@@ -51,13 +68,12 @@
 - **Each seat's desk** shows its status, what's on its desk, its latest reports and finished
   work, and what it does. "Ask Marketing" (or any seat) fills the Ask bar; nothing is sent until
   you press Enter.
-- **Team › More** holds how the team works, who decides what, every seat's playbooks, and the
-  Team room and Calendar until a later update replaces them.
+- **Team › More** holds how the team works, who decides what, and every seat's playbooks.
 - **Settings in one place.** One page, with a list of links at the top and the sections in this
   order: Your AI, Night shift (when it starts, Run now, and its limits), Connections (X, LinkedIn,
   email and product databases), Spend and caps (the most one job and one night may spend), Away and
   Pause, Backups (the folder they go to on this computer), Privacy and Your product. Advanced is
-  folded away: a model per seat, house rules, your working day, you, and Light, Dark or match this
+  folded away: a model per seat, house rules, you, and Light, Dark or match this
   computer.
 - **Your product and Goals live under Settings** while you have one product (`/settings/product`,
   `/settings/goals`); `/products` opens them. With a second product, Products lists them all.
@@ -72,8 +88,12 @@
   goes through Resend, so its text leaves this computer. Nothing is sent after Run now or while
   Paused; under Away it comes marked "while you're away". At most one per night, never retried;
   a failed send shows in Settings. Text from a customer and anything shaped like a key become
-  "Open MarkOS to read this". With `MARKOS_KEEP_LOCAL=1` nothing is sent and no address can be
+  "Open MarkOS to read this". Web addresses in the email's text become "(link removed)"; the
+  only links are MarkOS's own. With `MARKOS_KEEP_LOCAL=1` nothing is sent and no address can be
   confirmed (Settings gets that switch in a later update).
+- **The morning email's "Waiting over a day" section** lists up to 3 questions and gap cards
+  that have waited more than a day for you, each listed once (an item can come again after you
+  restore an older backup, or if MarkOS stopped while sending that email). It is part of the same email, never a second one.
 
 ## 30 November 2026: Pause, Away and the hold; the night shift at install; privacy fixes
 

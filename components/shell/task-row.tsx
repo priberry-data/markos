@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import { EXEC_LABELS } from '@/lib/engine/execs/people'
+import { RETIRED_SEAT_KEYS } from '@/lib/engine/schemas'
 import { seatName } from '@/lib/ui/seats'
 import { StatusWordChip, type StatusWord } from './status-word'
 import { ITEM_STATUSES, statusWord, type ItemStatus } from '@/lib/company/words'
@@ -97,7 +98,7 @@ export function TaskRow({ t }: { t: TaskView }) {
             <label htmlFor={`${id}-to`} className="mb-1 block text-sm font-medium text-mk-text">Give it to</label>
             <select id={`${id}-to`} value={to} onChange={e => setTo(e.target.value)}
               className={`rounded-lg border border-mk-control-line bg-mk-bg px-2.5 py-1.5 text-sm text-mk-text ${focus}`}>
-              {Object.keys(EXEC_LABELS).map(k => <option key={k} value={k}>{seatName(k) ?? EXEC_LABELS[k]}</option>)}
+              {Object.keys(EXEC_LABELS).filter(k => !RETIRED_SEAT_KEYS.includes(k)).map(k => <option key={k} value={k}>{seatName(k) ?? EXEC_LABELS[k]}</option>)}
             </select>
           </div>
           <button type="submit" disabled={busy || to === t.exec} className={`${small} bg-mk-accent-strong font-medium text-white hover:opacity-90 disabled:opacity-50`}>Move</button>

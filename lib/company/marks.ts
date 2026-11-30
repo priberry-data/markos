@@ -1,6 +1,6 @@
 // The tainted mark. Anything that came from outside the company (a pasted
 // customer conversation, text the founder pasted into the Ask bar) is marked
-// where it lands: tasks, issues and team-room messages. Code, not a prompt,
+// where it lands: tasks, issues, asks, gaps and decisions. Code, not a prompt,
 // keeps marked text out of the lists that feed AI calls able to read the
 // founder's files or search the web. The founder still sees everything on
 // their own pages.

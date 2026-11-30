@@ -4,7 +4,7 @@ import { AGENT_KEYS, modelFor, teamDefault } from '@/lib/llm/models'
 import { ProviderError } from '@/lib/llm/types'
 import { startJob } from '@/lib/utils/jobs'
 import { holdState } from '@/lib/company/controls'
-import { CapReached, spendCapHit, spendScope, withSpend } from '@/lib/company/call'
+import { CapReached, spendCapHit, spendScope, withNight, withSpend } from '@/lib/company/call'
 import { isLocalModel, modelPriceUnknown, spendLabel, summariseSpend } from '@/lib/company/spend'
 import { describeFailure, startAgentRun, startLaunch } from '../orchestrator'
 import { notify } from '../store'
@@ -17,7 +17,7 @@ import { shouldReport } from './news'
 import { createTasks, executeTask } from './tasks'
 import { runChecks } from './qa'
 import { draftOutreach } from './customers'
-import { markMissedMeetings, planMeetings, retryCalendarSync } from './office'
+import { purgeOldEvents } from '@/lib/company/events'
 import { EXECS } from './roster'
 import { hrefFor } from '@/lib/ui/route-map'
 import { sendMorningEmail } from '@/lib/company/brief-email'
@@ -110,6 +110,11 @@ export function isLateStart(at: Date): boolean {
 }
 
 export async function runNight(nightId: string, signal: AbortSignal, opts: { onlyProducts?: string[]; small?: SmallNight; budgets?: NightBudgets } = {}) {
+  // Every AI call in here carries the night's id on its call event (What happened counts them).
+  return withNight(nightId, () => runNightSteps(nightId, signal, opts))
+}
+
+async function runNightSteps(nightId: string, signal: AbortSignal, opts: { onlyProducts?: string[]; small?: SmallNight; budgets?: NightBudgets }) {
   const scoped = Boolean(opts.onlyProducts?.length)
   const supabase = db()
   const started = now()
@@ -222,8 +227,6 @@ export async function runNight(nightId: string, signal: AbortSignal, opts: { onl
     const plan = planNight(products)
     await save({ plan: plan.summary })
 
-    await markMissedMeetings()
-
     // 0. QA's live checks — code, no AI, so they run even when usage is tight.
     for (const p of products.filter(p => p.url)) {
       await step(`QA checks · ${p.name}`, async () => {
@@ -317,7 +320,7 @@ export async function runNight(nightId: string, signal: AbortSignal, opts: { onl
         }, exec)
       }
     }
-    for (const exec of (scoped ? [] : ['cfo', 'coo', 'platform']) as ExecKey[]) {
+    for (const exec of scoped ? [] : PORTFOLIO_REPORTS) {
       await step(`${EXECS[exec].title} report · portfolio`, async () => {
         if (!(await shouldReport(exec, null, exec === 'platform' ? [process.cwd()] : []))) return NOTHING_NEW
         const { report } = await writeReport({ exec, productId: null, nightId, signal, budgetUsd: runBudget })
@@ -327,13 +330,6 @@ export async function runNight(nightId: string, signal: AbortSignal, opts: { onl
 
     // 6. Work the execs handed each other, and moves they decided to make.
     await runQueuedTasks(nightId, step, signal, runBudget, scoped ? opts.onlyProducts : undefined)
-
-    // 7. The Executive Assistant books what needs the founder.
-    await step('Myra · your calendar', async () => {
-      await retryCalendarSync()
-      const booked = await planMeetings(nightId, signal)
-      return booked.length ? `${booked.length} meeting(s) booked` : 'No meetings needed'
-    }, 'ea')
   } catch (err) {
     if (!(err instanceof ShortNight)) {
       stopped = err instanceof StopNight ? err.message : describeFailure(err).message
@@ -376,6 +372,8 @@ export async function runNight(nightId: string, signal: AbortSignal, opts: { onl
     paused_reason: stopped,
     finished_at: nowIso(),
   })
+  // The event log keeps 30 days; never fails the night.
+  await purgeOldEvents().catch(() => 0)
   if (brief) {
     await notify(null, { type: 'brief', title: 'Your morning brief is ready', message: brief.headline, actionUrl: hrefFor('today') })
     // The morning brief by email, if you turned it on (scheduled nights only). It catches
@@ -383,6 +381,9 @@ export async function runNight(nightId: string, signal: AbortSignal, opts: { onl
     await sendMorningEmail(nightId).catch(() => null)
   }
 }
+
+/** The seats that report on the whole portfolio each full night (3b-5: the COO's report is gone). */
+export const PORTFOLIO_REPORTS: readonly ExecKey[] = ['cfo', 'platform']
 
 /** Which products get the expensive marketing pass tonight: longest-waiting first. */
 export function planNight(products: PortfolioProduct[]) {
@@ -397,8 +398,7 @@ export function planNight(products: PortfolioProduct[]) {
       ...products.filter(p => p.intake_status === 'none').map(p => `Intake: ${p.name}`),
       'Your queued instructions',
       ...deep.map(p => `Marketing + prospecting: ${p.name}`),
-      `Reports: ${products.length} products + finance and operations`,
-      'Your calendar (Myra)',
+      `Reports: ${products.length} products + finance and MarkOS itself`,
       'Morning brief',
     ],
   }

@@ -27,9 +27,9 @@
     { "path": "/products", "kind": "kept", "note": "the product list" },
     { "path": "/products/new", "kind": "kept" },
     { "path": "/products/:id/edit", "kind": "kept" },
-    { "path": "/room", "kind": "kept", "note": "out of the nav until Slice 3; linked from Team" },
-    { "path": "/meetings", "kind": "kept", "note": "out of the nav until Slice 3; linked from Team" },
-    { "path": "/meetings/:id", "kind": "kept", "note": "out of the nav until Slice 3" },
+    { "path": "/room", "kind": "redirect", "to": "/asks", "note": "the team room went in Slice 3b; the Ask bar is the one place to give the team work" },
+    { "path": "/meetings", "kind": "redirect", "to": "/asks", "note": "AI meetings went in Slice 3b" },
+    { "path": "/meetings/:id", "kind": "redirect", "to": "/asks", "note": "AI meetings went in Slice 3b" },
     { "path": "/settings", "kind": "kept" },
     { "path": "/onboarding", "kind": "kept" }
   ]

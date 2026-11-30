@@ -10,7 +10,7 @@ import { applyModelSettings } from '@/lib/engine/execs/context'
 import { ProviderError, type ProviderRequest } from '@/lib/llm/types'
 import { submitAsk } from '@/lib/company/router'
 import { confirmIntake } from '@/lib/engine/execs/intake'
-import { fallbackBrief, startNight } from '@/lib/engine/execs/night'
+import { PORTFOLIO_REPORTS, fallbackBrief, startNight } from '@/lib/engine/execs/night'
 import { writeReport } from '@/lib/engine/execs/report'
 import { executeTask, createTasks } from '@/lib/engine/execs/tasks'
 
@@ -207,16 +207,16 @@ describe('exec reports', () => {
   })
 
   it('turns moves it can do itself into tonight’s work — and only those', async () => {
-    await db().from('tasks').delete().eq('exec', 'coo')
-    const { report } = await writeReport({ exec: 'coo', productId: null, nightId: null })
+    await db().from('tasks').delete().eq('exec', 'cfo').eq('origin', 'cfo')
+    const { report } = await writeReport({ exec: 'cfo', productId: null, nightId: null })
     expect(report.moves.map(m => m.mode)).toEqual(['doing_it', 'needs_your_ok', 'needs_your_input'])  // no task → can't be "doing it"
-    const { data: own } = await db().from('tasks').select('task, origin, status').eq('exec', 'coo').eq('origin', 'coo')
+    const { data: own } = await db().from('tasks').select('task, origin, status').eq('exec', 'cfo').eq('origin', 'cfo')
     expect(own!.map(t => t.task)).toEqual(['Draft three founder-led LinkedIn posts'])
     // a second report doesn't queue the same move twice
-    await writeReport({ exec: 'coo', productId: null, nightId: null })
-    const { count } = await db().from('tasks').select('id', { count: 'exact', head: true }).eq('exec', 'coo').eq('origin', 'coo')
+    await writeReport({ exec: 'cfo', productId: null, nightId: null })
+    const { count } = await db().from('tasks').select('id', { count: 'exact', head: true }).eq('exec', 'cfo').eq('origin', 'cfo')
     expect(count).toBe(1)
-    await db().from('tasks').delete().eq('exec', 'coo')
+    await db().from('tasks').delete().eq('exec', 'cfo').eq('origin', 'cfo')
   })
 
   it('drops numbers without a basis and citations that are not real', async () => {
@@ -233,6 +233,18 @@ describe('the night shift', () => {
   // tasks and settings are never touched.
   it('reads new products, works, reports and leaves a brief', async () => {
     await db().from('products').update({ intake_status: 'none', night_enabled: true }).eq('id', productId)
+    const roomCount = async () => (await db().from('team_messages').select('id', { count: 'exact', head: true })).count
+    const roomBefore = await roomCount()
+    // Slice 3b-4: a leftover open task for Myra's retired calendar seat. The migration's sweep
+    // (markos_ensure_seats, run at boot and after a restore) closes it before the night.
+    const [leftover] = await createTasks([{ exec: 'ea' as never, productId, task: 'TEST: leftover book a call', origin: 'night' }])
+    // Slice 3b-5: and one for the retired COO.
+    const [leftoverCoo] = await createTasks([{ exec: 'coo' as never, productId, task: 'TEST: leftover chase the deadlines', origin: 'night' }])
+    await db().rpc('markos_ensure_seats')
+    for (const id of [leftover, leftoverCoo]) {
+      const { data: closed } = await db().from('tasks').select('status, error_message').eq('id', id).single()
+      expect(closed, id).toEqual({ status: 'cannot_do', error_message: 'This seat was retired' })
+    }
     const nightId = await startNight('manual', { onlyProducts: [productId] })
     nights.push(nightId)
     const night = await waitFor(async () => {
@@ -264,6 +276,26 @@ describe('the night shift', () => {
 
     const { data: note } = await db().from('notifications').select('title').eq('type', 'brief').order('created_at', { ascending: false }).limit(1).single()
     expect(note!.title).toMatch(/brief is ready/)
+
+    // Slice 3b-4: the night writes no team room row; its reports and the brief are notes on the event log.
+    expect(await roomCount()).toBe(roomBefore)
+    // No Myra step, no meeting, and the leftover task never ran.
+    expect((night.log as Array<{ step: string; seat?: string }>).filter(l => /Myra|calendar|meeting/i.test(l.step) || l.seat === 'ea')).toEqual([])
+    expect(night.plan as string[]).not.toContain('Your calendar (Myra)')
+    expect((await db().from('tasks').select('status').eq('id', leftover).single()).data!.status).toBe('cannot_do')
+    // No COO step or report, and its leftover task never ran (3b-5).
+    expect((night.log as Array<{ step: string; seat?: string }>).filter(l => /COO|operations/i.test(l.step) || l.seat === 'coo')).toEqual([])
+    expect(execs).not.toContain('coo')
+    expect((await db().from('tasks').select('status').eq('id', leftoverCoo).single()).data!.status).toBe('cannot_do')
+    await db().from('tasks').delete().in('id', [leftover, leftoverCoo])
+    const { data: notes } = await db().from('run_events').select('seat, data').eq('kind', 'note').eq('night_id', nightId)
+    const reported = notes!.filter(n => (n.data as { about: string }).about === 'report').map(n => n.seat)
+    for (const e of ['cpo', 'cto', 'cmo', 'sales', 'chief_of_staff']) expect(reported).toContain(e)
+    expect(reported).not.toContain('coo')
+  })
+
+  it('a full night reports on the whole portfolio from finance and Platform only: no COO report (3b-5)', () => {
+    expect(PORTFOLIO_REPORTS).toEqual(['cfo', 'platform'])
   })
 
   it('stops cleanly at the plan’s usage limit and still leaves an honest brief', async () => {
@@ -301,10 +333,10 @@ describe('the night shift', () => {
     const { data } = await db().from('tasks').select('status, result, result_summary').eq('id', id).single()
     expect(data!.status).toBe('done')
     expect(prompt).toContain('NO WEB SEARCH: the web search couldn’t run (Claude Code is installed but not signed in.)')
-    // Where the founder reads it: the task's summary (also in the morning brief) and the team room.
+    // Where the founder reads it: the task's summary (also in the morning brief) and What happened.
     expect(data!.result_summary).toMatch(/Done without a web search, which couldn’t run: Claude Code is installed but not signed in/)
-    const { data: done } = await db().from('team_messages').select('content').eq('task_id', id).eq('kind', 'done').single()
-    expect(done!.content).toMatch(/Done without a web search.*not signed in/)
+    const { data: done } = await db().from('run_events').select('data').eq('task_id', id).eq('kind', 'note').eq('data->>about', 'done').single()
+    expect(String((done!.data as { text: string }).text)).toMatch(/Done without a web search.*not signed in/)
     expect(data!.result.open_questions).toEqual(expect.arrayContaining([expect.stringMatching(/without a web search.*not signed in/)]))
     await db().from('tasks').delete().eq('id', id)
   })
@@ -332,9 +364,8 @@ describe('the night shift', () => {
       const log = night.log as Array<{ step: string; status: string; detail?: string }>
       expect(night.paused_reason).toBeNull()
       expect(log.find(e => e.step.includes('Lent search limit test task'))).toMatchObject({ status: 'skipped', detail: expect.stringMatching(/usage limit.*just this step is skipped.*rest of the night goes on/) })
-      // The steps after it still ran: the execs' reports and the calendar.
+      // The steps after it still ran: the execs' reports.
       expect(log.filter(e => / report · /.test(e.step) && e.status === 'done').length).toBeGreaterThan(0)
-      expect(log.find(e => e.step === 'Myra · your calendar')?.status).toBe('done')
       // The task waits for the reset.
       const { data: task } = await db().from('tasks').select('status').eq('id', id).single()
       expect(task!.status).toBe('queued')
@@ -385,9 +416,11 @@ describe('the team doesn’t drown itself in work', () => {
     await db().from('tasks').delete().like('task', 'WIP %')
   })
 
-  it('work for Myra that isn’t a meeting stays with whoever raised it', async () => {
-    await queueHandoffs([{ to: 'ea', task: 'Export the task list for me', why: 'test' }], { from: 'coo', productId, nightId: null })
-    const { data } = await db().from('tasks').select('exec').eq('task', 'Export the task list for me')
-    expect(data ?? []).toEqual([])   // not given to Myra, and the COO doesn't hand work to itself
+  it('work handed to Myra’s retired calendar seat isn’t passed on, and says why (3b-4)', async () => {
+    const r = await queueHandoffs([{ to: 'ea' as never, task: 'Book a call with the CFO', why: 'test' }], { from: 'cfo', productId, nightId: null })
+    expect(r.ids).toEqual([])
+    expect(r.refused).toEqual([{ to: 'ea', task: 'Book a call with the CFO', reason: 'that seat was retired' }])
+    const { data } = await db().from('tasks').select('exec').eq('task', 'Book a call with the CFO')
+    expect(data ?? []).toEqual([])
   })
 })

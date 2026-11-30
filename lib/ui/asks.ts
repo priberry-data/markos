@@ -3,6 +3,7 @@ import { localZone } from '@/lib/utils/clock'
 import { ITEM_STATUSES, isOpen, statusWord, type ItemStatus, type Word } from '@/lib/company/words'
 import { unownedText } from '@/lib/company/router'
 import { askFill, type AskEventDetail } from '@/lib/ui/keys'
+import type { AskEventLine } from './ask-events'
 
 // Asks: the history of what the founder asked for, one row per directive, with the work
 // it became. Read straight from the database (there is no GET API for directives).
@@ -84,15 +85,33 @@ export function resendFill(ask: { text: string; tainted?: boolean }, exec: strin
 /** The reason a clarified ask reads Done: its follow-up, in the same thread, carries the work. */
 export const CLARIFIED = 'You answered its question. The work goes on in the follow-up.'
 
+/** The reason an ask reads Done when you took on the part nobody on the team can do. */
+export const WITH_YOU = 'The rest is with you.'
+
+/** A gap behind an ask: its capability and where it stands (lib/company/gaps.ts). */
+export interface AskGap { capability: string; state: string }
+
+/** "1 part needs you" / "2 parts need you". */
+export const partsNeedYou = (n: number) => `${n} part${n === 1 ? ' needs' : 's need'} you`
+
 /**
  * The one status word for an ask, from the directive, its tasks (hand-offs included) and the
- * capabilities nobody on the team has that a part of it needed (its gaps).
+ * parts nobody on the team can do (its gaps). A gap still open has a card in Needs you, so the
+ * ask reads Needs you, never a false Done; one you took on (owned_by_founder) is with you; one
+ * you said No to is left out.
  */
-export function askState(d: Pick<AskRow, 'status' | 'clarify' | 'error_message'>, tasks: Pick<AskTask, 'status' | 'error_message'>[], gaps: string[] = []): AskState {
+export function askState(d: Pick<AskRow, 'status' | 'clarify' | 'error_message'>, tasks: Pick<AskTask, 'status' | 'error_message'>[], gaps: AskGap[] = []): AskState {
+  const open = gaps.filter(g => g.state === 'open' || g.state === 'drafting')
+  const owned = gaps.filter(g => g.state === 'owned_by_founder')
   if (d.status === 'needs_clarity') return { word: 'Needs you', reason: d.clarify }
   if (d.status === 'failed') return { word: "Couldn't do it", reason: plainReason(d.error_message) }
-  // Nobody on the team can do any of it.
-  if (d.status === 'unowned') return { word: "Couldn't do it", reason: plainReason(d.error_message, gaps[0] ? unownedText(gaps[0]) : 'No one on the team can do this yet.') }
+  // Nobody on the team can do any of it: its card waits for you, or you took it on, or said No.
+  if (d.status === 'unowned') {
+    if (open.length) return { word: 'Needs you', reason: unownedText(open[0].capability) }
+    if (owned.length) return { word: 'Done', reason: WITH_YOU }
+    if (gaps.length) return { word: 'Done', reason: 'You said no.' }
+    return { word: "Couldn't do it", reason: plainReason(d.error_message, 'No one on the team can do this yet.') }
+  }
   // Answered from MarkOS's own records, or you answered its question (the answer is a new ask).
   if (d.status === 'answered') return { word: 'Done', reason: null }
   // You picked one of its answers or wrote your own; the work goes on in the follow-up.
@@ -102,10 +121,11 @@ export function askState(d: Pick<AskRow, 'status' | 'clarify' | 'error_message'>
   // Open work (lib/company/words.ts OPEN_STATUSES) that isn't waiting on you is still Working.
   if (d.status === 'routing' || words.some(x => isOpen(x.t.status) && x.w.word === 'Working')) return { word: 'Working', reason: null }
   if (words.some(x => x.w.word === 'Needs you')) return { word: 'Needs you', reason: null }
+  // The parts the team could do are finished; the part nobody can do waits for you in Needs you.
+  if (open.length) return { word: 'Needs you', reason: partsNeedYou(open.length) }
   const failed = words.find(x => x.w.word === "Couldn't do it")
   if (failed) return { word: "Couldn't do it", reason: plainReason(failed.t.error_message ?? failed.w.reason, 'One piece of the work failed.') }
-  // The parts the team could do are finished; the part nobody can do is named.
-  if (gaps.length) return { word: "Couldn't do it", reason: unownedText(gaps[0]) }
+  if (owned.length) return { word: 'Done', reason: WITH_YOU }
   // Routed with nothing to do, or every task finished (cancelled counts as finished).
   return { word: 'Done', reason: null }
 }
@@ -113,31 +133,34 @@ export function askState(d: Pick<AskRow, 'status' | 'clarify' | 'error_message'>
 const ASK_COLS = 'id, text, target_exec, clarify, status, error_message, created_at, answer, outcome, thread_id'
 const TASK_COLS = 'id, directive_id, root_id, exec, product_id, task, status, origin, result, result_summary, error_message, created_at, finished_at'
 
-export interface Ask extends AskRow { tasks: AskTask[]; state: AskState }
+export interface Ask extends AskRow { tasks: AskTask[]; gaps: GapOfAsk[]; state: AskState }
 
-function withTasks(rows: AskRow[], tasks: AskTask[], gaps: Array<{ directive_id: string; capability: string }>): Ask[] {
+function withTasks(rows: AskRow[], tasks: AskTask[], gaps: GapOfAsk[]): Ask[] {
   const dirOf = new Map(tasks.filter(t => t.directive_id).map(t => [t.id, t.directive_id as string]))
   return rows.map(d => {
     // An ask's work: its own tasks and their hand-offs (a hand-off has no directive, only a root).
     const mine = tasks.filter(t => t.directive_id === d.id || (t.root_id && dirOf.get(t.root_id) === d.id))
-    const missing = gaps.filter(g => g.directive_id === d.id).map(g => g.capability)
-    return { ...d, tasks: mine, state: askState(d, mine, missing) }
+    const missing = gaps.filter(g => g.directive_id === d.id)
+    return { ...d, tasks: mine, gaps: missing, state: askState(d, mine, missing) }
   })
 }
 
+/** A gap of an ask, as the ask page shows it: a draft prepared for it, if any. */
+export interface GapOfAsk extends AskGap { id: string; directive_id: string; draft: string | null }
+
 /** The tasks of these asks, hand-offs included, and the gaps they ran into. */
-async function workOf(ids: string[]): Promise<{ tasks: AskTask[]; gaps: Array<{ directive_id: string; capability: string }> }> {
+async function workOf(ids: string[]): Promise<{ tasks: AskTask[]; gaps: GapOfAsk[] }> {
   if (!ids.length) return { tasks: [], gaps: [] }
   const supabase = db()
   const [{ data: roots }, { data: gaps }] = await Promise.all([
     supabase.from('tasks').select(`${TASK_COLS}, parent_id, tainted, taint_kind, outcome`).in('directive_id', ids).order('created_at'),
-    supabase.from('gaps').select('directive_id, capability').in('directive_id', ids).neq('state', 'declined'),
+    supabase.from('gaps').select('id, directive_id, capability, state, draft').in('directive_id', ids).order('created_at'),
   ])
   const rootIds = (roots ?? []).map(t => t.id as string)
   const { data: kids } = rootIds.length ? await supabase.from('tasks').select(`${TASK_COLS}, parent_id, tainted, taint_kind, outcome`).in('root_id', rootIds).order('created_at') : { data: [] }
   const seen = new Set<string>()
   const tasks = [...(roots ?? []), ...(kids ?? [])].filter(t => !seen.has(t.id as string) && seen.add(t.id as string)) as AskTask[]
-  return { tasks, gaps: (gaps ?? []) as Array<{ directive_id: string; capability: string }> }
+  return { tasks, gaps: (gaps ?? []) as GapOfAsk[] }
 }
 
 /** The newest asks first, each with its tasks. */
@@ -157,6 +180,11 @@ export async function getAsk(id: string): Promise<Ask | null> {
   return withTasks([row as AskRow], tasks, gaps)[0]
 }
 
+/** "14:05:09" in this computer's time zone: when one step of an ask happened. */
+export function eventTime(iso: string): string {
+  return new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23', timeZone: localZone() })
+}
+
 /** "30 Nov, 14:05" in this computer's time zone. */
 export function askedAt(iso: string): string {
   return new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: localZone() })
@@ -165,7 +193,7 @@ export function askedAt(iso: string): string {
 // ── threads (Slice 3a-5): an ask and its follow-ups, read top to bottom like a chat ─────────────
 
 /** An open question for an ask, shown in its thread. */
-export interface ThreadDecision { id: string; kind: 'clarify' | 'question'; question: string; options: string[]; tainted: boolean }
+export interface ThreadDecision { id: string; kind: 'clarify' | 'question' | 'gap'; question: string; options: string[]; /** A gap card: each option's key, sent by its button. */ optionKeys?: string[]; tainted: boolean; /** A gap card's written fix, to copy. */ fix?: string; /** A gap card: why nobody on the team can do it. */ why?: string }
 
 export interface ThreadAsk extends Ask {
   /** How the Chief of Staff read it. */
@@ -175,6 +203,8 @@ export interface ThreadAsk extends Ask {
   /** Character ranges that were pasted. */
   pasted: Array<{ start: number; end: number }>
   decisions: ThreadDecision[]
+  /** What happened on it, in order (lib/ui/ask-events.ts). */
+  events?: AskEventLine[]
 }
 
 export interface Thread {
@@ -209,9 +239,22 @@ export async function getThread(id: string): Promise<Thread | null> {
   const ids = (rows ?? []).map(r => r.id as string)
   const [{ tasks, gaps }, { data: open }] = await Promise.all([
     workOf(ids),
-    supabase.from('decisions').select('id, kind, directive_id, question, options, tainted')
-      .in('directive_id', ids).in('kind', ['clarify', 'question']).in('state', ['open', 'not_now']).order('created_at'),
+    supabase.from('decisions').select('id, key, kind, directive_id, question, options, tainted')
+      .in('directive_id', ids).in('kind', ['clarify', 'question', 'gap']).in('state', ['open', 'not_now']).order('created_at'),
   ])
+  // A gap card shows while its gap is open, with its options worked out by code (gaps.ts).
+  const { gapFix, gapIdOf, gapOptions, gapsByIds } = await import('@/lib/company/gaps')
+  const gapRows = new Map((await gapsByIds((open ?? []).filter(d => d.kind === 'gap').map(d => gapIdOf(d.key as string)).filter((x): x is string => !!x))).map(g => [g.id, g]))
+  const cards = new Map<string, { options: string[]; optionKeys: string[]; fix?: string; why: string; tainted: boolean }>()
+  for (const d of open ?? []) {
+    if (d.kind !== 'gap') continue
+    const g = gapRows.get(gapIdOf(d.key as string) ?? '')
+    if (!g || g.state !== 'open') continue
+    const marked = d.tainted === true || g.tainted
+    const fix = marked ? null : await gapFix(g)
+    const opts = marked ? [] : gapOptions(g.capability, fix !== null)
+    cards.set(d.id as string, { options: opts.map(o => o.label), optionKeys: opts.map(o => o.action), ...(fix ? { fix } : {}), why: g.why, tainted: marked })
+  }
   const asks = withTasks((rows ?? []) as AskRow[], tasks, gaps).map((a, i) => {
     const r = (rows ?? [])[i] as Record<string, unknown>
     return {
@@ -219,13 +262,21 @@ export async function getThread(id: string): Promise<Thread | null> {
       understanding: typeof r.understanding === 'string' && r.understanding.trim() ? r.understanding : null,
       price: (r.price as ThreadAsk['price']) ?? null,
       pasted: Array.isArray(r.pasted) ? r.pasted as ThreadAsk['pasted'] : [],
-      decisions: (open ?? []).filter(d => d.directive_id === a.id).map(d => ({
-        id: d.id as string, kind: d.kind as ThreadDecision['kind'], question: String(d.question),
-        options: Array.isArray(d.options) ? (d.options as unknown[]).map(String) : [], tainted: d.tainted === true,
-      })),
+      decisions: (open ?? []).filter(d => d.directive_id === a.id && (d.kind !== 'gap' || cards.has(d.id as string))).map(d => {
+        const card = cards.get(d.id as string)
+        return {
+          id: d.id as string, kind: d.kind as ThreadDecision['kind'], question: String(d.question),
+          options: card ? card.options : Array.isArray(d.options) ? (d.options as unknown[]).map(String) : [],
+          ...(card ? { optionKeys: card.optionKeys } : {}),
+          tainted: card ? card.tainted : d.tainted === true, ...(card?.fix ? { fix: card.fix } : {}), ...(card ? { why: card.why } : {}),
+        }
+      }),
     }
   })
-  return { root, asks, seat: threadSeat(asks) }
+  const { askEvents } = await import('./ask-events')
+  const events = await askEvents(asks.map(a => ({ id: a.id, taskIds: a.tasks.map(t => t.id) }))).catch(() => new Map<string, AskEventLine[]>())
+  const withEvents = asks.map(a => ({ ...a, events: events.get(a.id) ?? [] }))
+  return { root, asks: withEvents, seat: threadSeat(withEvents) }
 }
 
 export interface ThreadRow {

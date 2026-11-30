@@ -11,8 +11,8 @@ import { analyse, renderAnalytics } from './analytics'
 import { CHIEF_OF_STAFF_RULES, EXECS } from './roster'
 import { skillsPrompt } from './skills'
 import { dispatchTask } from './tasks'
-import { post } from './team-room'
-import { now, nowIso, nowMs } from '@/lib/utils/clock'
+import { recordNote } from '@/lib/company/events'
+import { nowIso, nowMs } from '@/lib/utils/clock'
 import { cancelJob, jobPromise } from '@/lib/utils/jobs'
 import { setStatus, type ItemStatus } from '@/lib/company/work'
 
@@ -102,12 +102,7 @@ export async function writeBrief(nightId: string, signal?: AbortSignal): Promise
   await applyModelSettings()
   const products = await portfolio()
   const name = new Map(products.map(p => [p.id, p.name]))
-  const dayEnd = now(); dayEnd.setHours(23, 59, 59, 999)
-  const [{ data: meetings }, { data: founderTodos }] = await Promise.all([
-    supabase.from('meetings').select('title, scheduled_at, duration_min').eq('status', 'scheduled')
-      .gte('scheduled_at', nowIso()).lte('scheduled_at', new Date(dayEnd.getTime() + 86400_000).toISOString()).order('scheduled_at'),
-    supabase.from('tasks').select('task, due').eq('exec', 'founder').eq('status', 'queued').order('due'),
-  ])
+  const { data: founderTodos } = await supabase.from('tasks').select('task, due').eq('exec', 'founder').eq('status', 'queued').order('due')
   const { renderGoals } = await import('./goals')
   const goalsText = await renderGoals(null)
   const { data: intakes } = await supabase.from('products').select('name, intake').eq('status', 'active')
@@ -149,8 +144,6 @@ ANALYTICS (counted by code):\n${scoreboard}
 
 WAITING FOR THE FOUNDER'S APPROVAL (counts):\n${waiting.join('\n')}
 
-MEETINGS MYRA (THE EA) BOOKED (today and tomorrow):\n${(meetings ?? []).map(m => `- ${new Date(m.scheduled_at as string).toLocaleString()} (${m.duration_min} min): ${m.title}`).join('\n') || '- none'}
-
 CONTRADICTIONS IN THE PRODUCTS' OWN FILES (only the founder can settle these — raise the important ones as decisions):\n${conflictText || '- none'}
 
 ${goalsText || 'THE COMPANY HAS NO GOALS YET — say so, and point the founder to confirm the drafted ones.'}
@@ -168,7 +161,7 @@ EXEC REPORTS:\n${reportText || '(none were written)'}`,
     purpose: 'brief',
   })
 
-  await post({ speaker: 'chief_of_staff', kind: 'report', content: `Morning brief is ready: ${brief.headline}` })
+  await recordNote({ seat: 'chief_of_staff', about: 'report', nightId, text: `Morning brief is ready: ${brief.headline}` })
   const { error } = await supabase.from('nights').update({ brief, analytics: { portfolio: whole, products: products.map((p, i) => ({ name: p.name, ...each[i] })) } }).eq('id', nightId)
   if (error) throw new Error(`Could not save the brief: ${error.message}`)
   // Its decisions become rows in Needs you (lib/company/decisions.ts). The Customer team's

@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Back up MarkOS's data (products, reports, meetings, customers, pipeline,
+# Back up MarkOS's data (products, reports, customers, pipeline,
 # everything in the local database) — the part git doesn't hold.
 #
 # Writes a compressed dump to iCloud Drive (MarkOS Backups), so it survives
@@ -27,7 +27,7 @@ if grep -qx 'MARKOS_DB=native' "$REPO/.env.local" 2>/dev/null; then
   "$NODE" "$REPO/scripts/native-db.mjs" dump "$FILE.partial"
 else
 docker exec "supabase_db_${PID:-markos}" pg_dump -U postgres --data-only --schema=public --no-owner --no-privileges \
-  --exclude-table=public.llm_calls --exclude-table=public.social_tokens postgres | gzip > "$FILE.partial"
+  --exclude-table=public.llm_calls --exclude-table=public.social_tokens --exclude-table=public.run_events postgres | gzip > "$FILE.partial"
 fi
 mv "$FILE.partial" "$FILE"
 echo "Backed up to $FILE ($(du -h "$FILE" | cut -f1))"

@@ -116,13 +116,13 @@ describe('week one', () => {
     expect(el[0]).not.toMatch(/data-surface/)
   })
 
-  it('Team on a fresh install: only week-one regions, the Chief of Staff and “11 more”', () => {
+  it('Team on a fresh install: only week-one regions, the Chief of Staff and “9 more”', () => {
     const view = rosterFrom({ paused: false, status: {}, failed: {}, callsToday: {}, activeThisWeek: [], needs: {} })
     const html = renderToStaticMarkup(createElement(TeamScreen, { view }))
     const got = surfacesIn(html)
     for (const s of got) expect(WEEK_ONE as readonly string[], s).toContain(s)
     expect(got).toEqual(expect.arrayContaining(['team-working', 'team-more']))
-    expect(html).toContain('11 more join when there’s work')
+    expect(html).toContain('9 more join when there’s work')
     for (const gone of [/open roles/i, /Scoreboard/i, /notification/i]) expect(html).not.toMatch(gone)
   })
 })

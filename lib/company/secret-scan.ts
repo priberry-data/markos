@@ -25,9 +25,9 @@ export function looksSecret(text: string): boolean {
   return PATTERNS.some(re => { re.lastIndex = 0; return re.test(text) })
 }
 
-/** The text with every key-shaped part replaced. */
-export function hideSecrets(text: string): string {
-  return PATTERNS.reduce((t, re) => t.replace(re, HIDDEN_KEY), text)
+/** The text with every key-shaped part replaced (by HIDDEN_KEY, or what the caller says). */
+export function hideSecrets(text: string, replacement = HIDDEN_KEY): string {
+  return PATTERNS.reduce((t, re) => t.replace(re, replacement), text)
 }
 
 /** Below this length a value is too common to match on (an empty one would match every line). */

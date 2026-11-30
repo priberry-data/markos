@@ -1,5 +1,5 @@
 import { db } from '@/lib/db'
-import { post } from './team-room'
+import { recordNote } from '@/lib/company/events'
 import { shown } from '@/lib/company/marks'
 import { nowIso, nowMs } from '@/lib/utils/clock'
 
@@ -118,7 +118,7 @@ export async function runChecks(productId: string): Promise<Check[]> {
     const title = `Live page failing: ${c.url}`
     if (!c.ok) {
       const { data: existing } = await supabase.from('issues').select('id').eq('product_id', productId).eq('title', title).eq('status', 'open').maybeSingle()
-      if (!existing) await post({ speaker: 'qa', kind: 'issue', to: ['cto'], productId, content: `${title} — ${c.problem}` })
+      if (!existing) await recordNote({ seat: 'qa', about: 'issue', seats: ['cto'], text: `${title} — ${c.problem}` })
       const { error: issueError } = await supabase.from('issues').upsert({
         product_id: productId, title, severity: c.url === home ? 'critical' : 'high',
         evidence: `${c.problem} (checked ${nowIso().slice(0, 16).replace('T', ' ')})`,

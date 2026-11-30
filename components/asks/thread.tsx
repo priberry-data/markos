@@ -1,11 +1,11 @@
 import { FillAskBar } from '@/components/shell/ask-follow-up'
 import { StatusWordChip } from '@/components/shell/status-word'
 import { TaskRow, type TaskView } from '@/components/shell/task-row'
-import { ClarifyActions, QuestionActions } from '@/components/today/actions'
+import { ClarifyActions, GapActions, GapDraft, QuestionActions } from '@/components/today/actions'
 import { sentPriceText } from '@/lib/company/price-text'
 import { decisionKey } from '@/lib/engine/execs/inbox'
 import type { TaskResult } from '@/lib/engine/schemas'
-import { askedAt, isPastedWork, resendFill, type Thread, type ThreadAsk } from '@/lib/ui/asks'
+import { askedAt, eventTime, isPastedWork, resendFill, type Thread, type ThreadAsk } from '@/lib/ui/asks'
 import { seatName } from '@/lib/ui/seats'
 
 // One thread, read top to bottom like a chat: each ask you sent in it (with the call band the
@@ -77,11 +77,22 @@ function AskTurn({ a, products }: { a: ThreadAsk; products: Map<string, string> 
 
       {a.decisions.map(d => (
         <section key={d.id} className="space-y-3 rounded-2xl border border-mk-accent/40 bg-mk-card p-5">
-          <h3 className="font-semibold text-mk-text">{d.kind === 'clarify' ? 'One question first' : 'Left open'}</h3>
+          <h3 className="font-semibold text-mk-text">{d.kind === 'clarify' ? 'One question first' : d.kind === 'gap' ? 'Only you can do this' : 'Left open'}</h3>
           <p className="text-mk-body">{d.question}</p>
+          {d.kind === 'gap' && d.why && !d.tainted && <p className="text-sm text-mk-body">{d.why}</p>}
           {d.kind === 'clarify'
             ? <ClarifyActions itemKey={decisionKey(d.id)} directiveId={a.id} title={d.question} options={d.options} tainted={d.tainted} />
-            : <QuestionActions itemKey={decisionKey(d.id)} exec={a.tasks[0]?.exec ?? a.target_exec} title={d.question} directiveId={a.id} tainted={d.tainted} />}
+            : d.kind === 'gap'
+              ? <GapActions itemKey={decisionKey(d.id)} title={d.question} options={d.options} optionKeys={d.optionKeys} fix={d.fix} directiveId={a.id} tainted={d.tainted} />
+              : <QuestionActions itemKey={decisionKey(d.id)} exec={a.tasks[0]?.exec ?? a.target_exec} title={d.question} directiveId={a.id} tainted={d.tainted} />}
+        </section>
+      ))}
+
+      {a.gaps.filter(g => g.draft).map(g => (
+        <section key={g.id} className="space-y-3 rounded-2xl border border-mk-line bg-mk-card p-5">
+          <h3 className="font-semibold text-mk-text">A draft for you</h3>
+          <p className="text-sm text-mk-muted">Your Chief of Staff prepared this. Nothing was filed or sent.</p>
+          <GapDraft draft={g.draft!} />
         </section>
       ))}
 
@@ -111,6 +122,20 @@ function AskTurn({ a, products }: { a: ThreadAsk; products: Map<string, string> 
       {a.tasks.length === 0 && a.status === 'routing' && <p className="px-1 text-sm text-mk-muted">Your Chief of Staff is deciding who takes it.</p>}
 
       {a.outcome && <p className="whitespace-pre-wrap rounded-xl bg-mk-line/40 px-4 py-3 text-sm text-mk-text">{a.outcome}</p>}
+
+      {a.events && a.events.length > 0 && (
+        <details className="rounded-xl border border-mk-line bg-mk-card px-4 py-3" data-surface="ask-what-happened">
+          <summary className="cursor-pointer text-sm font-medium text-mk-text">What happened <span className="font-normal text-mk-muted">· {a.events.length} step{a.events.length === 1 ? '' : 's'}</span></summary>
+          <ol className="mt-3 space-y-1.5">
+            {a.events.map((e, i) => (
+              <li key={i} className="flex gap-3 text-sm">
+                <time dateTime={e.at} className="w-16 shrink-0 tabular-nums text-mk-muted">{eventTime(e.at)}</time>
+                <span className="min-w-0 text-mk-body">{e.text}</span>
+              </li>
+            ))}
+          </ol>
+        </details>
+      )}
 
       {a.state.word === "Couldn't do it" && (
         <FillAskBar {...resendFill(a, a.target_exec && seatName(a.target_exec) ? a.target_exec : null)} className={button}>Send it again</FillAskBar>

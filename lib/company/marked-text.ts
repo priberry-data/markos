@@ -62,18 +62,20 @@ export function stringsIn(v: unknown, out: string[] = [], depth = 0): string[] {
 
 /**
  * Text marked as a customer's from the last LOOKBACK_DAYS days, newest first in each source:
- * marked tasks, issues, team messages, asks and decisions; the pasted conversations themselves and what
- * was made of them; the Customer team's reports; and drafted customer emails.
+ * marked tasks, issues, asks, gaps and decisions; the pasted conversations themselves and what
+ * was made of them; the Customer team's reports; and drafted customer emails. Never the event log
+ * (run_events), which holds the placeholder only, nor the old team room's rows (3b-4: nothing
+ * writes them any more).
  */
 export async function markedTexts(): Promise<string[]> {
   const since = new Date(nowMs() - LOOKBACK_DAYS * DAY).toISOString()
   const supabase = db()
-  const [tasks, issues, messages, asks, notes, reports, customers, decisions] = await Promise.all([
-    supabase.from('tasks').select('task, why, result_summary').eq('tainted', true).gte('created_at', since)
+  const [tasks, issues, gaps, asks, notes, reports, customers, decisions] = await Promise.all([
+    supabase.from('tasks').select('task, why, result_summary, error_message').eq('tainted', true).gte('created_at', since)
       .order('created_at', { ascending: false }).limit(MARKED_ROWS),
     supabase.from('issues').select('title, evidence').eq('tainted', true).gte('updated_at', since)
       .order('updated_at', { ascending: false }).limit(MARKED_ROWS),
-    supabase.from('team_messages').select('content').eq('tainted', true).gte('created_at', since)
+    supabase.from('gaps').select('why, draft').eq('tainted', true).gte('created_at', since)
       .order('created_at', { ascending: false }).limit(MARKED_ROWS),
     supabase.from('directives').select('text').eq('tainted', true).gte('created_at', since)
       .order('created_at', { ascending: false }).limit(MARKED_ROWS),
@@ -87,13 +89,13 @@ export async function markedTexts(): Promise<string[]> {
     supabase.from('decisions').select('question, options').eq('tainted', true).gte('created_at', since)
       .order('created_at', { ascending: false }).limit(MARKED_ROWS),
   ])
-  for (const r of [tasks, issues, messages, asks, notes, reports, customers, decisions]) {
+  for (const r of [tasks, issues, gaps, asks, notes, reports, customers, decisions]) {
     if (r.error) throw new Error(`Could not read marked text: ${r.error.message}`)
   }
   return [
-    ...(tasks.data ?? []).flatMap(t => [t.task, t.why, t.result_summary]),
+    ...(tasks.data ?? []).flatMap(t => [t.task, t.why, t.result_summary, t.error_message]),
     ...(issues.data ?? []).flatMap(i => [i.title, i.evidence]),
-    ...(messages.data ?? []).map(m => m.content),
+    ...(gaps.data ?? []).flatMap(g => [g.why, g.draft]),
     ...(asks.data ?? []).map(a => a.text),
     ...(notes.data ?? []).flatMap(n => [n.content, ...stringsIn(n.synthesis)]),
     ...(reports.data ?? []).flatMap(r => stringsIn(r.report)),

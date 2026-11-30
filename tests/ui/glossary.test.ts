@@ -1,6 +1,7 @@
 // Plain words on founder-facing screens (design §9 "Words you meet"). Reads the words a
-// screen can show (JSX text and string literals) with the TypeScript compiler. The scope
-// grows with each step of Slice 2.
+// screen can show (JSX text and string literals) with the TypeScript compiler. Slice 3b-7: the
+// scope is every screen (app/, components/, lib/ui/) plus the founder-facing strings lib/company
+// writes: prices, decisions, gap cards and the morning email.
 import { createHash } from 'node:crypto'
 import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
@@ -9,11 +10,12 @@ import { repo } from './pages'
 import { read, rel, sourceFiles } from './source'
 import { problems } from './plain-words'
 import { RENDERED_ELSEWHERE } from './pages'
+import { AGENTS, AGENT_KEYS } from '@/lib/llm/models'
+import { plainRole } from '@/lib/ui/seats'
 
-const SCOPE_DIRS = ['components/shell', 'app/(dashboard)/asks', 'components/asks', 'lib/ui', 'components/today', 'components/what-happened', 'app/(dashboard)/what-happened', 'components/team', 'app/(dashboard)/team/more', 'components/settings', 'app/(dashboard)/settings']
-// The team pages themselves; the seat views under them moved unchanged and join later.
-// The morning brief email's template and its confirm page (Slice 2 step 5).
-const SCOPE_FILES = ['lib/engine/execs/inbox.ts', 'app/(dashboard)/team/page.tsx', 'app/(dashboard)/team/[seat]/page.tsx', 'app/(dashboard)/team/[seat]/layout.tsx', 'lib/company/brief-email.ts', 'lib/company/price-text.ts', 'lib/company/price.ts', 'app/brief-email/confirm/page.tsx',
+const SCOPE_DIRS = ['app', 'components', 'lib/ui']
+const SCOPE_FILES = ['lib/engine/execs/inbox.ts', 'lib/company/brief-email.ts', 'lib/company/price-text.ts', 'lib/company/price.ts',
+  'lib/company/decisions.ts', 'lib/company/gaps.ts',
   // Everything the new screens render from older folders (tests/ui/pages.ts).
   ...RENDERED_ELSEWHERE]
 
@@ -27,6 +29,8 @@ const SKIP_ATTRS = new Set(['className', 'href', 'key', 'id', 'htmlFor', 'type',
 // Database and URL plumbing: never shown.
 const SKIP_CALLS = new Set(['from', 'select', 'eq', 'neq', 'in', 'not', 'order', 'is', 'gte', 'lte', 'import', 'require', 'getElementById', 'addEventListener', 'removeEventListener', 'startsWith', 'split', 'replace'])
 const pathLike = (s: string) => /^(\/|\.\.?\/|@\/|https?:|#)/.test(s) || (/^[\w.-]*(\/[\w.:[\]-]*)+$/.test(s) && !/\s/.test(s))
+// A column list ("id, question, tainted"): database plumbing, never shown.
+const columnList = (s: string) => /^[a-z_*]+(\s*,\s*[a-z_*]+)+$/.test(s)
 
 /** The words a file can put on screen. */
 function shownText(fileName: string, source: string): string[] {
@@ -39,6 +43,8 @@ function shownText(fileName: string, source: string): string[] {
       if (ts.isCallExpression(p) && ts.isPropertyAccessExpression(p.expression) && SKIP_CALLS.has(p.expression.name.text) && p.arguments.some(a => a.pos <= node.pos && node.end <= a.end)) return true
       if (ts.isCallExpression(p) && ts.isIdentifier(p.expression) && SKIP_CALLS.has(p.expression.text)) return true
       if (ts.isPropertyAssignment(p) && p.name.pos <= node.pos && node.end <= p.name.end) return true
+      // Types (Pick<Row, 'tainted'>) are never shown.
+      if (ts.isLiteralTypeNode(p) || ts.isTypeReferenceNode(p) || ts.isUnionTypeNode(p)) return true
     }
     return false
   }
@@ -47,7 +53,7 @@ function shownText(fileName: string, source: string): string[] {
     if (ts.isJsxText(node)) text = node.getText(sf).trim()
     else if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) text = node.text
     else if (ts.isTemplateExpression(node)) text = [node.head.text, ...node.templateSpans.map(s => s.literal.text)].join(' … ')
-    if (text && !pathLike(text) && !skipped(node)) out.push(text)
+    if (text && !pathLike(text) && !columnList(text) && !skipped(node)) out.push(text)
     ts.forEachChild(node, visit)
   }
   visit(sf)
@@ -63,7 +69,9 @@ describe('plain words', () => {
     const got = shownText('x.tsx', `import a from 'spec'
       const t = <p className="PR spec" href="/spec">Write the spec <b>{'and the runtime'}</b></p>
       const q = db.from('evals').select('spec')
-      const s = \`Open \${n} PR\``)
+      const s = \`Open \${n} PR\`
+      const COLS = 'id, question, tainted'
+      type P = Pick<Row, 'tainted'>`)
     expect(got).toEqual(['Write the spec', 'and the runtime', 'Open  …  PR'])
     expect(got.flatMap(problems)).toEqual(['\\bspec\\b', '\\bruntime\\b', '\\bPR\\b'])
     expect(problems('Open the pull request (PR) on GitHub')).toEqual([])
@@ -73,8 +81,15 @@ describe('plain words', () => {
 
   it('founder-facing text in scope uses none of the banned words', () => {
     expect(files.length).toBeGreaterThan(5)
+    // Every screen is in scope (3b-7).
+    for (const f of ['app/(dashboard)/team/[seat]/pr/page.tsx', 'components/engine/product-form.tsx', 'lib/company/gaps.ts']) expect(files.map(rel), f).toContain(f)
     const found = files.flatMap(f => shownText(f, read(f)).flatMap(t => problems(t).map(p => `${rel(f)}: "${t}" (${p})`)))
     expect(found).toEqual([])
+  })
+
+  it('the seat titles Settings shows (written in lib/llm, which stays as it is) read in plain words', () => {
+    expect(AGENT_KEYS.map(k => plainRole(AGENTS[k].title)).flatMap(problems)).toEqual([])
+    expect(read(join(repo, 'lib/ui/settings-view.ts'))).toContain('title: plainRole(AGENTS[k].title)')
   })
 
   it('names no other product, in text or comments', () => {

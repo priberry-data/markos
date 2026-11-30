@@ -18,9 +18,9 @@ import { FROM_CUSTOMER, PASTED, shown } from './marks'
 import { repeatsMarkedText } from './marked-text'
 import { toRegistry, whoCan, type RegistryEntry } from './registry'
 import { isTaskSeat, listSeats, type Seat } from './seats'
-import { recordGap } from './gaps'
+import { recordGap, unownedText } from './gaps'
 import { closeSeatRun, isOpen, openSeatRun } from './work'
-import { statusWord, type ItemStatus } from './words'
+import { OPEN_STATUSES, statusWord, type ItemStatus } from './words'
 import { summariseSpend, spendLabel } from './spend'
 
 export type AskOrigin = 'founder' | 'decision' | 'routine'
@@ -137,19 +137,22 @@ export async function submitAsk(input: {
 
 export function routerSystem(reg: RegistryEntry[], taskSeatKeys: readonly string[]): string {
   const seats = reg.filter(r => taskSeatKeys.includes(r.seat))
+  // The Chief of Staff answers record questions; its phrases name them (3b-5: the COO's "what is
+  // stuck or overdue", "what is waiting on the founder" and "deadlines" moved here).
+  const records = reg.find(r => r.seat === 'chief_of_staff')?.owns ?? []
   return `${CHARTER}
 
 You are the founder's Chief of Staff. You pass every ask to the seat that owns it. Asks come in any language.
 
 THE TEAM (seat: what it owns · what it can use):
 ${seats.map(r => `- ${r.seat}: ${r.owns.join(', ') || '(nothing listed)'} · ${r.capabilities.join(', ') || 'no tools'}`).join('\n')}
-- chief_of_staff: questions about MarkOS's own records (what ran, what it cost, what is waiting). Set record_question true and give a part with needs ["records"]; never give it other work.
+- chief_of_staff: questions about MarkOS's own records (what ran, what it cost, what is waiting${records.length ? `; ${records.join(', ')}` : ''}). Set record_question true and give a part with needs ["records"]; never give it other work.
 
 HOW TO ROUTE:
 - Read for meaning, not keywords. Split an ask into one part per seat with real work in it (at most ${MAX_PARTS}); combine related asks for the same seat.
 - A part names exactly one product from PRODUCTS, or none for portfolio-wide work.
 - Write each task so the seat can act on it alone, keeping the founder's specifics (numbers, names, dates).
-- needs: what the part needs. write_code (code written or run), legal_filing, payments and other_access are things nobody on the team can do: still name them, honestly.
+- needs: what the part needs. write_code (code written or run), legal_filing, payments, calendar (booking a meeting) and other_access are things nobody on the team can do: still name them, honestly.
 - checks: 1 to 3 plain lines that show the part is done.
 - kind clarify ONLY when no sensible reading exists; give the question and 2 or 3 short options. A vague ask still gets a sensible first part.
 - kind unowned when no seat owns any of it; say which capability is missing.
@@ -270,7 +273,9 @@ export function decide(out: RouterOutput, ctx: { tainted: boolean; reg: Registry
 
   const gaps: Routed['gaps'] = []
   if (out.kind === 'unowned' || (out.unowned && out.unowned.capability.trim())) {
-    if (out.unowned) gaps.push({ capability: out.unowned.capability.trim() || 'other_access', why: out.unowned.why })
+    // The capability is a missing-capability code, never the model's own words (it names a gap
+    // card's options and goes on the event log).
+    if (out.unowned) gaps.push({ capability: capabilityCode(out.unowned.capability), why: out.unowned.why })
     else gaps.push({ capability: 'other_access', why: out.understanding })
   }
 
@@ -310,19 +315,25 @@ export function decide(out: RouterOutput, ctx: { tainted: boolean; reg: Registry
   return clarifyWith(out.clarify?.question ?? 'What should the team do with this?', out.clarify?.options ?? [])
 }
 
+/** The codes for what nobody on the team can do: an unowned answer may name only these. */
+export const MISSING_CAPABILITIES = ['write_code', 'legal_filing', 'payments', 'calendar', 'other_access'] as const
+
+/**
+ * A capability as one of the missing-capability codes; anything else (the model's own words, or
+ * a tool a seat holds: web, files, sql, records) is other_access.
+ */
+export function capabilityCode(raw: string): string {
+  const c = raw.trim().toLowerCase()
+  return (MISSING_CAPABILITIES as readonly string[]).includes(c) ? c : 'other_access'
+}
+
 /** 4. Two or three options; fewer than two become Yes, go ahead / No. */
 export function fixOptions(options: string[]): string[] {
   const o = [...new Set(options.map(x => x.trim()).filter(Boolean))].slice(0, 3)
   return o.length >= 2 ? o : [...YES_NO]
 }
 
-const CAPABILITY_WORDS: Record<string, string> = {
-  write_code: 'write and run code', legal_filing: 'file legal papers', payments: 'make payments',
-  other_access: 'get the access this needs', calendar: 'book meetings',
-}
-export function unownedText(capability: string): string {
-  return `No one on the team can ${CAPABILITY_WORDS[capability] ?? capability.replace(/_/g, ' ')} yet.`
-}
+export { unownedText } from './gaps'
 
 // ── routing ───────────────────────────────────────────────────────────────────────────────────
 
@@ -376,8 +387,18 @@ ${askBlock(d, nowIso().slice(0, 10))}`,
 async function settleRouted(d: DirectiveRow & { pasted: PastedRange[] }, routed: Routed, out: RouterOutput, products: Array<{ id: string; name: string }>, runId: string, signal?: AbortSignal) {
   const supabase = db()
   const { createTasks, dispatchTask } = await import('@/lib/engine/execs/tasks')
-  const { post } = await import('@/lib/engine/execs/team-room')
   const routing = { ...out, decided: { kind: routed.kind, clarify: routed.clarify, gaps: routed.gaps } }
+  // What happened: what the router decided (the seats and capabilities only; the founder's
+  // reading of the ask goes in as text, a placeholder when the ask is marked).
+  const { recordEvent } = await import('./events')
+  await recordEvent({
+    kind: 'action', seat: 'chief_of_staff', directiveId: d.id, runId, tainted: d.tainted, taintKind: d.pasted.length ? 'pasted' : 'customer',
+    data: {
+      action: routed.kind === 'route' && routed.records && !routed.parts.length ? 'records' : routed.kind,
+      seats: [...new Set(routed.parts.map(p => p.seat))], gaps: routed.gaps.map(g => g.capability), records: routed.records,
+      understanding: out.understanding, reason: routed.reason,
+    },
+  })
   if (routed.kind === 'failed') {
     await supabase.from('directives').update({ status: 'failed', routing, error_message: routed.reason }).eq('id', d.id)
     return
@@ -388,7 +409,6 @@ async function settleRouted(d: DirectiveRow & { pasted: PastedRange[] }, routed:
     await supabase.from('directives').update({ status: 'needs_clarity', routing, clarify: routed.clarify!.question }).eq('id', d.id)
     const { recordClarify } = await import('./decisions')
     await recordClarify(d.id, { question: routed.clarify!.question, options: routed.clarify!.options, seat: d.target_exec, tainted: d.tainted })
-    await post({ speaker: 'chief_of_staff', kind: 'routing', to: [], tainted: d.tainted, content: `I need one thing first: ${routed.clarify!.question}` })
     return
   }
   for (const g of routed.gaps) await recordGap({ directiveId: d.id, capability: g.capability, why: g.why, tainted: d.tainted })
@@ -410,12 +430,6 @@ async function settleRouted(d: DirectiveRow & { pasted: PastedRange[] }, routed:
   }))
   const taskIds = await createTasks(rows)
   await supabase.from('directives').update({ status: 'routed', routing, clarify: null }).eq('id', d.id)
-  if (rows.length) {
-    await post({
-      speaker: 'chief_of_staff', kind: 'routing', to: [...new Set(rows.map(r => r.exec))], tainted: d.tainted,
-      content: `${out.understanding}\n${rows.map(r => `→ ${r.exec}${r.productId ? ` (${products.find(p => p.id === r.productId)?.name})` : ''}: ${r.task}`).join('\n')}`,
-    })
-  }
   // Paused since routing began: the tasks exist and stay queued, and the ask stays routed.
   for (const id of taskIds) { try { dispatchTask(id) } catch { /* paused */ } }
   // The answer is kept either way; the ask reads 'answered' (Done) only when no task came of it.
@@ -439,11 +453,13 @@ export async function recordsDigest(): Promise<string> {
   const supabase = db()
   const week = new Date(nowMs() - 7 * DAY).toISOString()
   const fortnight = new Date(nowMs() - 14 * DAY).toISOString()
-  const [calls, nights, tasks, held] = await Promise.all([
+  const [calls, nights, tasks, held, open] = await Promise.all([
     supabase.from('llm_calls').select('provider, model, cost_usd, status').gte('created_at', week),
     supabase.from('nights').select('status, started_at, log').order('started_at', { ascending: false }).limit(7),
     supabase.from('tasks').select('exec, status').gte('created_at', fortnight),
     heldCount().catch(() => null),
+    // What is stuck or overdue (3b-5: the COO's questions): open work, by age and due date.
+    supabase.from('tasks').select('exec, status, due, created_at').in('status', [...OPEN_STATUSES]).neq('exec', 'founder').limit(500),
   ])
   let needsYou: number | null = null
   try {
@@ -457,6 +473,15 @@ export async function recordsDigest(): Promise<string> {
     m.set(w, (m.get(w) ?? 0) + 1)
     by.set(t.exec as string, m)
   }
+  const openRows = (open.data ?? []) as Array<{ exec: string; status: string; due: string | null; created_at: string }>
+  const today = nowIso().slice(0, 10)
+  const stuck = openRows.filter(t => Date.parse(t.created_at) < nowMs() - 2 * DAY)
+  const overdue = openRows.filter(t => t.due && t.due < today)
+  const perSeat = (rows: Array<{ exec: string }>) => {
+    const n = new Map<string, number>()
+    for (const r of rows) n.set(r.exec, (n.get(r.exec) ?? 0) + 1)
+    return [...n.entries()].map(([s, c]) => `${s} ${c}`).join(', ')
+  }
   const nightLines = (nights.data ?? []).map(n => {
     const log = (n.log ?? []) as Array<{ status: string }>
     return `- ${String(n.started_at).slice(0, 10)}: ${n.status}, ${log.filter(s => s.status === 'done').length} steps done, ${log.filter(s => s.status === 'failed').length} failed`
@@ -465,6 +490,7 @@ export async function recordsDigest(): Promise<string> {
     `AI use, last 7 days: ${(calls.data ?? []).length} calls, ${spendLabel(summariseSpend(calls.data))}`,
     `Night shifts, newest first:\n${nightLines.join('\n') || '- none yet'}`,
     `Tasks in the last 14 days, by seat:\n${[...by.entries()].map(([s, m]) => `- ${s}: ${[...m.entries()].map(([w, n]) => `${w} ${n}`).join(', ')}`).join('\n') || '- none'}`,
+    `Open work: ${openRows.length}; waiting more than 2 days: ${stuck.length}${stuck.length ? ` (${perSeat(stuck)})` : ''}; past its due date: ${overdue.length}${overdue.length ? ` (${perSeat(overdue)})` : ''}`,
     `Waiting on the founder (Needs you): ${needsYou ?? 'unknown'}`,
     `Approved posts held until the founder releases them: ${held ?? 'unknown'}`,
   ].join('\n\n')

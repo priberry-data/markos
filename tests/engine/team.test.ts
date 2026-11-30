@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { systemFor } from '@/lib/engine/execs/roster'
 import { ROLES } from '@/lib/engine/execs/roles'
 import { CHARTER } from '@/lib/engine/charter'
-import { EXEC_KEYS } from '@/lib/engine/schemas'
+import { EXEC_KEYS, RETIRED_SEAT_KEYS } from '@/lib/engine/schemas'
 
 describe('who’s the boss', () => {
   it('every exec’s instructions start with the chain of command', () => {
@@ -29,15 +29,19 @@ describe('who’s the boss', () => {
 
 describe('roles', () => {
   it('every seat has a written role, a boss and duties', () => {
-    for (const key of ['founder', 'chief_of_staff', 'ea', ...EXEC_KEYS]) {
+    for (const key of ['founder', 'chief_of_staff', ...EXEC_KEYS.filter(k => !RETIRED_SEAT_KEYS.includes(k))]) {
       const r = ROLES.find(x => x.key === key)
       expect(r, key).toBeTruthy()
       expect(r!.duties.length, key).toBeGreaterThan(0)
       expect(r!.reportsTo, key).toBeTruthy()
     }
     expect(ROLES.find(r => r.key === 'qa')!.reportsTo).toBe('CTO')
-    expect(ROLES.find(r => r.key === 'cx')!.reportsTo).toBe('COO')
-    expect(ROLES.find(r => r.key === 'ea')!.name).toBe('Myra')
+    // 3b-5: the COO is retired; the Customer team reports to the Chief of Staff.
+    expect(ROLES.find(r => r.key === 'cx')!.reportsTo).toBe('Chief of Staff')
+    expect(ROLES.find(r => r.key === 'coo')).toBeUndefined()
+    // 3b-4: Myra is the Chief of Staff; her calendar seat is retired and has no role.
+    expect(ROLES.find(r => r.key === 'chief_of_staff')!.name).toBe('Myra · Chief of Staff')
+    expect(ROLES.find(r => r.key === 'ea')).toBeUndefined()
   })
 })
 
@@ -47,7 +51,7 @@ import { db } from '@/lib/db'
 
 describe('capabilities match the code', () => {
   it('every agent that searches the web or reads repos says so, and nothing claims a tool it lacks', () => {
-    for (const k of EXEC_KEYS) {
+    for (const k of EXEC_KEYS.filter(k => !RETIRED_SEAT_KEYS.includes(k))) {
       const tools = CAPABILITIES[k].tools.join(' ').toLowerCase()
       expect(tools.includes('web'), `${k} web`).toBe(EXECS[k].web)
       expect(/\brepos?\b/.test(tools), `${k} repo`).toBe(EXECS[k].repo)
@@ -63,16 +67,5 @@ describe('capabilities match the code', () => {
     }
     expect(caps.get('data')).toContain('sql')
     expect(caps.get('chief_of_staff')).toEqual(['records'])
-  })
-})
-
-import { isMeetingRequest } from '@/lib/engine/execs/tasks'
-
-describe('Myra only books meetings', () => {
-  it('tells a meeting from other work', () => {
-    expect(isMeetingRequest('Set up time with the CFO about pricing')).toBe(true)
-    expect(isMeetingRequest('Book a call with Sales on Friday')).toBe(true)
-    expect(isMeetingRequest('CFO ke saath baithak rakho')).toBe(true)
-    expect(isMeetingRequest('Export the current task list and approvals queue')).toBe(false)
   })
 })

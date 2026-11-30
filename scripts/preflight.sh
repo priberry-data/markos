@@ -5,7 +5,7 @@ pass() { print -P "%F{green}✓%f $1"; }
 miss() { print -P "%F{red}✗%f $1"; print "    $2"; ok=0; }
 note() { print -P "%F{yellow}!%f $1"; print "    $2"; }   # worth knowing, doesn't stop the install
 
-[[ "$(uname)" == "Darwin" ]] && pass "macOS" || miss "macOS" "MarkOS runs on a Mac (its night shift, calendar and Desktop app use macOS)."
+[[ "$(uname)" == "Darwin" ]] && pass "macOS" || miss "macOS" "MarkOS runs on a Mac (its night shift and Desktop app use macOS)."
 
 NODE="$HOME/.local/node-arm64/bin/node"; [ -x "$NODE" ] || NODE="$(command -v node)"
 if [ -n "$NODE" ]; then

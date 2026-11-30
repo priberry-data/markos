@@ -23,14 +23,14 @@ export const ROLES: Role[] = [
   {
     key: 'founder', name: 'You', title: 'Founder & CEO', reportsTo: '—', group: 'office',
     purpose: 'Sets direction and has the final word on everything. The whole team works for you.',
-    duties: ['Read the morning brief', 'Make the decisions the team brings you', 'Approve anything that goes public', 'Attend the meetings Myra books', 'Enter the numbers only you have'],
-    when: 'About 30 minutes a day, plus the meetings you accept.',
+    duties: ['Read the morning brief', 'Make the decisions the team brings you', 'Approve anything that goes public', 'Enter the numbers only you have'],
+    when: 'About 30 minutes a day.',
     decidesAlone: ['Everything'],
     needsYou: [],
     produces: ['Instructions', 'Decisions', 'Approvals'],
   },
   {
-    key: 'chief_of_staff', name: 'Chief of Staff', title: 'Chief of Staff', reportsTo: 'You', group: 'office',
+    key: 'chief_of_staff', name: 'Myra · Chief of Staff', title: 'Chief of Staff', reportsTo: 'You', group: 'office',
     purpose: 'Turns your intent into coordinated work, and the team’s work into one page you can act on.',
     duties: ['Route every instruction you write to the right exec(s), by meaning — any language, Hinglish included', 'Pick the one thing for the portfolio each morning, from the numbers', 'Write the morning brief: top decisions, next moves, per-product status, risks', 'Resolve conflicts between execs and make sure each move has one owner'],
     when: 'Whenever you write an instruction; the brief every morning.',
@@ -38,15 +38,7 @@ export const ROLES: Role[] = [
     needsYou: ['Anything hard to undo — it brings a recommendation, not a menu'],
     produces: ['Routed tasks', 'The morning brief'],
   },
-  {
-    key: 'ea', name: 'Myra', title: 'Executive Assistant', reportsTo: 'You', group: 'office',
-    purpose: 'Guards your time and makes sure everything agreed happens on time.',
-    duties: ['Book meetings only when something needs you — inside your meeting windows, under your daily limit', 'Write each meeting’s agenda and pre-read', 'On a Mac, put meetings on your Calendar app (with a 10-minute reminder)', 'Write minutes when a meeting ends; turn every action item into a dated task', 'Track your own to-dos and what’s overdue', 'Book a weekly staff meeting early each week'],
-    when: 'Every night after the reports, and whenever you ask for a meeting.',
-    decidesAlone: ['When meetings happen (within your rules)', 'Agendas, minutes, reminders'],
-    needsYou: ['Rescheduling outside your windows', 'Anything that would exceed your daily meeting limit — it goes in the brief instead'],
-    produces: ['Meetings', 'Agendas and pre-reads', 'Minutes', 'Dated action items'],
-  },
+
 
   // ── the executive team ──
   {
@@ -103,15 +95,6 @@ export const ROLES: Role[] = [
     needsYou: ['A read-only database login for each product', 'Anything that would need write access — never'],
     produces: ['Real metrics', 'Analyses', 'Data-quality notes'],
   },
-  {
-    key: 'coo', name: 'COO', title: 'Chief Operating Officer', reportsTo: 'You', group: 'execs',
-    purpose: 'Keeps work flowing and nothing rotting, across every product.',
-    duties: ['Track what’s due, overdue, stuck or failed', 'Watch how much is waiting on you, and propose an approval batch when it piles up', 'Notice products with no activity', 'Run programmes such as a tester group'],
-    when: 'Every night, portfolio-wide.',
-    decidesAlone: ['Flagging and re-ordering work'],
-    needsYou: ['Dropping or pausing a product’s work'],
-    produces: ['A report', 'Escalations'],
-  },
 
   // ── teams under the execs ──
   {
@@ -124,7 +107,7 @@ export const ROLES: Role[] = [
     produces: ['Live checks', 'Issues', 'A report'],
   },
   {
-    key: 'cx', name: 'Customer team', title: 'Customer team lead', reportsTo: 'COO', group: 'teams',
+    key: 'cx', name: 'Customer team', title: 'Customer team lead', reportsTo: 'Chief of Staff', group: 'teams',
     purpose: 'Keeps you close to customers and makes sure what they say gets acted on.',
     duties: ['Draft check-ins, interview invites and win-backs to people you added', 'Turn conversations you paste into pains, verbatim quotes, bugs and requests', 'Route bugs to QA/CTO, requests to the CPO, customer words to the CMO'],
     when: 'Every night for products with customers; whenever you paste a conversation.',
@@ -168,20 +151,16 @@ export const ROLES: Role[] = [
 export const CAPABILITIES: Record<string, { tools: string[]; actions: string[] }> = {
   chief_of_staff: {
     tools: ['Every report and task', 'Code-counted analytics'],
-    actions: ['Route your instructions to the right execs', 'Pick who answers you in the team room', 'Write the morning brief'],
+    actions: ['Route your instructions to the right execs', 'Answer questions about MarkOS’s own records', 'Write the morning brief'],
   },
-  ea: {
-    tools: ['Your calendar rules', 'Every exec’s latest report', 'Calendar app (on a Mac)'],
-    actions: ['Book, reschedule and cancel meetings', 'Write agendas, pre-reads and minutes', 'Turn action items into dated tasks', 'Track your to-dos'],
-  },
-  cmo: { tools: ['Live web search', 'The marketing team (10 agents)'], actions: ['Run marketing agents', 'Take on tasks', 'Hand work to teammates', 'Ask teammates', 'Ask Myra for a meeting', 'Draft posts for your approval'] },
-  cfo: { tools: ['Live web search', 'Read-only access to every repo (pricing code)', 'Your entered numbers'], actions: ['Take on tasks', 'Hand work to teammates', 'Ask teammates', 'Ask Myra for a meeting'] },
-  cpo: { tools: ['Read-only repo access', 'Git history'], actions: ['Take on tasks', 'Hand launch-worthy work to the CMO', 'Ask teammates', 'Ask Myra for a meeting'] },
-  cto: { tools: ['Read-only repo access', 'Git history', 'QA’s issues'], actions: ['Take on tasks', 'Propose fixes', 'Ask teammates', 'Ask Myra for a meeting'] },
-  sales: { tools: ['Live web search', 'The pipeline'], actions: ['Find prospects (each with a source)', 'Draft pitches for your approval', 'Take on tasks', 'Ask teammates', 'Ask Myra for a meeting'] },
+
+  cmo: { tools: ['Live web search', 'The marketing team (10 agents)'], actions: ['Run marketing agents', 'Take on tasks', 'Hand work to teammates', 'Ask teammates', 'Draft posts for your approval'] },
+  cfo: { tools: ['Live web search', 'Read-only access to every repo (pricing code)', 'Your entered numbers'], actions: ['Take on tasks', 'Hand work to teammates', 'Ask teammates'] },
+  cpo: { tools: ['Read-only repo access', 'Git history'], actions: ['Take on tasks', 'Hand launch-worthy work to the CMO', 'Ask teammates'] },
+  cto: { tools: ['Read-only repo access', 'Git history', 'QA’s issues'], actions: ['Take on tasks', 'Propose fixes', 'Ask teammates'] },
+  sales: { tools: ['Live web search', 'The pipeline'], actions: ['Find prospects (each with a source)', 'Draft pitches for your approval', 'Take on tasks', 'Ask teammates'] },
   data: { tools: ['Read-only SQL on each connected product database', 'Schema discovery'], actions: ['Compute and save real metrics', 'Answer numbers questions', 'Flag data-quality problems', 'Take on tasks', 'Ask teammates'] },
   platform: { tools: ['MarkOS’s own records (calls, tasks, nights)', 'Read-only repo access to MarkOS'], actions: ['Find failures and waste in MarkOS', 'Propose fixes', 'Take on tasks', 'Ask teammates'] },
-  coo: { tools: ['Every task, approval and report'], actions: ['Flag stuck and overdue work', 'Take on tasks', 'Ask teammates', 'Ask Myra for a meeting'] },
   qa: { tools: ['Live page checks (code)', 'Read-only repo access', 'Live web'], actions: ['File and close issues', 'Hand critical bugs to the CTO', 'Take on tasks', 'Ask teammates'] },
   cx: { tools: ['Your customer list', 'Conversations you paste'], actions: ['Draft emails for your approval', 'File bugs, route requests to CPO/CMO', 'Take on tasks', 'Ask teammates'] },
 }

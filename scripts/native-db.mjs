@@ -291,7 +291,7 @@ async function dump(file) {
   const sql = sqlClient()
   try {
     const tables = await sql`select tablename from pg_tables where schemaname = 'public'
-      and tablename not in ('llm_calls', 'social_tokens') order by tablename`
+      and tablename not in ('llm_calls', 'social_tokens', 'run_events') order by tablename`
     const parts = ['-- MarkOS data backup (native)\n']
     for (const { tablename } of tables) {
       const cols = (await sql`select column_name from information_schema.columns where table_schema = 'public'

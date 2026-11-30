@@ -52,7 +52,7 @@ describe('the one writer of a task\'s status', () => {
   it('the writers that remain are the known ones (a new one is looked at here)', () => {
     const writers = files.flatMap(f => taskWrites(readFileSync(f, 'utf8')).map(() => repoRel(repo, f))).sort()
     expect([...new Set(writers)]).toEqual([
-      'lib/company/work.ts', 'lib/engine/execs/night.ts', 'lib/engine/execs/office.ts', 'lib/engine/execs/tasks.ts',
+      'lib/company/work.ts', 'lib/engine/execs/night.ts', 'lib/engine/execs/tasks.ts',
     ])
   })
 

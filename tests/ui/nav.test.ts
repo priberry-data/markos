@@ -25,7 +25,6 @@ describe('the main navigation', () => {
     expect(on('/asks')).toEqual(['asks'])
     expect(on('/asks/123')).toEqual(['asks'])
     expect(on('/team/cmo/content')).toEqual(['team'])
-    expect(on('/room')).toEqual(['team'])
     expect(on('/settings/goals')).toEqual(['settings'])
     expect(on('/products/new')).toEqual(['products'])
     expect(on('/asksomething')).toEqual([])

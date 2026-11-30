@@ -24,7 +24,6 @@ export const NEWS_SOURCES: Record<ExecKey, Source[]> = {
   cx: ['tasks', 'notes', 'customers'],
   data: ['tasks', 'metrics'],
   cfo: ['tasks', 'metrics', 'pipeline'],
-  coo: ['tasks', 'issues', 'pipeline', 'content'],
   platform: ['tasks', 'commits'],
 } as Record<ExecKey, Source[]>
 
@@ -53,7 +52,7 @@ export async function newsFor(exec: ExecKey, productId: string | null, since: Da
   const out: Partial<Record<Source, number>> = {}
   for (const src of NEWS_SOURCES[exec] ?? ['tasks']) {
     const n = src === 'commits' ? await commitsSince(repoPaths, since)
-      : src === 'tasks' ? await rows('tasks', 'finished_at', exec !== 'coo')
+      : src === 'tasks' ? await rows('tasks', 'finished_at', true)
       : src === 'issues' ? await rows('issues', 'updated_at')
       : src === 'metrics' ? await rows('metric_entries', 'created_at')
       : src === 'notes' ? await rows('customer_notes', 'created_at')

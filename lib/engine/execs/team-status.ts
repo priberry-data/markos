@@ -1,12 +1,12 @@
 import { db } from '@/lib/db'
 import { OPEN_STATUSES, isOpen } from '@/lib/company/words'
 import type { ExecReport } from '../schemas'
-import { now as clockNow, nowIso } from '@/lib/utils/clock'
+import { now as clockNow } from '@/lib/utils/clock'
 
 // What each member of the team is doing right now — for their card on Home
 // and their own page. Everything here is read from real records.
 
-export const SEATS = ['chief_of_staff', 'ea', 'cmo', 'sales', 'cfo', 'data', 'cpo', 'cto', 'qa', 'platform', 'cx', 'coo'] as const
+export const SEATS = ['chief_of_staff', 'cmo', 'sales', 'cfo', 'data', 'cpo', 'cto', 'qa', 'platform', 'cx'] as const
 export type SeatKey = (typeof SEATS)[number]
 
 export interface SeatStatus {
@@ -22,12 +22,11 @@ export interface SeatStatus {
 export async function teamStatus(): Promise<Record<SeatKey, SeatStatus>> {
   const supabase = db()
   const today = clockNow(); today.setHours(0, 0, 0, 0)
-  const [{ data: open }, { data: done }, { data: reports }, { data: night }, { data: meetings }] = await Promise.all([
+  const [{ data: open }, { data: done }, { data: reports }, { data: night }] = await Promise.all([
     supabase.from('tasks').select('exec, task, status, started_at').in('status', [...OPEN_STATUSES]).neq('exec', 'founder'),
     supabase.from('tasks').select('exec').eq('status', 'done').gte('finished_at', today.toISOString()),
     supabase.from('exec_reports').select('exec, report, created_at').order('created_at', { ascending: false }).limit(200),
     supabase.from('nights').select('status, brief, log, started_at').order('started_at', { ascending: false }).limit(1).maybeSingle(),
-    supabase.from('meetings').select('id').eq('status', 'scheduled').gte('scheduled_at', nowIso()),
   ])
   const out = {} as Record<SeatKey, SeatStatus>
   for (const seat of SEATS) {
@@ -45,7 +44,7 @@ export async function teamStatus(): Promise<Record<SeatKey, SeatStatus>> {
       headlineAt: latest ? String(latest.created_at) : null,
     }
   }
-  // The Chief of Staff and Myra don't file exec reports; show their real work instead.
+  // The Chief of Staff doesn't file exec reports; show its real work instead.
   const log = (night?.log ?? []) as Array<{ step: string }>
   if (night?.status === 'running') {
     out.chief_of_staff.state = 'working'
@@ -53,7 +52,5 @@ export async function teamStatus(): Promise<Record<SeatKey, SeatStatus>> {
   }
   const brief = night?.brief as { headline?: string } | null
   if (brief?.headline) { out.chief_of_staff.headline = brief.headline; out.chief_of_staff.headlineAt = String(night!.started_at) }
-  const upcoming = (meetings ?? []).length
-  out.ea.headline = upcoming ? `${upcoming} meeting${upcoming > 1 ? 's' : ''} booked with you` : 'Your calendar is clear'
   return out
 }

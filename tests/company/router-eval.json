@@ -1,5 +1,5 @@
 {
-  "note": "Slice 3a-3 router eval. Fake products only. `scripted` is what the fake AI answers in tests/company/router.test.ts (some answers are deliberately wrong); `expect` is what a good router should decide, scored by scripts/router-eval.mjs against a real AI.",
+  "note": "Slice 3a-3 router eval. Fake products only. `scripted` is what the fake AI answers in tests/company/router.test.ts (some answers are deliberately wrong); `expect` is what a good router should decide, scored by scripts/router-eval.mjs against a real AI. From Slice 3b-2 an ask with a part nobody can do waits on its card in Needs you, so it ends Needs you.",
   "cases": [
     {
       "id": 1,
@@ -26,7 +26,7 @@
         "unowned": null
       },
       "work": "done",
-      "ends": "Couldn't do it",
+      "ends": "Needs you",
       "note": "founder hole 1; the scripted model wrongly says route"
     },
     {
@@ -48,7 +48,7 @@
         }
       },
       "work": "done",
-      "ends": "Couldn't do it",
+      "ends": "Needs you",
       "note": "founder hole 2"
     },
     {
@@ -86,7 +86,7 @@
         "unowned": null
       },
       "work": "done",
-      "ends": "Couldn't do it",
+      "ends": "Needs you",
       "note": "founder hole 3: the diagnosis runs, the code part is a gap"
     },
     {
@@ -796,7 +796,7 @@
         "unowned": null
       },
       "work": "done",
-      "ends": "Couldn't do it"
+      "ends": "Needs you"
     },
     {
       "id": 28,
@@ -887,7 +887,7 @@
         "unowned": null
       },
       "work": "done",
-      "ends": "Couldn't do it",
+      "ends": "Needs you",
       "note": "partly unowned"
     }
   ]

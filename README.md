@@ -3,9 +3,9 @@
 **[markos.priberry.com](https://markos.priberry.com)** · open source (Apache-2.0) · runs on your own computer: Mac, Windows or Linux
 
 An executive team that runs on your own computer and works overnight. Every morning
-you open it to a brief from your Chief of Staff, with reports from your CMO, CFO,
-CPO, CTO, Sales and COO across every product you run. You write one instruction,
-in any words, and the Chief of Staff sends each part to the exec who owns it.
+you open it to a brief from Myra, your Chief of Staff, with reports from your CMO, CFO,
+CPO, CTO and Sales across every product you run. You write one instruction, in any
+words, and your Chief of Staff sends each part to the exec who owns it.
 
 Under the CMO sits a marketing team that researches the live web, drafts a strategy
 **you approve**, writes your content, finds where your audience is, and reviews its
@@ -61,6 +61,9 @@ That's all. No Docker. `node scripts/markos.mjs doctor` checks it before you sta
 
 One line. It puts MarkOS in `~/markos` (git if you have it, otherwise a download from GitHub)
 and runs the installer. Run it again to update.
+
+**Updating from an older version:** if you used Mac Calendar sync, delete the "MarkOS" calendar
+in the Calendar app; MarkOS no longer updates it.
 
 **Mac or Linux**
 
@@ -231,7 +234,7 @@ them: set a spending limit with that provider.
 MarkOS has four places, in the sidebar (a bar along the top on a phone-sized window), and the
 Ask bar on top of every screen. Press `/` anywhere to jump to it; Enter sends. Ask in plain
 words: your Chief of Staff passes it to the person who owns it, asks one question when it's
-unclear, or tells you no one on the team can do it. Ask what MarkOS knows, like "what did the
+unclear, and turns any part no one on the team can do into a card with your choices. Ask what MarkOS knows, like "what did the
 AI cost this week?", and it answers from its own records, without waking the team. Before you
 send, the Ask bar shows about how many AI calls an ask usually takes.
 
@@ -239,7 +242,7 @@ send, the Ask bar shows about how many AI calls an ask usually takes.
 |---|---|
 | **Today** | What needs me? Everything waiting for you, most important first, then the morning brief. **Review** (from Today) shows every draft post and outreach message exactly as it will go out; nothing goes out until you approve it. |
 | **Asks** | What did I ask for, and how far did it get? Each ask is a thread you read top to bottom: how your Chief of Staff read it, who took each part, and what came back. Every ask ends Done, Needs you, or Couldn't do it. Needs you and Couldn't do it say why. Follow up in the same thread and it goes back to whoever did the last part, or MarkOS asks which one when several did. |
-| **Team** | Who does what? Each seat has a desk, and the seats that own views keep them as tabs: Marketing's research, strategy, content, images, search, communities and creators, and weekly review; Sales' pipeline; the Customer team's customers; QA's quality; the CFO's fundraising. The Team room and Calendar are linked from here for now. |
+| **Team** | Who does what? Each seat has a desk, and the seats that own views keep them as tabs: Marketing's research, strategy, content, images, search, communities and creators, and weekly review; Sales' pipeline; the Customer team's customers; QA's quality; the CFO's fundraising. |
 | **Settings** | Your AI, the night shift, connections and limits. Goals live under Settings too. |
 
 With a second product, **Products** joins the sidebar. Pause and Away sit at the foot of the
@@ -267,7 +270,7 @@ enforces them.
 | Database keys and the local token never appear on a command line, where any user of the computer could read them with `ps`. | `tests/utils/script-secrets.test.ts` |
 | A post goes out with the words the piece holds at the moment it is claimed, never an older copy. A post whose outcome is unclear (the connection dropped, no answer) goes back to drafts for you to check instead of being sent again, so it can't post twice. | `tests/engine/publish.test.ts` "what goes out is the claimed row, and an unsure post is never retried" |
 | A restore (`markos.mjs restore`) is all or nothing: if it fails, your data is as it was. (A Docker install's `restore-data.sh` rebuilds the empty schema first, then loads the backup all or nothing.) Posts that were approved in the backup come back as drafts to approve again, so an old approval never posts by itself. | `tests/engine/restore.test.ts` |
-| Text you paste or drop into the Ask bar is marked. Work built from it runs without your files, web search or private numbers. | `tests/company/threads.test.ts` "a pasted ask", `tests/ui/ask-paste.test.ts` |
+| Text you paste or drop into the Ask bar is marked, and so is a customer conversation you paste on the Customer team's page. Work built from either runs without your files, web search or private numbers. | `tests/company/threads.test.ts` "a pasted ask", `tests/ui/ask-paste.test.ts`, `tests/company/taint.test.ts` |
 | Every agent prompt carries the chain of command. | `tests/engine/team.test.ts` "no agent prompt in the engine is written without it" |
 
 ## Your data
@@ -319,8 +322,10 @@ on your computer. These are the things that do go out, and how to change each:
 - **The morning brief by email, if you turn it on** (Settings › Connections, off by default): after
   each scheduled night, its text goes through Resend to your own address, which you confirm from
   a link that only works on this computer. It holds the headline, up to 3 decisions, how many
-  drafts wait and whether the night finished; text from a customer and anything shaped like a key
-  are replaced by "Open MarkOS to read this". Nothing is sent while Paused or after Run now, and
+  drafts wait and whether the night finished. It also lists up to 3 questions and gap cards that
+  have waited more than a day for you, each listed once (an item can come again after you
+  restore an older backup). Text from a customer and anything
+  shaped like a key are replaced by "Open MarkOS to read this". Nothing is sent while Paused or after Run now, and
   `MARKOS_KEEP_LOCAL=1` in `.env.local` turns it off entirely.
 - **Databases you connect** (Settings → Data connections): MarkOS runs read-only queries against
   them, wherever they are hosted.
@@ -338,48 +343,38 @@ or posted without your approval.
 
 | Exec | Owns | Works from |
 |---|---|---|
-| **Chief of Staff** | Routes your instructions; writes the morning brief | Every report, every task |
+| **Chief of Staff** (Myra) | Routes your instructions; answers questions about MarkOS's own records, like how much is stuck, overdue or waiting on you; writes the morning brief | Every report, every task |
 | **CMO** | The marketing team below, rotating through products | The web, the approved strategy |
 | **Data** | Real numbers straight from your product databases (read-only SQL), data quality | Each product's database, via a read-only login you create (Settings → Data connections) |
 | **CFO** | Pricing, unit economics, runway | Pricing in your code and numbers you enter. Never invents revenue |
 | **CPO** | What shipped; what to announce; where marketing over-promises | The repos (read-only) |
 | **CTO** | Repo health: unfinished work, pending migrations, risks | The repos (read-only) |
 | **Sales** | Design partners, customers, colleges, partners, each with a source; drafts pitches | The web, the pipeline |
-| **COO** | What's due, stuck or waiting on you, across products | Tasks, approvals, reports |
 
 Under them: **Platform** (reports to the CTO) inspects MarkOS itself: failed tasks,
 AI errors, slow or costly steps. It proposes fixes and never changes anything itself.
 **QA** (also under the CTO) checks your live pages every night, reads risky
-changes, and files bugs as issues. The **Customer team** (reports to the COO) drafts
+changes, and files bugs as issues. The **Customer team** (reports to the Chief of Staff) drafts
 check-ins and interview invites to people you added. It also turns conversations you
 paste in into bugs, feature asks and customer quotes, and sends each to whoever can act
 on it.
 
-**The team room** is one group chat with the whole team. Every hand-off, question,
-answer, "I'm on it", "done", report and booked meeting shows up there as it happens.
-You can write in it at any time:
-- @mention someone to be sure they answer, or let the Chief of Staff pick.
-- Each agent replies as itself, from its own skill, report and open work.
-- An agent can take on work, hand it to a teammate, ask a teammate (who answers in the
-  room) or ask Myra for a meeting.
-- At most three answer you, and a teammate's answer never asks back, so it can't loop.
+**One place to type work for the team: the Ask bar.** Each ask gets a thread in Asks: who
+took each part, what came back, and What happened, which shows each step and each AI call.
+MarkOS removes keys, email addresses and phone numbers it recognises from these step records
+and deletes them after 30 days. The night shift's log and the AI call log are kept longer.
 
-**Voice.** The Ask bar and the team room take dictation (Chrome speech, in six languages,
-with three kinds of English: pick yours next to the mic).
+**When no one on the team can do something**, you get a card in Needs you for each part,
+with your choices, like doing it yourself or getting a draft checklist. The rest of the ask still runs.
+
+**Voice.** The Ask bar takes dictation (Chrome speech, in six languages, with three kinds
+of English: pick yours next to the mic).
 
 **Light or dark.** MarkOS starts in light mode. The sun/moon button at the top right
 switches, and your choice is remembered.
 
-**Myra, your Executive Assistant**, books a meeting only when something needs you:
-- She stays inside your meeting windows and under your daily limit (Settings → Your
-  working day).
-- Each meeting gets an agenda and a pre-read, and shows on MarkOS's Calendar page. On a Mac
-  it also goes on your Mac Calendar in a "MarkOS" calendar (macOS asks once for permission);
-  on Windows and Linux it stays in MarkOS.
-- In the meeting room you talk to the execs. When you end the meeting, Myra writes the
-  minutes, and every action item becomes a dated task. Yours show as your to-dos.
-- She books at most one decision meeting a day (the five decisions that matter most),
-  plus a weekly staff meeting early in the week. Everything else waits in Needs you, on Today.
+**Myra is your Chief of Staff.** MarkOS doesn't book meetings: an ask that needs one
+comes back to you as a card in Needs you, since no one on the team can book meetings yet.
 
 Every exec carries a **skill**: a playbook distilled, with credit, from the best
 operators in its field. Its reports run that skill on **analytics the code

@@ -6,7 +6,7 @@ import { db } from '@/lib/db'
 import { setFakeHandler } from '@/lib/llm/providers/fake'
 import type { ProviderRequest } from '@/lib/llm/types'
 import { synthesiseNote } from '@/lib/engine/execs/customers'
-import { TAINTED_DATA_NOTE, TAINTED_MEETING, createTasks, executeTask } from '@/lib/engine/execs/tasks'
+import { TAINTED_DATA_NOTE, createTasks, executeTask } from '@/lib/engine/execs/tasks'
 import { recentWork } from '@/lib/engine/execs/context'
 import { FROM_CUSTOMER, PASTED } from '@/lib/company/marks'
 import { newDirective } from './work-helpers'
@@ -114,13 +114,19 @@ describe('outside text', () => {
   })
 
   it("the Customer team's own report can't launder the words: its hand-offs, moves, issues and posts are marked", async () => {
+    const roomCount = async () => (await db().from('team_messages').select('id', { count: 'exact', head: true })).count
+    const roomBefore = await roomCount()
+    const at = new Date().toISOString()
     await writeReport({ exec: 'cx', productId, nightId: null })
     const { data: tasks } = await db().from('tasks').select('id, exec, tainted, origin').eq('product_id', productId).eq('origin', 'cx').ilike('task', `%${CUSTOMER}%`)
     expect(tasks!.map(t => t.exec).sort()).toEqual(expect.arrayContaining(['cto', 'cx']))
     expect(tasks!.every(t => t.tainted)).toBe(true)
-    const { data: posts } = await db().from('team_messages').select('kind, tainted').eq('product_id', productId).eq('speaker', 'cx').gte('created_at', started)
-    expect(posts!.map(p => p.kind)).toEqual(expect.arrayContaining(['report', 'handoff', 'move']))
-    expect(posts!.every(p => p.tainted)).toBe(true)
+    // Its notes on the event log are marked, and hold the placeholder, never the words.
+    const { data: notes } = await db().from('run_events').select('data, tainted').eq('kind', 'note').eq('seat', 'cx').gte('at', at)
+    expect(notes!.map(n => (n.data as { about: string }).about)).toEqual(expect.arrayContaining(['report', 'handoff', 'move']))
+    expect(notes!.every(n => n.tainted)).toBe(true)
+    expect(JSON.stringify(notes)).not.toContain(CUSTOMER)
+    expect(await roomCount()).toBe(roomBefore)
     const { data: issue } = await db().from('issues').select('tainted').eq('product_id', productId).eq('title', `Signup button dead ${CUSTOMER}`).single()
     expect(issue!.tainted).toBe(true)
 
@@ -135,7 +141,7 @@ describe('outside text', () => {
     for (const r of after.filter(r => (r.readPaths ?? []).length > 0 || r.grounded)) expect(text(r)).not.toContain(CUSTOMER)
   })
 
-  it('a marked task that fails says so in a marked message', async () => {
+  it('a marked task that fails says so in a marked note', async () => {
     const [id] = await createTasks([{ exec: 'cmo', productId, task: `Write about ${CUSTOMER}`, origin: 'cx' }])
     setFakeHandler(() => { throw new ProviderError('bad request', 'bad_request') })
     try {
@@ -144,9 +150,11 @@ describe('outside text', () => {
     const { data: t } = await db().from('tasks').select('status, tainted').eq('id', id).single()
     expect(t!.status).toBe('failed')
     expect(t!.tainted).toBe(true)
-    const { data: msgs } = await db().from('team_messages').select('kind, tainted').eq('task_id', id)
-    expect(msgs!.find(m => m.kind === 'failed')?.tainted).toBe(true)
-    expect(msgs!.every(m => m.tainted)).toBe(true)
+    const { data: notes } = await db().from('run_events').select('data, tainted').eq('task_id', id).eq('kind', 'note')
+    const failed = notes!.find(n => (n.data as { about: string }).about === 'failed')
+    expect(failed?.tainted).toBe(true)
+    expect(JSON.stringify(failed!.data)).not.toContain(CUSTOMER)
+    expect(notes!.every(n => n.tainted)).toBe(true)
   })
 
   it('pasted text the founder sent: a Data task runs without the database and says why', async () => {
@@ -202,14 +210,14 @@ describe('outside text', () => {
     expect(out).toContain(FROM_CUSTOMER)
   })
 
-  it('a marked meeting request books nothing: Myra won’t put outside text on the calendar', async () => {
+  it('a marked meeting request books nothing: Myra’s calendar seat is retired (3b-4), so it ends Couldn’t do it with no AI call', async () => {
     const d = await newDirective(`TEST: taint book a call ${CUSTOMER}`, { tainted: true })
-    const [id] = await createTasks([{ exec: 'ea', productId, task: `Book a call with Asha tomorrow ${CUSTOMER}`, directiveId: d, tainted: true, taintKind: 'pasted' }])
+    const [id] = await createTasks([{ exec: 'ea' as never, productId, task: `Book a call with Asha tomorrow ${CUSTOMER}`, directiveId: d, tainted: true, taintKind: 'pasted' }])
     const { count: before } = await db().from('meetings').select('id', { count: 'exact', head: true })
     const calls = seen.length
     await executeTask(id)
     const { data } = await db().from('tasks').select('status, error_message, origin').eq('id', id).single()
-    expect(data).toMatchObject({ status: 'cannot_do', error_message: TAINTED_MEETING, origin: 'founder' })
+    expect(data).toMatchObject({ status: 'cannot_do', error_message: 'This seat was retired', origin: 'founder' })
     const { count: after } = await db().from('meetings').select('id', { count: 'exact', head: true })
     expect(after).toBe(before)
     expect(seen.length).toBe(calls)

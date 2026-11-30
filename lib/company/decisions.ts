@@ -1,19 +1,25 @@
 // Decisions (Slice 3a-4): everything the founder decides in Needs you, in one table. The morning
 // brief's decisions (at most 3 a day), the one question the Chief of Staff asks before routing
-// (clarify), and an open question a finished ask left (question). answer() is the only writer
+// (clarify), an open question a finished ask left (question), and from 3b-2 a card for work
+// nobody on the team can do (gap). answer() is the only writer
 // of a decision's state and answered_by (tests/company/decisions.test.ts scans for others).
 //
 // A decision never applies by itself (D7), and its options are text only: a click turns one into
-// an ask (submitAsk with origin 'decision'), never into a send, post or payment. A decision built
+// an ask (submitAsk with origin 'decision'), never into a send, post or payment. A gap card
+// (Slice 3b-2, kind 'gap') has options fixed by code (gaps.ts gapOptions): a to-do of the
+// founder's own, a draft saved on the gap, or the written fix to copy. A decision built
 // from a customer's words or pasted text can't be answered with one click at all: the founder
 // rewrites it in the Ask bar, where the whole text arrives marked as pasted.
 import { db } from '@/lib/db'
 import type { MorningBrief } from '@/lib/engine/schemas'
 import { localZone, nowIso, nowMs } from '@/lib/utils/clock'
 import { assertNotPaused } from './controls'
+import { PausedError } from '@/lib/utils/jobs'
 import { latestSlot, tomorrowAt } from './night-health'
 import { repeatsMarkedText } from './marked-text'
 import { fixOptions, submitAsk } from './router'
+import { draftForGap, founderTodoFor, gapFix, gapIdOf, gapMarked, gapOptions, getGap, moveGap, type GapAction } from './gaps'
+import { addFounderTodo } from './work'
 
 export type DecisionKind = 'brief' | 'clarify' | 'question' | 'gap'
 export type DecisionState = 'open' | 'approved' | 'edited' | 'not_now' | 'declined' | 'answered' | 'withdrawn'
@@ -123,7 +129,7 @@ export async function recordQuestion(directiveId: string, text: string, seat: st
 
 /** Decisions waiting on the founder now: open, or a Not now whose time has passed. Oldest first. */
 export async function openDecisions(): Promise<DecisionRow[]> {
-  const { data, error } = await db().from('decisions').select(COLS).in('state', ['open', 'not_now']).order('created_at')
+  const { data, error } = await db().from('decisions').select(COLS).in('state', ['open', 'not_now']).order('created_at').order('key')
   if (error) throw new Error(`Could not read your decisions: ${error.message}`)
   const now = nowMs()
   return ((data ?? []) as DecisionRow[])
@@ -146,9 +152,14 @@ async function claim(id: string, to: DecisionState, extra: Record<string, unknow
   if (!before || !['open', 'not_now'].includes(before.state as string)) return null
   const { data, error } = await db().from('decisions')
     .update({ state: to, answered_by: to === 'not_now' ? null : 'founder', answered_at: to === 'not_now' ? null : nowIso(), ...extra })
-    .eq('id', id).eq('state', before.state as string).select('id')
+    .eq('id', id).eq('state', before.state as string).select('id, kind, directive_id, night_id, seat')
   if (error) throw new Error(`Could not save your answer: ${error.message}`)
-  return (data ?? []).length ? (before.state as DecisionState) : null
+  const row = (data ?? [])[0] as { kind: string; directive_id: string | null; night_id: string | null; seat: string | null } | undefined
+  if (!row) return null
+  // What happened records your click (the decision's kind and your answer's kind, no text).
+  const { recordEvent } = await import('./events')
+  await recordEvent({ kind: 'founder', seat: row.seat, directiveId: row.directive_id, nightId: row.night_id, data: { decision: row.kind, answer: to } })
+  return before.state as DecisionState
 }
 
 async function unclaim(id: string, back: DecisionState, from: DecisionState) {
@@ -157,13 +168,14 @@ async function unclaim(id: string, back: DecisionState, from: DecisionState) {
 
 export type DecisionVerb = 'approve' | 'edit' | 'not_now' | 'no'
 
-export interface AnswerResult { ok: true; already?: boolean; directiveId?: string; until?: string }
+export interface AnswerResult { ok: true; already?: boolean; directiveId?: string; until?: string; /** A gap card: what the option did. */ did?: GapAction }
 
 /** Thrown for a one-click answer on a decision built from outside text: rewrite it instead. */
 export const TAINTED_DECISION = 'This came from a customer’s words or text you pasted. Write it in your own words in the Ask bar to send it.'
 
 /**
- * The one writer of a decision's state. `option` (an index, never text) picks a clarify answer;
+ * The one writer of a decision's state. `option` (an index, never text) picks a clarify answer,
+ * and a gap card's option key (answerGap);
  * `directiveId` is the ask sent from the Ask bar for Edit (it must exist).
  *   approve  a brief decision: its recommendation goes out as an ask (origin 'decision').
  *            a clarify: the chosen option goes out as a follow-up in the same thread, and the
@@ -186,6 +198,9 @@ export async function answer(id: string, verb: DecisionVerb, opts: { option?: un
     if (was && d.kind === 'clarify' && d.directive_id) {
       await db().from('directives').update({ status: 'declined' }).eq('id', d.directive_id).eq('status', 'needs_clarity')
     }
+    // No on a gap card: nobody does that part, and the ask stops waiting on it.
+    const gapId = d.kind === 'gap' ? gapIdOf(d.key) : null
+    if (was && gapId) await moveGap(gapId, 'open', 'declined')
     return { ok: true, already: !was }
   }
 
@@ -198,14 +213,18 @@ export async function answer(id: string, verb: DecisionVerb, opts: { option?: un
     if (was && d.kind === 'clarify' && d.directive_id) {
       await db().from('directives').update({ status: 'clarified' }).eq('id', d.directive_id).eq('status', 'needs_clarity')
     }
+    // Your own words for a gap card: the new ask carries that part now.
+    const gapId = d.kind === 'gap' ? gapIdOf(d.key) : null
+    if (was && gapId) await moveGap(gapId, 'open', 'owned_by_founder')
     return { ok: true, already: !was, directiveId: sent }
   }
 
   if (verb !== 'approve') throw new DecisionError('Unknown answer')
-  if (d.kind === 'question' || d.kind === 'gap') throw new DecisionError('Answer this one in your own words')
+  if (d.kind === 'question') throw new DecisionError('Answer this one in your own words')
   // Before anything is written: a Paused click leaves the decision open and makes no ask.
   await assertNotPaused()
   if (d.tainted) throw new DecisionError(TAINTED_DECISION, 409)
+  if (d.kind === 'gap') return answerGap(d, opts.option)
   if (!['open', 'not_now'].includes(d.state)) return { ok: true, already: true }
 
   if (d.kind === 'brief') {
@@ -241,6 +260,73 @@ export async function answer(id: string, verb: DecisionVerb, opts: { option?: un
   await db().from('decisions').update({ answer_directive_id: directiveId }).eq('id', id)
   if (d.directive_id) await db().from('directives').update({ status: 'clarified' }).eq('id', d.directive_id).eq('status', 'needs_clarity')
   return { ok: true, directiveId }
+}
+
+/** Thrown when "Prepare it as a draft" didn't work: the card is back in Needs you. */
+export const DRAFT_FAILED = 'Couldn’t prepare the draft. It’s back in Needs you, so you can try again.'
+
+/**
+ * A gap card's option. The click sends the option's key (own, self, fix or draft), checked
+ * against gapOptions worked out again here from the gap row (never text from the browser), so a
+ * tab showing older options can't pick one the card no longer has. Every mark is read again
+ * from the gap, its ask and its task. Each option ends with the gap moved on (open -> owned_by_founder), or with nothing
+ * changed:
+ *   own / self  a to-do of the founder's own (addFounderTodo);
+ *   fix         nothing else: the card showed the written fix to copy;
+ *   draft       one guarded call (draftForGap): a draft on the gap; nothing is filed or sent.
+ */
+async function answerGap(d: DecisionRow, option: unknown): Promise<AnswerResult> {
+  const gapId = gapIdOf(d.key)
+  const g = gapId ? await getGap(gapId) : null
+  if (!g) throw new DecisionError('That isn’t something waiting for you', 404)
+  if (await gapMarked(g)) throw new DecisionError(TAINTED_DECISION, 409)
+  if (!['open', 'not_now'].includes(d.state) || g.state !== 'open') return { ok: true, already: true }
+  const options = gapOptions(g.capability, (await gapFix(g)) !== null)
+  const o = typeof option === 'string' ? options.find(x => x.action === option) : undefined
+  if (!o) throw new DecisionError('Pick one of the answers shown')
+  const was = await claim(d.id, 'answered', { answer: o.label })
+  if (!was) return { ok: true, already: true }
+  let moved = false
+  try {
+    if (o.action === 'draft') {
+      try {
+        await draftForGap(g.id)
+      } catch (err) {
+        if (err instanceof PausedError) throw err
+        console.error('[markos] gap draft:', (err as Error).message)
+        throw new DecisionError(DRAFT_FAILED, 502)
+      }
+    } else {
+      moved = await moveGap(g.id, 'open', 'owned_by_founder')
+      if (!moved) throw new DecisionError('That one is already being handled', 409)
+      if (o.action === 'own' || o.action === 'self') await addFounderTodo(await founderTodoFor(g))
+    }
+  } catch (err) {
+    if (moved) await moveGap(g.id, 'owned_by_founder', 'open').catch(() => false)
+    await unclaim(d.id, was, 'answered')
+    throw err
+  }
+  return { ok: true, did: o.action }
+}
+
+/**
+ * At boot: a draft that was being written when MarkOS stopped can't finish, so its gap goes back
+ * to open and its card back to Needs you (markos_restore_backfills does the same after a restore).
+ */
+export async function reopenStuckDrafts(): Promise<number> {
+  const { data, error } = await db().from('gaps').select('id').eq('state', 'drafting')
+  if (error) throw new Error(`Could not read the gaps: ${error.message}`)
+  const { isDraftLive } = await import('./gaps')
+  let n = 0
+  for (const g of data ?? []) {
+    // A draft this process is writing right now is left to finish.
+    if (isDraftLive(g.id as string)) continue
+    if (!(await moveGap(g.id as string, 'drafting', 'open'))) continue
+    await db().from('decisions').update({ state: 'open', answered_by: null, answered_at: null, answer: null })
+      .eq('key', `gap:${g.id}`).eq('state', 'answered')
+    n++
+  }
+  return n
 }
 
 /** The open clarify decision for an ask, if it has one. */

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MarkOS · an AI executive team on your own computer</title>
-<meta name="description" content="Open source. A morning brief from your Chief of Staff, overnight work by your CMO, CFO, CPO, CTO, Sales and COO, and nothing sent without your click. Runs on Mac, Windows and Linux, on the AI you choose: your Claude plan, an API key, or a free model on your own computer.">
+<meta name="description" content="Open source. A morning brief from your Chief of Staff, overnight work by your CMO, CFO, CPO, CTO and Sales, and nothing sent without your click. Runs on Mac, Windows and Linux, on the AI you choose: your Claude plan, an API key, or a free model on your own computer.">
 <link rel="canonical" href="https://markos.priberry.com/">
 <meta property="og:title" content="MarkOS: an AI executive team on your own computer">
 <meta property="og:description" content="A morning brief from your Chief of Staff and overnight work by your whole exec team. Open source, local, and nothing sent without your click.">
@@ -90,7 +90,7 @@ footer p{margin:6px 0}
 
 <header class="hero">
   <h1>Your executive team.<br>Running on your computer.</h1>
-  <p class="lede">Every morning, a brief from your Chief of Staff with reports from your CMO, CFO, CPO, CTO, Sales and COO. Write one instruction in any words; it goes to the exec who owns it. Nothing is posted or sent without your click.</p>
+  <p class="lede">Every morning, a brief from your Chief of Staff with reports from your CMO, CFO, CPO, CTO and Sales. Write one instruction in any words; it goes to the exec who owns it. Nothing is posted or sent without your click.</p>
   <div><div class="os" role="tablist" aria-label="Your system"><button type="button" role="tab" data-os="unix" aria-selected="true">Mac</button><button type="button" role="tab" data-os="unix" aria-selected="false">Linux</button><button type="button" role="tab" data-os="win" aria-selected="false">Windows</button></div></div>
   <div class="install"><code id="cmd">curl -fsSL https://markos.priberry.com/install.sh | sh</code><button class="btn" id="copy" type="button">Copy</button></div>
   <p class="sub" style="margin-top:8px">Prefer git? <a href="https://github.com/priberry-data/markos#install">Clone it</a> and run <code>./install.sh</code> or <code>install.ps1</code>. Read the installer first: <a href="/install.sh">install.sh</a> · <a href="/install.ps1">install.ps1</a></p>
@@ -105,7 +105,6 @@ footer p{margin:6px 0}
       <div class="row"><b>CTO</b><div>Two pending migrations and one unfinished feature in the repo; flagged before the launch post goes out.</div></div>
       <div class="row"><b>CFO</b><div>Pricing in your code doesn't match the pricing page. No revenue guessed.</div></div>
       <div class="row"><b>Sales</b><div>Found 6 possible design partners, each with the page it came from. Pitches drafted, not sent.</div></div>
-      <div class="row"><b>COO</b><div>3 things are waiting on you. One decision meeting booked at 11:00 with an agenda.</div></div>
       <div class="ask">Tell the team anything…<span class="btn">Send</span></div>
     </div>
   </div>
@@ -126,12 +125,12 @@ footer p{margin:6px 0}
   <h2>A whole team, each with a job</h2>
   <p class="intro">Each exec works from real sources, carries a playbook from the best operators in its field, and says what isn't happening.</p>
   <div class="grid">
-    <div class="card"><h4>Chief of Staff</h4><p>Ask in plain words. Your Chief of Staff passes it to the person who owns it, asks one question when it's unclear, or tells you no one on the team can do it. It also writes the morning brief.</p></div>
+    <div class="card"><h4>Chief of Staff</h4><p>Ask in plain words. Myra, your Chief of Staff, passes it to the person who owns it, asks one question when it's unclear, and answers how much is stuck, overdue or waiting on you from MarkOS's own records. When no one on the team can do part of it, you get a card for that part with your choices, and the rest of the ask still runs. She also writes the morning brief.</p></div>
     <div class="card"><h4>CMO and marketing team</h4><p>Researches the live web, drafts a strategy you approve, writes content and reviews it before you see it.</p></div>
     <div class="card"><h4>CFO</h4><p>Pricing, unit economics and runway, from your code and the numbers you enter. Never invents revenue.</p></div>
     <div class="card"><h4>CPO and CTO</h4><p>What shipped, what to announce, where marketing over-promises, and repo risks. Repos are read only.</p></div>
     <div class="card"><h4>Sales</h4><p>Design partners and customers, each with a source, and pitches drafted for you to send.</p></div>
-    <div class="card"><h4>COO and your assistant</h4><p>What's due, stuck or waiting on you. Your assistant books a meeting only when something needs you.</p></div>
+    <div class="card"><h4>Customer team</h4><p>Turns customer conversations you paste into bugs, requests and quotes, and drafts check-ins for you to send.</p></div>
   </div>
 </section>
 
@@ -145,7 +144,7 @@ footer p{margin:6px 0}
     <tr><td><span class="check">✓</span>File-reading calls are denied <code>.env*</code>, <code>*.pem</code>, SSH keys and anything in a <code>.ssh</code> folder. Checked against real Claude Code on a Mac; on Windows the rules use Claude Code's documented path form, not yet checked against real Claude Code there.</td><td><code>tests/llm/claude-code.test.ts</code></td></tr>
     <tr><td><span class="check">✓</span>Any other AI gets no tool that touches your computer: text in, text out (a web search, where the AI does one, runs on the provider's servers). MarkOS reads a digest of your code for it, never <code>.env*</code>, keys, links or anything git ignores.</td><td><code>tests/engine/repo-digest.test.ts</code>, <code>tests/llm/openai-compat.test.ts</code>, <code>tests/llm/gemini.test.ts</code>, <code>tests/llm/anthropic.test.ts</code></td></tr>
     <tr><td><span class="check">✓</span>An AI that can't search the web is never asked to pretend: searches go to one that can, or the agent says so.</td><td><code>tests/llm/routing.test.ts</code></td></tr>
-    <tr><td><span class="check">✓</span>Text you paste or drop into the Ask bar is marked. Work built from it runs without your files, web search or private numbers.</td><td><code>tests/company/threads.test.ts</code></td></tr>
+    <tr><td><span class="check">✓</span>Text you paste or drop into the Ask bar is marked, and so is a customer conversation you paste on the Customer team's page. Work built from either runs without your files, web search or private numbers.</td><td><code>tests/company/threads.test.ts</code>, <code>tests/company/taint.test.ts</code></td></tr>
     <tr><td><span class="check">✓</span>The app answers only this computer. Other websites can't change anything.</td><td><code>tests/utils/local-guard.test.ts</code></td></tr>
     <tr><td><span class="check">✓</span>The database gives nothing to a request without the app's own key, and every table has Row Level Security on.</td><td><code>tests/engine/db-access.test.ts</code></td></tr>
     <tr><td><span class="check">✓</span>Nothing public happens on its own: a post goes out only after you approve it, an email to anyone else only when you press Send. The one email that comes by itself is the morning brief to your own confirmed address, if you turn it on.</td><td>The product's rules, in the README</td></tr>
@@ -170,7 +169,7 @@ footer p{margin:6px 0}
     <li>Node 22 or newer.</li>
     <li>An AI, whichever you like. You pick it when MarkOS opens: your Claude plan through Claude Code, an API key (Gemini, OpenRouter, OpenAI, Groq, DeepSeek, Mistral and others), or a free model on your own computer with <a href="https://ollama.com">Ollama</a> or <a href="https://lmstudio.ai">LM Studio</a>. Web search needs Claude Code, OpenRouter, the Anthropic API, or a Gemini key with billing on.</li>
     <li>CI runs MarkOS against a real local model on every change. The hosted APIs need keys, so they're checked against stubs, not live.</li>
-    <li>That's all. Adding meetings to your calendar app works on a Mac only; on Windows and Linux they stay in MarkOS's own calendar.</li>
+    <li>That's all.</li>
     <li>Want it gone? <code>node scripts/markos.mjs uninstall</code> takes MarkOS off your computer and keeps your data; add <code>--dry-run</code> to see the list first.</li>
     <li>MarkOS is new and has been used day to day on a Mac. If a step fails on your machine, <a href="https://github.com/priberry-data/markos/issues">open an issue</a> and we'll fix it.</li>
   </ul>

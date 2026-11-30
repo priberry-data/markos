@@ -2,12 +2,13 @@
 
 import { useId, useState } from 'react'
 import { EXEC_LABELS } from '@/lib/engine/execs/people'
+import { RETIRED_SEAT_KEYS } from '@/lib/engine/schemas'
 import type { Goal } from '@/lib/engine/execs/goals'
 import { cls, send } from './styles'
 import { BusyDot, useSave } from './save'
 
 // Goals: drafted by your Chief of Staff from your docs, confirmed or changed by you.
-// Moved from components/execs/goals-client.tsx; /room's goals strip uses ProposeGoals and ConfirmGoals too.
+// Moved from components/execs/goals-client.tsx.
 
 const STATUS_WORD: Record<string, string> = { proposed: 'Waiting for you to confirm', active: 'Active', achieved: 'Reached', dropped: 'Dropped' }
 
@@ -56,7 +57,7 @@ export function GoalRow({ g, productName }: { g: Goal; productName: string | nul
         <div className="w-40"><label htmlFor={`${id}-due`} className={cls.label}>By</label><input id={`${id}-due`} type="date" className={cls.input} value={v.due} onChange={e => setV({ ...v, due: e.target.value })} /></div>
         <div className="w-40"><label htmlFor={`${id}-owner`} className={cls.label}>Owner</label>
           <select id={`${id}-owner`} className={cls.input} value={v.owner} onChange={e => setV({ ...v, owner: e.target.value })}>
-            <option value="">Nobody yet</option>{Object.entries(EXEC_LABELS).filter(([k]) => k !== 'ea').map(([k, n]) => <option key={k} value={k}>{n}</option>)}
+            <option value="">Nobody yet</option>{Object.entries(EXEC_LABELS).filter(([k]) => !RETIRED_SEAT_KEYS.includes(k)).map(([k, n]) => <option key={k} value={k}>{n}</option>)}
           </select></div>
         {dirty && <button type="button" className={cls.primary} disabled={busy !== null} onClick={() => run('e', () => send(`/api/goals/${g.id}`, 'PATCH', v), 'Saved')}><BusyDot on={busy === 'e'} />Save</button>}
       </div>

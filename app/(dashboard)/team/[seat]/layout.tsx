@@ -1,7 +1,7 @@
 import Link from 'next/link'
-import { notFound } from 'next/navigation'
+import { notFound, redirect } from 'next/navigation'
 import { db } from '@/lib/db'
-import { SEAT_NAMES, isSeat } from '@/lib/ui/seats'
+import { SEAT_NAMES, isSeat, retiredSeatPage } from '@/lib/ui/seats'
 import { hrefFor } from '@/lib/ui/route-map'
 import { seatTabs } from '@/lib/ui/seat-views'
 import { SeatTabs, ProductSwitch } from '@/components/shell/seat-tabs'
@@ -10,6 +10,9 @@ import { SeatTabs, ProductSwitch } from '@/components/shell/seat-tabs'
 // a switch picks which product those views show.
 export default async function SeatLayout({ children, params }: { children: React.ReactNode; params: Promise<{ seat: string }> }) {
   const { seat } = await params
+  // A retired seat's page goes to the seat that took over (3b-4: Myra's calendar seat → the Chief of Staff).
+  const moved = retiredSeatPage(seat)
+  if (moved) redirect(moved)
   if (!isSeat(seat)) notFound()
   const supabase = db()
   const [{ data: profile }, { data: products }] = await Promise.all([

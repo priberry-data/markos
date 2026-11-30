@@ -5,7 +5,7 @@ import { CustomerDraftSchema, CustomerSynthesisSchema, type CustomerSynthesis } 
 import { applyModelSettings, publicContext, workContext } from './context'
 import { systemFor } from './roster'
 import { createTasks } from './tasks'
-import { post } from './team-room'
+import { recordNote } from '@/lib/company/events'
 import { nowIso, nowMs } from '@/lib/utils/clock'
 
 // The Customer team. It only ever talks to people the founder added, only
@@ -56,8 +56,9 @@ export async function synthesiseNote(productId: string, content: string, custome
     synthesis.for_marketing.length && { exec: 'cmo' as const, task: `Use these customer words in messaging (ask permission before quoting by name): ${synthesis.for_marketing.join('; ')}` },
   ].filter(Boolean) as Array<{ exec: 'cpo' | 'cto' | 'cmo'; task: string }>
   const ids = await createTasks(work.map(w => ({ ...w, productId, origin: 'cx', tainted: true, why: 'From a customer conversation' })))
-  await post({ speaker: 'cx', kind: 'report', productId, tainted: true, content: `New customer conversation: ${synthesis.summary}${synthesis.quotes[0] ? `\n“${synthesis.quotes[0]}”` : ''}` })
-  await Promise.all(work.map((w, i) => post({ speaker: 'cx', kind: 'handoff', to: [w.exec], productId, taskId: ids[i], tainted: true, content: w.task })))
+  // Marked notes: the event log keeps the placeholder only, never the customer's words.
+  await recordNote({ seat: 'cx', about: 'report', tainted: true, taintKind: 'customer', text: `New customer conversation: ${synthesis.summary}` })
+  await Promise.all(work.map((w, i) => recordNote({ seat: 'cx', about: 'handoff', seats: [w.exec], taskId: ids[i], tainted: true, taintKind: 'customer', text: w.task })))
 
   if (customerId && synthesis.follow_up) {
     await supabase.from('customers').update({

@@ -96,7 +96,7 @@ export default async function ContentPage({ params, searchParams }: { params: Pr
 
           {(pieces ?? []).length === 0 ? (
             <Empty icon={FileText} title={status === 'draft' ? 'Nothing waiting for review' : 'Nothing here'}>
-              {byStatus('all') === 0 ? 'NOVA writes your calendar once the strategy is approved.' : 'Try another filter.'}
+              {byStatus('all') === 0 ? 'NOVA writes your content calendar once the strategy is approved.' : 'Try another filter.'}
             </Empty>
           ) : (
             <div className="space-y-8">

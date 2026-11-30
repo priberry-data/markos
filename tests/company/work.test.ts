@@ -111,15 +111,11 @@ describe('the transition table', () => {
     expect(ok.status).toBe(200)
     expect(['queued', 'running', 'in_review', 'done']).toContain(await status(cant))
 
+    // 3b-5: the COO's seat is retired by the migration itself.
     const coo = await taskIn('cannot_do', { exec: 'coo', product_id: productId })
-    await sql`update seats set status = 'retired' where key = 'coo'`
-    try {
-      const res = await taskAction(new Request('http://localhost/x', { method: 'POST', body: JSON.stringify({ action: 'retry' }) }) as never, { params: Promise.resolve({ id: coo }) })
-      expect(res.status).toBe(400)
-      expect(await status(coo)).toBe('cannot_do')
-    } finally {
-      await sql`update seats set status = 'active' where key = 'coo'`
-    }
+    const res = await taskAction(new Request('http://localhost/x', { method: 'POST', body: JSON.stringify({ action: 'retry' }) }) as never, { params: Promise.resolve({ id: coo }) })
+    expect(res.status).toBe(400)
+    expect(await status(coo)).toBe('cannot_do')
   })
 })
 

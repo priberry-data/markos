@@ -17,6 +17,8 @@ export interface StatusInput {
   /** The latest night that ended, with the calls made while it ran. */
   last: {
     status: string; log: LogEntry[] | null; paused_reason?: string | null; calls: CallRow[]
+    /** The calls are its call events (exact), not llm_calls rows by time window (≈). */
+    exact?: boolean
     /** schedule or manual (Run now); with started_at, picks "Last night", "Thursday’s shift"… */
     trigger?: string; started_at?: string | null
   } | null
@@ -66,7 +68,7 @@ export function statusLine(v: StatusInput): StatusLine {
   const parts = [`${shiftLabel(v.last, v.now, v.tz)}: ${done} done`, `${failed} couldn’t`]
   if (v.last.status === 'failed' || (v.last.status === 'partial' && v.last.paused_reason)) parts.push('stopped early')
   if (v.last.status === 'cancelled') parts.push('stopped before it finished')
-  parts.push(callsLabel(v.last.calls.length))
+  parts.push(callsLabel(v.last.calls.length, v.last.exact === true))
   const cost = costLabel(v.last.calls)
   if (cost) parts.push(cost)
   parts.push(next)
@@ -105,7 +107,7 @@ export async function todayView(): Promise<TodayView> {
     greeting: greetingAt(now().getHours(), (profile?.name as string | null)?.split(' ')[0] || null),
     status: statusLine({
       running: runningStep ? { step: runningStep } : null,
-      last: last && lastDetail ? { status: last.status, log: last.log, paused_reason: last.paused_reason, calls: lastDetail.calls, trigger: last.trigger, started_at: last.started_at } : null,
+      last: last && lastDetail ? { status: last.status, log: last.log, paused_reason: last.paused_reason, calls: lastDetail.calls, exact: lastDetail.exact, trigger: last.trigger, started_at: last.started_at } : null,
       schedule,
       now: nowMs(),
       tz: localZone(),

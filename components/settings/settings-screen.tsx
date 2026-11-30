@@ -14,7 +14,6 @@ import { Privacy } from './privacy'
 import { SeatModels } from './seat-models'
 import { SpendCaps } from './spend-caps'
 import { State } from './state'
-import { WorkingDay } from './working-day'
 import { You } from './you'
 import { cls } from './styles'
 
@@ -158,7 +157,7 @@ export function SettingsScreen({ view, tz }: { view: SettingsView; tz: string })
       <section id="advanced" aria-labelledby="advanced-heading" className={cls.section}>
         {/* The heading sits outside <summary>, where some screen readers drop its heading role. */}
         <h2 id="advanced-heading" className={cls.h2}>{LABEL.advanced}</h2>
-        <p className="text-mk-body">Which AI each seat uses, house rules, your working day, you, and how MarkOS looks.</p>
+        <p className="text-mk-body">Which AI each seat uses, house rules, you, and how MarkOS looks.</p>
         <details className="group">
           <summary className="inline-block cursor-pointer list-none rounded-lg text-sm font-medium text-mk-accent-soft focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-mk-accent">
             <span className="group-open:hidden">Show advanced settings</span>
@@ -177,11 +176,6 @@ export function SettingsScreen({ view, tz }: { view: SettingsView; tz: string })
                 <HouseRules product={adv.rulesFor} rules={adv.rules} />
               </div>
             )}
-            <div className="space-y-2">
-              <h3 className="font-medium text-mk-text">Your working day</h3>
-              <p className={cls.note}>Myra books meetings only inside these times. The rest is focus time.</p>
-              <WorkingDay {...adv.workingDay} />
-            </div>
             <div className="space-y-2">
               <h3 className="font-medium text-mk-text">You</h3>
               <You {...adv.you} />

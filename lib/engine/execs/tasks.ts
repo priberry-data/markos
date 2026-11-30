@@ -5,19 +5,19 @@ import { startJob } from '@/lib/utils/jobs'
 import { describeFailure } from '../orchestrator'
 import { findPlaceholder, verifySources } from '../sources'
 import { recordSources } from '../store'
-import { TaskResultSchema, type ExecKey, type TaskResult } from '../schemas'
+import { RETIRED_SEAT_KEYS, RETIRED_SEAT_TEXT, TaskResultSchema, type ExecKey, type TaskResult } from '../schemas'
 import { applyModelSettings, publicContext, workContext } from './context'
 import { execFacts } from './exec-facts'
 import { repoDigestBlock } from './repo-digest'
 import { analyse, renderAnalytics } from './analytics'
 import { EXECS, systemFor } from './roster'
-import { post } from './team-room'
 import { readPathsSafe } from '@/lib/company/read-paths'
 import { CapReached, spendScope, withItem, withSpend } from '@/lib/company/call'
 import { nowIso, nowMs } from '@/lib/utils/clock'
 import { OPEN_STATUSES, SupersededError, WIP_LIMIT, canDelegate, closeSeatRun, finishItem, openLoad, reviewItem, setStatus, startItem } from '@/lib/company/work'
 import { recordGap } from '@/lib/company/gaps'
 import type { TaintKind } from '@/lib/company/marks'
+import { recordNote } from '@/lib/company/events'
 
 export { WIP_LIMIT, openLoad }
 
@@ -83,8 +83,8 @@ function markedRow(r: { tainted?: boolean; origin?: string; directiveId?: string
  * Founder authority comes only from the founder's own click: a directive they
  * typed (the directive row is the record of it). An agent can't stamp a task
  * 'founder', and there is no default. Without this, a model that says "the
- * founder agreed" in the team room would get the founder's powers: hand-offs,
- * booking meetings, skipping the work-in-progress limit.
+ * founder agreed" would get the founder's powers: hand-offs and skipping the
+ * work-in-progress limit.
  */
 export function originOf(r: { origin?: string; directiveId?: string | null }): string {
   if (r.directiveId) return r.origin ?? 'founder'
@@ -114,17 +114,19 @@ export async function queueHandoffs(
   const parent = from.parent ?? null
   if (parent?.tainted) {
     const reason = parent.taint_kind === 'pasted' ? 'from pasted text' : 'from a customer’s words'
-    return { ids: [], refused: handoffs.map(h => ({ to: h.to, task: h.task, reason })) }
+    const all = handoffs.map(h => ({ to: h.to, task: h.task, reason }))
+    await noteRefused(all, from, parent)
+    return { ids: [], refused: all }
   }
   const { data: open } = await db().from('tasks').select('exec, task, product_id').in('status', [...OPEN_STATUSES])
   const key = (exec: string, product: string | null, task: string) => `${exec}|${product ?? ''}|${task.trim().toLowerCase()}`
   const existing = new Set((open ?? []).map(t => key(t.exec as string, t.product_id as string | null, t.task as string)))
-  // Myra books meetings and nothing else: other work handed to her stays with the sender.
-  const routed = handoffs.map(h => (h.to === 'ea' && !isMeetingRequest(h.task) ? { ...h, to: from.from } : h))
   const load = await openLoad()
-  const fresh: typeof routed = []
-  for (const h of routed) {
+  const fresh: typeof handoffs = []
+  for (const h of handoffs) {
     if (h.to === from.from) continue
+    // A retired seat (Myra's calendar seat, 3b-4) takes no new work.
+    if (RETIRED_SEAT_KEYS.includes(h.to)) { refused.push({ to: h.to, task: h.task, reason: 'that seat was retired' }); continue }
     if (existing.has(key(h.to, from.productId, h.task))) { refused.push({ to: h.to, task: h.task, reason: 'already open' }); continue }
     // A teammate already at the limit doesn't get more; finish before starting.
     const n = load.get(h.to) ?? 0
@@ -138,10 +140,19 @@ export async function queueHandoffs(
     parentId: parent?.id ?? null, rootId: parent ? parent.root_id ?? parent.id : null,
     tainted: parent?.tainted ?? false, taintKind: parent?.taint_kind ?? null, web: parent?.web ?? false,
   })))
-  await Promise.all(fresh.map((h, i) => post({
-    speaker: from.from, kind: 'handoff', to: [h.to], content: `${h.task} — ${h.why}`, productId: from.productId, taskId: ids[i],
+  await Promise.all(fresh.map((h, i) => recordNote({
+    seat: from.from, about: 'handoff', seats: [h.to], text: `${h.task} — ${h.why}`, taskId: ids[i], nightId: from.nightId,
   })))
+  await noteRefused(refused, from, parent)
   return { ids, refused }
+}
+
+/** Each refused hand-off is a note on the event log; text from marked work is stored as a placeholder. */
+async function noteRefused(refused: RefusedHandoff[], from: { from: ExecKey; nightId: string | null }, parent: HandoffParent | null): Promise<void> {
+  await Promise.all(refused.map(r => recordNote({
+    seat: from.from, about: 'refused', seats: [r.to], text: r.task, taskId: parent?.id ?? null, nightId: from.nightId,
+    tainted: !!parent?.tainted, taintKind: parent?.taint_kind ?? null, extra: { reason: r.reason },
+  })))
 }
 
 /** The refused hand-offs in plain words, for the parent's outcome. */
@@ -170,15 +181,10 @@ export async function queueOwnMoves(
   const ids = await createTasks(fresh.map(m => ({
     exec, productId: ctx.productId, task: m.task!, why: m.why_now, origin: exec, nightId: ctx.nightId,
   })))
-  await Promise.all(fresh.map((m, i) => post({
-    speaker: exec, kind: 'move', content: `I'm taking this on: ${m.task} (why now: ${m.why_now})`, productId: ctx.productId, taskId: ids[i],
+  await Promise.all(fresh.map((m, i) => recordNote({
+    seat: exec, about: 'move', text: `Taking this on: ${m.task} (why now: ${m.why_now})`, taskId: ids[i], nightId: ctx.nightId,
   })))
   return ids
-}
-
-/** Is this something Myra should act on — a meeting, call or time with the founder? */
-export function isMeetingRequest(text: string): boolean {
-  return /\b(meet|meeting|call|calendar|schedule|book (?:time|a)|set up time|sync|1:1|one[- ]on[- ]one|catch up|baithak|milna)\b/i.test(text)
 }
 
 /** Start a task in the background now (the app is open). */
@@ -212,14 +218,14 @@ export async function executeTask(id: string, signal?: AbortSignal, opts: { budg
       if (c.reason === 'write_code' || c.reason === 'needs_access') {
         await recordGap({ directiveId: await directiveOf(task), taskId: id, capability: c.reason === 'write_code' ? 'write_code' : 'other_access', why: c.detail, tainted: !!task.tainted })
       }
-      await post({ speaker: task.exec, kind: 'failed', taskId: id, productId: task.product_id, tainted: !!task.tainted, content: `Couldn’t do “${task.task}”: ${c.detail}` })
+      await recordNote({ seat: task.exec, about: 'failed', taskId: id, tainted: !!task.tainted, text: `Couldn’t do “${task.task}”: ${c.detail}` })
       return
     }
     if (final !== 'done') return
-    await post({
-      speaker: task.exec, kind: 'done', taskId: id, productId: task.product_id, tainted: !!task.tainted,
-      to: task.origin && task.origin !== 'founder' && task.origin !== task.exec && EXECS[task.origin as ExecKey] ? [task.origin] : [],
-      content: `Done — ${task.task}\n${out.result.summary}`,
+    await recordNote({
+      seat: task.exec, about: 'done', taskId: id, tainted: !!task.tainted,
+      seats: task.origin && task.origin !== 'founder' && task.origin !== task.exec && EXECS[task.origin as ExecKey] ? [task.origin] : [],
+      text: out.result.summary,
     })
     // D18: the first question an untainted root you asked for left open waits for you in Needs
     // you (at most one per ask). Never from marked work, a hand-off or a code-written line.
@@ -249,7 +255,7 @@ export async function executeTask(id: string, signal?: AbortSignal, opts: { budg
     }
     await closeSeatRun(runId, signal?.aborted ? 'cancelled' : 'failed', message)
     if (!paused && !signal?.aborted) {
-      await post({ speaker: task.exec, kind: 'failed', taskId: id, productId: task.product_id, tainted: !!task.tainted, content: `Couldn’t finish “${task.task}”: ${message}` })
+      await recordNote({ seat: task.exec, about: 'failed', taskId: id, tainted: !!task.tainted, text: `Couldn’t finish “${task.task}”: ${message}` })
     }
     // Let the night shift see a usage-limit stop and pause, rather than burn through the queue.
     throw err
@@ -278,13 +284,18 @@ async function directiveOf(task: TaskRow): Promise<string | null> {
 /** `questions`: open questions the model itself wrote (never code-written lines, never a Data task's caveats). */
 interface DoneWork { result: TaskResult; sources: Source[]; web?: boolean; outcome?: string | null; questions?: string[] }
 
-/** Said on a marked meeting request: Myra books nothing from outside text. */
-export const TAINTED_MEETING = 'This came from pasted or customer text, so Myra won’t book from it. Rewrite it in your words to book the meeting.'
-
 /** Said on a marked Data task, which runs without the product's database. */
 export const TAINTED_DATA_NOTE = 'This came from pasted or customer text, so it ran without your database. Rewrite it in your words to run the queries.'
 
 async function doTask(task: TaskRow, signal: AbortSignal | undefined, hooks: { review: () => Promise<void> }): Promise<DoneWork> {
+  // A retired seat (Myra's calendar seat, 3b-4) can't do work: no AI call, Couldn't do it.
+  if (RETIRED_SEAT_KEYS.includes(task.exec) || !EXECS[task.exec]) {
+    await hooks.review()
+    return {
+      result: { summary: '', deliverable: '', findings: [], content_drafts: [], pipeline_adds: [], numbers_needed: [], handoffs: [], open_questions: [], cannot_do: { reason: 'other', detail: RETIRED_SEAT_TEXT } },
+      sources: [],
+    }
+  }
   await applyModelSettings()
   // A task built from outside text (a customer's words, text the founder pasted) gets no files,
   // no web search, no private context and no database: decided first, before any branch below.
@@ -306,39 +317,6 @@ async function doTask(task: TaskRow, signal: AbortSignal | undefined, hooks: { r
     }
   }
 
-  // The Executive Assistant's work is the calendar: a task for it is a meeting to book.
-  if (task.exec === 'ea') {
-    // Never from outside text: a pasted or customer's words don't put anything on the calendar.
-    if (tainted) {
-      await hooks.review()
-      return {
-        result: { summary: '', deliverable: '', findings: [], content_drafts: [], pipeline_adds: [], numbers_needed: [], handoffs: [], open_questions: [], cannot_do: { reason: 'policy', detail: TAINTED_MEETING } },
-        sources: [],
-      }
-    }
-    if (!isMeetingRequest(task.task)) {
-      throw new Error('Myra only books meetings. This looks like other work — give it to the exec who owns it.')
-    }
-    const { addToUpcomingDecisionMeeting, bookFromRequest } = await import('./office')
-    // Only the founder books extra meetings; a teammate's request joins the next decision meeting.
-    if (task.origin !== 'founder') {
-      const joined = await addToUpcomingDecisionMeeting(task.task, task.origin)
-      if (joined) {
-        const summary = `Added to “${joined.title}” on ${new Date(joined.at).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })} instead of booking another meeting.`
-        await hooks.review()
-        return { result: { summary, deliverable: summary, findings: [], content_drafts: [], pipeline_adds: [], numbers_needed: [], handoffs: [], open_questions: [], cannot_do: null }, sources: [] }
-      }
-    }
-    const booked = await bookFromRequest(task.task, signal)
-    const summary = booked
-      ? `Booked for ${booked.scheduledAt.toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}. It's on your calendar.`
-      : 'No free slot in your meeting windows over the next two weeks — widen them in Settings, or I can put it in the brief instead.'
-    await hooks.review()
-    return {
-      result: { summary, deliverable: summary, findings: [], content_drafts: [], pipeline_adds: [], numbers_needed: [], handoffs: [], open_questions: [], cannot_do: null },
-      sources: [],
-    }
-  }
   const profile = EXECS[task.exec]
   // Marked work: one call with public product facts. The founder can rewrite it in their own
   // words to give it the full team.
@@ -447,7 +425,7 @@ content_drafts only if the task asks for posts or emails; pipeline_adds only for
     // The one-hop rule: only an untainted root the founder asked for hands work on.
     handoffs: canDelegate(task) ? verified.handoffs.slice(0, 3) : [],
     // Nothing silent: a search that was meant to run and couldn't is said where the founder reads
-    // (the task, the team room and the morning brief all show the summary), and kept on the record.
+    // (the task, What happened and the morning brief all show the summary), and kept on the record.
     summary: searchFailed ? `${verified.summary} (Done without a web search, which couldn’t run: ${searchFailed})` : verified.summary,
     open_questions: searchFailed
       ? [...verified.open_questions, `Done without a web search, which couldn’t run: ${searchFailed}`]

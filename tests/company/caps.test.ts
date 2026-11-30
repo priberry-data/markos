@@ -206,7 +206,7 @@ describe('a night task', () => {
     expect(err).toBeInstanceOf(CapReached)
     const { data } = await db().from('tasks').select('status').eq('id', id).single()
     expect(data!.status).toBe('queued')
-    const { count } = await db().from('team_messages').select('id', { count: 'exact', head: true }).eq('task_id', id).eq('kind', 'failed')
+    const { count } = await db().from('run_events').select('id', { count: 'exact', head: true }).eq('task_id', id).eq('kind', 'note').eq('data->>about', 'failed')
     expect(count).toBe(0)
     await db().from('tasks').delete().eq('id', id)
   })

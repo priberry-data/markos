@@ -3,9 +3,11 @@ import path from 'node:path'
 import postgres from 'postgres'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { db } from '@/lib/db'
-import { EXEC_KEYS } from '@/lib/engine/schemas'
+import { EXEC_KEYS, RETIRED_SEAT_KEYS } from '@/lib/engine/schemas'
 import { SEATS } from '@/lib/engine/execs/team-status'
-import { SEAT_NAMES } from '@/lib/ui/seats'
+import { RETIRED_SEATS, SEAT_NAMES } from '@/lib/ui/seats'
+import { PEOPLE } from '@/lib/engine/execs/people'
+import { decide } from '@/lib/company/router'
 import { AGENT_KEYS, DEFAULT_KEY, modelFor, setModelOverrides } from '@/lib/llm/models'
 import { applyModelSettings } from '@/lib/engine/execs/context'
 import { loadSettings } from '@/lib/engine/orchestrator'
@@ -48,7 +50,86 @@ describe('the seed', () => {
   it('task seats are the active execs: never the Chief of Staff', async () => {
     const keys = (await taskSeats()).map(s => s.key)
     expect(keys).not.toContain('chief_of_staff')
-    expect(keys.sort()).toEqual([...EXEC_KEYS].sort())
+    // Never a retired seat either (3b-4: Myra's calendar seat).
+    expect(keys.sort()).toEqual(EXEC_KEYS.filter(k => !RETIRED_SEAT_KEYS.includes(k)).sort())
+    expect(keys).not.toContain('ea')
+  })
+
+  it('no active coo or ea, and the router never sends work to them: a part naming either asks who should take it (3b-5)', async () => {
+    const seats = await listSeats()
+    for (const k of ['coo', 'ea']) expect(seats.find(s => s.key === k)!.status, k).toBe('retired')
+    const taskSeatKeys = (await taskSeats()).map(s => s.key)
+    for (const k of ['coo', 'ea']) {
+      expect(taskSeatKeys).not.toContain(k)
+      const out = {
+        kind: 'route' as const, understanding: 'TEST', record_question: false, clarify: null, unowned: null,
+        parts: [{ seat: k, product: null, task: `TEST: seats work for ${k}`, why: 'x', priority: 'normal' as const, due: null, tier: 'standard' as const, checks: ['It is done'], needs: [] }],
+      }
+      const r = decide(out, { tainted: false, reg: toRegistry(seats), taskSeatKeys })
+      expect(r.kind, k).toBe('clarify')
+      expect(r.parts.map(p => p.seat), k).not.toContain(k)
+    }
+  })
+
+  it('the COO\'s record questions are the Chief of Staff\'s; its other phrases stay with the retired seat (3b-5)', async () => {
+    const seats = await listSeats()
+    const cos = seats.find(s => s.key === 'chief_of_staff')!
+    const coo = seats.find(s => s.key === 'coo')!
+    for (const p of ['what is stuck or overdue', 'what is waiting on the founder', 'deadlines']) {
+      expect(cos.owns.filter(o => o === p), p).toHaveLength(1)
+      expect(coo.owns, p).not.toContain(p)
+    }
+    expect(seats.find(s => s.key === 'cx')!.reports_to).toBe('chief_of_staff')
+    expect(ownerOf(toRegistry(seats), 'deadlines')).toBe('chief_of_staff')
+  })
+
+  it('the three lists of retired seats agree: the code\'s keys, the seat pages, and the table (names too)', async () => {
+    const rows = (await listSeats()).filter(s => s.status === 'retired')
+    const keys = [...RETIRED_SEAT_KEYS].sort()
+    expect(rows.map(s => s.key).sort()).toEqual(keys)
+    expect(Object.keys(RETIRED_SEATS).sort()).toEqual(keys)
+    for (const r of rows) {
+      expect(RETIRED_SEATS[r.key].name, r.key).toBe(r.name)
+      expect(PEOPLE[r.key as keyof typeof PEOPLE]?.name, r.key).toBe(r.name)
+      expect(EXEC_KEYS as readonly string[], r.key).not.toContain(r.key)
+      expect(SEATS as readonly string[], r.key).not.toContain(r.key)
+    }
+  })
+
+  it('the retirement closes open work for ea and coo only, with a status event; moves their goals to the Chief of Staff; cancels scheduled AI meetings (3b review)', async () => {
+    const [coo] = await sql`insert into tasks (exec, task, origin, status) values ('coo', 'TEST: seats retire coo', 'night', 'queued') returning id`
+    const [plat] = await sql`insert into tasks (exec, task, origin, status) values ('platform', 'TEST: seats retire platform', 'night', 'waiting') returning id`
+    const [goal] = await sql`insert into goals (title, owner) values ('TEST: seats goal', 'coo') returning id`
+    const [meeting] = await sql`insert into meetings (title, scheduled_at, status) values ('TEST: seats meeting', now() + interval '1 day', 'scheduled') returning id`
+    // A seat someone sets to retired later is not one of the two this step retired.
+    await sql`update seats set status = 'retired' where key = 'platform'`
+    try {
+      await ensureSeats()
+      const [a] = await sql`select status, error_message from tasks where id = ${coo.id}`
+      expect(a).toEqual({ status: 'cannot_do', error_message: 'This seat was retired' })
+      const [b] = await sql`select status from tasks where id = ${plat.id}`
+      expect(b.status).toBe('waiting')
+      const ev = await sql`select seat, data from run_events where kind = 'status' and task_id = ${coo.id}`
+      expect(ev.map(e => [e.seat, e.data.to, e.data.from])).toEqual([['coo', 'cannot_do', 'queued']])
+      expect((await sql`select owner from goals where id = ${goal.id}`)[0].owner).toBe('chief_of_staff')
+      expect((await sql`select status from meetings where id = ${meeting.id}`)[0].status).toBe('cancelled')
+    } finally {
+      await sql`update seats set status = 'active' where key = 'platform'`
+      await sql`delete from run_events where task_id in ${sql([coo.id, plat.id])}`
+      await sql`delete from tasks where id in ${sql([coo.id, plat.id])}`
+      await sql`delete from goals where id = ${goal.id}`
+      await sql`delete from meetings where id = ${meeting.id}`
+    }
+  })
+
+  it('every function the 3b steps added is granted to service_role, and none to the browser roles', async () => {
+    const fns = ['markos_retire_seats', 'markos_gap_question', 'markos_gap_card', 'markos_ensure_gap_cards', 'markos_waiting_decisions', 'markos_calls_by_seat', 'markos_ensure_seats', 'markos_restore_backfills']
+    for (const f of fns) {
+      const rows = await sql`select has_function_privilege('service_role', p.oid, 'execute') as svc, has_function_privilege('anon', p.oid, 'execute') as anon
+        from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = ${f}`
+      expect(rows.length, f).toBeGreaterThan(0)
+      for (const r of rows) { expect(r.svc, f).toBe(true); expect(r.anon, f).toBe(false) }
+    }
   })
 
   it('markos_ensure_seats twice leaves 12 rows and changes nothing', async () => {

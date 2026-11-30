@@ -55,7 +55,7 @@ export function TeamScreen({ view }: { view: TeamView }) {
           </details>
         )}
         <p className="px-1 text-sm text-mk-body">
-          What each seat does, the playbooks they follow, the team room and your calendar are under{' '}
+          What each seat does and the playbooks they follow are under{' '}
           <Link href={hrefFor('teamMore')} className={linkCls}>More</Link>.
         </p>
       </section>

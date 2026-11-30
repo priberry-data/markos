@@ -2,7 +2,7 @@ import { notFound } from 'next/navigation'
 import { HeartHandshake } from 'lucide-react'
 import { db } from '@/lib/db'
 import { Card, PageHeader, SectionTitle, tone } from '@/components/engine/ui'
-import { AddCustomers, ConversationBox, CustomerCard, type CustomerView } from '@/components/execs/office-client'
+import { AddCustomers, ConversationBox, CustomerCard, type CustomerView } from '@/components/execs/customers-client'
 import { getActiveProduct } from '@/lib/products/active'
 import type { CustomerSynthesis } from '@/lib/engine/schemas'
 

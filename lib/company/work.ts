@@ -79,9 +79,14 @@ export async function setStatus(id: string, from: ItemStatus | readonly ItemStat
   if (opts.by === 'founder_done' && !opts.founderOnly) throw new TransitionError('Only the founder ticks off their own to-do.')
   let q = db().from('tasks').update({ ...(opts.patch ?? {}), status: to }).eq('id', id).in('status', froms)
   if (opts.by === 'founder_done') q = q.eq('exec', 'founder')
-  const { data, error } = await q.select('id')
+  const { data, error } = await q.select('id, exec, directive_id, night_id')
   if (error) throw new Error(`Could not move the task: ${error.message}`)
-  return (data ?? []).length > 0
+  const row = (data ?? [])[0] as { exec: string; directive_id: string | null; night_id: string | null } | undefined
+  if (!row) return false
+  // What happened records every move (codes only: no task text).
+  const { recordEvent } = await import('./events')
+  await recordEvent({ kind: 'status', seat: row.exec, taskId: id, directiveId: row.directive_id, nightId: row.night_id, data: { to, by: opts.by, from: froms.length === 1 ? froms[0] : null } })
+  return true
 }
 
 // ── seat runs ─────────────────────────────────────────────────────────────────────────────────
@@ -230,6 +235,21 @@ export async function wipFull(exec: string): Promise<boolean> {
  */
 export function canDelegate(task: { origin: string; tainted?: boolean | null; parent_id?: string | null }): boolean {
   return task.origin === 'founder' && !task.tainted && !task.parent_id
+}
+
+/**
+ * A to-do of the founder's own (exec 'founder': never run by an agent), from a gap card the
+ * founder answered "I'll own it" or "I'll do it myself". It carries the founder's authority only
+ * through the gap's ask; with the ask gone it is origin 'gap' (tasks_founder_needs_directive
+ * refuses 'founder' with no directive). Queued, so it shows in Needs you until Done.
+ */
+export async function addFounderTodo(t: { directiveId: string | null; productId: string | null; task: string; why: string }): Promise<string> {
+  const { data, error } = await db().from('tasks').insert({
+    exec: 'founder', product_id: t.productId, task: t.task.slice(0, 500), why: t.why.slice(0, 500),
+    directive_id: t.directiveId, origin: t.directiveId ? 'founder' : 'gap',
+  }).select('id').single()
+  if (error) throw new Error(`Could not add your to-do: ${error.message}`)
+  return data.id as string
 }
 
 /** Not now on a founder's to-do: hidden from Needs you until `until`. */

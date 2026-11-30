@@ -47,7 +47,6 @@ const VIEW: SettingsView = {
     models: [{ value: 'claude-code:sonnet', label: 'Sonnet (Claude Code)' }, { value: 'claude-code:opus', label: 'Opus (Claude Code)' }],
     rulesFor: { id: 'p1', name: 'Acme' },
     rules: [{ id: 'r1', rule: 'Never mention pricing', origin: 'manual' }],
-    workingDay: { workStart: '10:00', workEnd: '19:00', meetingWindows: '11:00-13:00', maxMeetings: 3 },
     you: { name: 'Sam', role: 'Founder', company: 'Acme', replyTo: 'sam@acme.example' },
   },
 }
@@ -74,12 +73,12 @@ describe('Settings sections', () => {
     expect(redirectFor('/settings')).toBeNull()
   })
 
-  it('folds Advanced away: models, house rules, working day, you and appearance sit inside <details>', () => {
+  it('folds Advanced away: models, house rules, you and appearance sit inside <details>', () => {
     const html = render()
     const open = html.indexOf('<details', html.indexOf('<section id="advanced"'))
     const close = html.indexOf('</details>', open)
     expect(open).toBeGreaterThan(0)
-    for (const t of ['A model per seat', 'House rules for Acme', 'Your working day', '>You<', 'Appearance', 'Match this computer']) {
+    for (const t of ['A model per seat', 'House rules for Acme', '>You<', 'Appearance', 'Match this computer']) {
       const i = html.indexOf(t)
       expect(i, t).toBeGreaterThan(open)
       expect(i, t).toBeLessThan(close)

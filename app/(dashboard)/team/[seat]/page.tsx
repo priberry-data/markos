@@ -1,5 +1,5 @@
 import Link from 'next/link'
-import { notFound } from 'next/navigation'
+import { notFound, redirect } from 'next/navigation'
 import { db } from '@/lib/db'
 import { OPEN_STATUSES } from '@/lib/company/words'
 import { AutoRefresh } from '@/components/execs/brief-client'
@@ -10,7 +10,7 @@ import { SeatWord } from '@/components/team/seat-word'
 import { CAPABILITIES, ROLES } from '@/lib/engine/execs/roles'
 import type { ExecReport, TaskResult } from '@/lib/engine/schemas'
 import { hrefFor } from '@/lib/ui/route-map'
-import { SEAT_NAMES, askExecFor, isSeat, plainRole } from '@/lib/ui/seats'
+import { SEAT_NAMES, askExecFor, isSeat, plainRole, retiredSeatPage } from '@/lib/ui/seats'
 import { teamView, todayCallsLabel } from '@/lib/ui/team'
 
 export const dynamic = 'force-dynamic'
@@ -23,12 +23,14 @@ const linkCls = 'rounded font-medium text-mk-accent-soft underline-offset-4 hove
 
 export default async function DeskPage({ params }: { params: Promise<{ seat: string }> }) {
   const { seat } = await params
+  const moved = retiredSeatPage(seat)
+  if (moved) redirect(moved)
   if (!isSeat(seat)) notFound()
   const supabase = db()
   const role = ROLES.find(r => r.key === seat)!
   const caps = CAPABILITIES[seat]
   const names = SEAT_NAMES[seat]
-  const leads = seat === 'cmo' ? 'CMO' : seat === 'cto' ? 'CTO' : seat === 'coo' ? 'COO' : null
+  const leads = seat === 'cmo' ? 'CMO' : seat === 'cto' ? 'CTO' : seat === 'chief_of_staff' ? 'Chief of Staff' : null
   const team = leads ? ROLES.filter(r => (r.group === 'teams' || r.group === 'marketing') && r.reportsTo === leads) : []
   const [{ data: products }, { data: open }, { data: done }, { data: reports }, view] = await Promise.all([
     supabase.from('products').select('id, name'),

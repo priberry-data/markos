@@ -2,7 +2,7 @@ import { notFound } from 'next/navigation'
 import { Bug } from 'lucide-react'
 import { db } from '@/lib/db'
 import { Card, PageHeader, Pill, SectionTitle, tone } from '@/components/engine/ui'
-import { IssueStatus } from '@/components/execs/office-client'
+import { IssueStatus } from '@/components/execs/customers-client'
 import { getActiveProduct } from '@/lib/products/active'
 
 export const dynamic = 'force-dynamic'

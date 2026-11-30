@@ -34,12 +34,15 @@ export function agentsFor(seat: SeatKey): string[] {
   return [seat, ...AGENT_KEYS.filter(a => a !== seat && seatForAgent(a) === seat)]
 }
 
-/** Calls per seat, from llm_calls `agent` values. Unattributed calls are left out. */
-export function callsBySeat(agents: string[]): Partial<Record<SeatKey, number>> {
+/**
+ * Calls per seat (3b-3): a call made in a seat run counts toward that run's seat; one with no
+ * seat run, toward its agent's seat (seatForAgent). Unattributed calls are left out.
+ */
+export function callsBySeat(rows: Array<{ seat: string | null; agent: string; n?: number }>): Partial<Record<SeatKey, number>> {
   const out: Partial<Record<SeatKey, number>> = {}
-  for (const a of agents) {
-    const s = seatForAgent(a)
-    if (s) out[s] = (out[s] ?? 0) + 1
+  for (const r of rows) {
+    const s = isSeat(r.seat) ? r.seat : seatForAgent(r.agent)
+    if (s) out[s] = (out[s] ?? 0) + (r.n ?? 1)
   }
   return out
 }
@@ -167,16 +170,11 @@ export function rosterFrom(input: RosterInput): TeamView {
 
 const DAY = 24 * 60 * 60 * 1000
 
-/** Exact call counts per seat since `since` (head counts, so no row limit applies). */
+/** Exact call counts per seat since `since`: grouped in the database (markos_calls_by_seat), so no row limit applies. */
 async function countCalls(since: string, until: string): Promise<Partial<Record<SeatKey, number>>> {
-  const supabase = db()
-  const counts = await Promise.all(SEATS.map(async seat => {
-    const { count, error } = await supabase.from('llm_calls').select('id', { count: 'exact', head: true })
-      .in('agent', agentsFor(seat)).gte('created_at', since).lte('created_at', until)
-    if (error) throw new Error(`Could not count AI calls: ${error.message}`)
-    return [seat, count ?? 0] as const
-  }))
-  return Object.fromEntries(counts.filter(([, n]) => n > 0))
+  const { data, error } = await db().rpc('markos_calls_by_seat', { p_since: since, p_until: until })
+  if (error) throw new Error(`Could not count AI calls: ${error.message}`)
+  return callsBySeat(((data ?? []) as Array<{ seat: string | null; agent: string; n: number | string }>).map(r => ({ ...r, n: Number(r.n) })))
 }
 
 export async function teamView(): Promise<TeamView> {

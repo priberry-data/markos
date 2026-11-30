@@ -1,7 +1,7 @@
 import { afterAll, afterEach, describe, expect, it } from 'vitest'
 import { db } from '@/lib/db'
 import { askPrice, labelFor } from '@/lib/company/price'
-import { HANDOFFS, PARTS, TYPICAL, middleHalf, priceText, sentPriceText, type AskPrice } from '@/lib/company/price-text'
+import { HANDOFFS, PARTS, TYPICAL, middleHalf, minutesText, priceText, sentPriceText, type AskPrice } from '@/lib/company/price-text'
 import { MAX_PARTS } from '@/lib/company/router'
 import { setClockForTests } from '@/lib/utils/clock'
 
@@ -20,6 +20,7 @@ afterEach(() => {
 
 afterAll(async () => {
   if (directives.length) {
+    await db().from('run_events').delete().in('directive_id', directives)
     const { data: tasks } = await db().from('tasks').select('id').in('directive_id', directives)
     const taskIds = (tasks ?? []).map(t => t.id as string)
     await db().from('agent_runs').delete().in('directive_id', directives)
@@ -120,5 +121,47 @@ describe('after 5 finished asks', () => {
     expect(p.label).toBe('priced')
     // Each ask: two priced calls (route + part) at `cost` each.
     expect(p.usd).toEqual([0.04, 0.06])
+  })
+})
+
+describe('Slice 3b-3: minutes, and calls from call events', () => {
+  const T1 = T0 + 60 * 86400_000
+  /** A finished ask whose call events say what it took (stamped with the ask, as call.ts does). */
+  async function eventAsk(n: number, events: Array<{ runMs: number; queueMs: number; tries?: number; cost?: number }>) {
+    const at = new Date(T1 - (10 - n) * 3600_000).toISOString()
+    const { data: d, error } = await db().from('directives').insert({ text: `TEST: price events ask ${n}`, status: 'routed', origin: 'founder', outcome: 'TEST: done', created_at: at }).select('id').single()
+    if (error) throw error
+    directives.push(d.id as string)
+    const { error: ee } = await db().from('run_events').insert(events.map(e => ({
+      at, kind: 'call', seat: 'cmo', directive_id: d.id,
+      data: { outcome: 'ok', tries: e.tries ?? 1, queue_ms: e.queueMs, run_ms: e.runMs, cost_usd: e.cost ?? 0, priced: false, provider: 'gemini', model: 'TEST-unpriced-model' },
+    })))
+    if (ee) throw ee
+  }
+
+  it('minutes leave out the wait for a turn, and a call that took 3 tries is one call', async () => {
+    setClockForTests(T1)
+    for (const n of [1, 2, 3, 4, 5]) {
+      // Each ask: two calls of 30 s, one after 3 tries; the last ask also waited 20 minutes for a turn.
+      await eventAsk(n, [{ runMs: 30_000, queueMs: n === 5 ? 20 * 60_000 : 0, tries: 3 }, { runMs: 30_000, queueMs: 0 }])
+    }
+    const p = await askPrice()
+    expect(p.calls).toEqual([2, 2])
+    expect(p.minutes).toEqual([1, 1])
+    expect(p.measured).toBe(true)
+    expect(priceText(p).line).toBe('Usually 2 AI calls, up to 3 tries each · about 1 min of AI time · price unknown')
+  })
+
+  it('no minutes until 5 finished asks have call events', async () => {
+    setClockForTests(T1 + 40 * 86400_000)
+    for (const n of [11, 12, 13, 14]) await eventAsk(n, [{ runMs: 30_000, queueMs: 0 }])
+    const p = await askPrice()
+    expect(p.minutes).toBeNull()
+  })
+
+  it('the words for minutes', () => {
+    expect(minutesText([0.2, 0.4])).toBe('under a minute of AI time')
+    expect(minutesText([0.6, 3.4])).toBe('about 1–3 min of AI time')
+    expect(minutesText([2, 2])).toBe('about 2 min of AI time')
   })
 })

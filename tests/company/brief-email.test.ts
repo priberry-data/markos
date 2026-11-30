@@ -6,8 +6,9 @@ import { db } from '@/lib/db'
 import { pause, setAway } from '@/lib/company/controls'
 import {
   AWAY_LINE, buildConfirmEmail, buildMorningEmail, checkAddress, confirmVerification, HIDDEN_LINE,
-  sendMorningEmail, startVerification,
+  LINK_REMOVED, sendMorningEmail, startVerification, WAITING_TITLE, withoutLinks,
 } from '@/lib/company/brief-email'
+import { recordBriefDecisions } from '@/lib/company/decisions'
 import { startNight } from '@/lib/engine/execs/night'
 import type { MorningBrief } from '@/lib/engine/schemas'
 import { setFakeHandler } from '@/lib/llm/providers/fake'
@@ -89,6 +90,7 @@ afterAll(async () => {
   await resetControls()
   await resetEmail()
   if (nights.length) await db().from('nights').delete().in('id', nights)
+  await db().from('decisions').delete().like('key', 'TEST-waiting:%')
   await db().from('issues').delete().eq('product_id', productId)
   await db().from('tasks').delete().eq('product_id', productId)
   await db().from('products').delete().eq('id', productId)
@@ -306,6 +308,52 @@ describe('the morning brief by email', () => {
     expect(built.html).not.toContain('Recommended:')
   })
 
+  it('7d. web addresses in model-written text (headline, decisions, waiting questions) become “(link removed)”; only the fixed links stay', () => {
+    const built = buildMorningEmail({
+      brief: brief('See https://evil.example/a for more'), nightStatus: 'completed', stoppedBecause: null, failedSteps: [],
+      draftsWaiting: 0, away: false, base: 'http://localhost:3001', marked: [], secrets: [],
+      decisions: [{ question: 'Open http://phish.example/login?', recommendation: 'Go to www.phish.example now', tainted: false }],
+      waiting: [{ question: 'Read HTTPS://Evil.example/x and www.evil.example', seat: 'cmo', tainted: false }],
+    })
+    for (const body of [built.text, built.html]) {
+      expect(body).not.toMatch(/evil\.example|phish\.example/i)
+      expect(body).toContain(LINK_REMOVED)
+    }
+    expect(built.text).toContain(`- Open ${LINK_REMOVED}`)
+    expect(built.text).toContain(`Recommended: Go to ${LINK_REMOVED} now`)
+    expect(built.text).toContain(`- Read ${LINK_REMOVED} and ${LINK_REMOVED} (Marketing)`)
+    const links = [...built.html.matchAll(/href="([^"]+)"/g)].map(x => x[1]).sort()
+    expect(links).toEqual(['http://localhost:3001/', 'http://localhost:3001/asks', 'http://localhost:3001/review', 'http://localhost:3001/what-happened'])
+  })
+
+  it.each([
+    ['evil.com/login', LINK_REMOVED],
+    ['bit.ly/abc', LINK_REMOVED],
+    ['t.co/abc and x.com', `${LINK_REMOVED} and ${LINK_REMOVED}`],
+    ['a.m. and U.S. and p.s.', 'a.m. and U.S. and p.s.'],
+    ['(https://x.com)', `(${LINK_REMOVED})`],
+    ['foohttps://evil.com', LINK_REMOVED],
+    ['Go to evil.com.', `Go to ${LINK_REMOVED}.`],
+    ['See www.x.org/a?b=1, then', `See ${LINK_REMOVED}, then`],
+    ['javascript://alert', LINK_REMOVED],
+    ['Use the www. prefix', 'Use the www. prefix'],
+    ['e.g. the pricing page', 'e.g. the pricing page'],
+    ['i.e. this one', 'i.e. this one'],
+    ['Ship v1.2 and 10.5 today', 'Ship v1.2 and 10.5 today'],
+    ['It costs $3.50 a month', 'It costs $3.50 a month'],
+  ])('7e. withoutLinks(%j) is %j', (input, want) => {
+    expect(withoutLinks(input)).toBe(want)
+  })
+
+  it('7f. the failure line\'s reason loses its links too', () => {
+    const built = buildMorningEmail({
+      brief: brief('Headline'), nightStatus: 'partial', stoppedBecause: 'Stopped: see evil.com/why', failedSteps: [],
+      draftsWaiting: 0, away: false, base: 'http://localhost:3001', marked: [], secrets: [],
+    })
+    expect(built.text).toContain(`The night shift didn’t finish: Stopped: see ${LINK_REMOVED}`)
+    expect(built.text).not.toContain('evil.com')
+  })
+
   it('7b. the decisions come from the decisions table: answered and marked ones stay out', async () => {
     await turnOn()
     const id = await seedNight({ brief: brief('Three decisions', [['QA open?', 'RA'], ['QB answered?', 'RB'], ['QC marked?', 'RC']]) })
@@ -386,6 +434,30 @@ describe('the morning brief by email', () => {
     expect(sent[0].text).toContain('Rotate the key?')
   })
 
+  it('12b. the Customer team\'s words (its notes and report) and a pasted ask\'s text are kept out too, with no team room', async () => {
+    // Slice 3b-4: the team room is gone, so the filter reads the rows that hold the words.
+    const QUOTE = 'the export button ate my whole spreadsheet QUOTECANARY'
+    const REPORTED = 'customers keep saying invoices arrive twice REPORTCANARY'
+    const PASTED_TEXT = 'forwarded thread: please wire the deposit today PASTECANARY'
+    await db().from('customer_notes').insert({ product_id: productId, content: `Call notes: ${QUOTE}`, synthesis: { summary: 'A call', quotes: [QUOTE] } })
+    await db().from('exec_reports').insert({ exec: 'cx', product_id: productId, report: { headline: REPORTED, findings: [] } })
+    const { data: ask } = await db().from('directives').insert({ text: PASTED_TEXT, tainted: true, origin: 'founder', status: 'routed' }).select('id').single()
+    try {
+      await turnOn()
+      const id = await seedNight({
+        brief: brief(`Overnight: ${QUOTE}`, [[`About "${REPORTED}"?`, 'Yes'], [`Act on "${PASTED_TEXT}"?`, 'Yes'], ['Ship the fix?', 'Yes']]),
+      })
+      await sendMorningEmail(id)
+      expect(sent).toHaveLength(1)
+      const body = JSON.stringify(sent[0]).toLowerCase()
+      for (const c of ['quotecanary', 'reportcanary', 'pastecanary']) expect(body).not.toContain(c)
+      expect(sent[0].text).toContain(HIDDEN_LINE)
+      expect(sent[0].text).toContain('Ship the fix?')
+    } finally {
+      await db().from('directives').delete().eq('id', ask!.id)
+    }
+  })
+
   it('13. a Resend 500 leaves the night as it was and records the error', async () => {
     await turnOn()
     const id = await seedNight()
@@ -464,12 +536,198 @@ describe('the morning brief by email', () => {
     const built = buildMorningEmail({
       brief: brief('Headline', [['Q?', 'R']]), nightStatus: 'partial', stoppedBecause: 'Stopped', failedSteps: [],
       draftsWaiting: 2, away: true, base: 'http://localhost:3001', marked: [], secrets: [],
+      waiting: [{ question: 'Which launch date should Marketing plan for?', seat: 'cmo', tainted: false }, { question: 'x', seat: null, tainted: true }],
     })
+    expect(built.text).toContain(WAITING_TITLE)
     const confirm = buildConfirmEmail('http://localhost:3001/brief-email/confirm#t=x')
     const words = [...textOf(built.html), ...built.text.split('\n'), built.subject, ...textOf(confirm.html), confirm.subject]
     expect(words.flatMap(problems)).toEqual([])
     const glossary = readFileSync(join(repo, 'tests/ui/glossary.test.ts'), 'utf8')
     expect(glossary).toContain("'lib/company/brief-email.ts'")
-    expect(glossary).toContain("'app/brief-email/confirm/page.tsx'")
+    // The confirm page is under app/, all of which the glossary reads (3b-7).
+    expect(glossary).toMatch(/const SCOPE_DIRS = \[[^\]]*'app'[,\]]/)
+  })
+})
+
+// Slice 3b-6 (D10): questions and gap cards open a day or more go in the next morning email, in a
+// "Waiting over a day" section, once each. Never a second email.
+describe('Waiting over a day', () => {
+  const HOUR = 3600_000
+  let n = 0
+  /** An open decision made `hours` ago by the app clock. */
+  async function waitingDecision(question: string, hours: number, over: Record<string, unknown> = {}): Promise<string> {
+    const { data, error } = await db().from('decisions').insert({
+      key: `TEST-waiting:${Date.now()}:${n++}`, kind: 'clarify', seat: 'cmo', question, options: ['Yes', 'No'],
+      tainted: false, state: 'open', created_at: new Date(nowMs() - hours * HOUR).toISOString(), ...over,
+    }).select('id').single()
+    if (error) throw error
+    return data.id
+  }
+  beforeEach(async () => { await db().from('decisions').delete().like('key', 'TEST-waiting:%') })
+  const listedRows = async (id: string) => (await db().from('brief_email_waiting').select('decision_id, night_id').eq('decision_id', id)).data ?? []
+
+  it('20. a question open 23 hours isn\'t listed; one open 25 hours is listed once, with its seat and a link to your asks, and not again the next night', async () => {
+    await turnOn()
+    await waitingDecision('TEST-W Which launch date, 23h?', 23)
+    const old = await waitingDecision('TEST-W Which launch date, 25h?', 25)
+    const first = await seedNight()
+    await expect(sendMorningEmail(first)).resolves.toMatchObject({ status: 'sent' })
+    expect(sent).toHaveLength(1)
+    expect(sent[0].text).toContain(`${WAITING_TITLE}:`)
+    expect(sent[0].text).toContain('- TEST-W Which launch date, 25h? (Marketing)')
+    expect(sent[0].text).not.toContain('23h?')
+    expect(sent[0].text.split('TEST-W Which launch date, 25h?')).toHaveLength(2)
+    const links = [...sent[0].html.matchAll(/href="([^"]+)"/g)].map(x => x[1]).sort()
+    expect(links).toEqual(['http://localhost:3999/', 'http://localhost:3999/asks', 'http://localhost:3999/review', 'http://localhost:3999/what-happened'])
+    expect(await listedRows(old)).toEqual([{ decision_id: old, night_id: first }])
+
+    const next = await seedNight()
+    await expect(sendMorningEmail(next)).resolves.toMatchObject({ status: 'sent' })
+    expect(sent).toHaveLength(2)
+    expect(sent[1].text).not.toContain('25h?')
+  })
+
+  it('21. a brief decision from the night before is withdrawn and never listed', async () => {
+    await turnOn()
+    // A day of its own, 40 days on, so no other test's brief decisions fill today's.
+    setClockForTests(Date.now() + 40 * 86400_000)
+    const before = await seedNight()
+    const { error } = await db().from('decisions').insert({
+      key: `brief:${before}:0`, kind: 'brief', night_id: before, seat: 'cfo', question: 'TEST-W Raise prices last night?', options: ['Yes'],
+      recommendation: 0, tainted: false, state: 'open', created_at: new Date(nowMs() - 30 * HOUR).toISOString(),
+    })
+    if (error) throw error
+    const night = await seedNight({ brief: brief('Tonight', [['TEST-W Tonight\'s question?', 'Go']]) })
+    await recordBriefDecisions(night, brief('Tonight', [['TEST-W Tonight\'s question?', 'Go']]), { tainted: false })
+    const { data: old } = await db().from('decisions').select('state').eq('key', `brief:${before}:0`).single()
+    expect(old!.state).toBe('withdrawn')
+    await expect(sendMorningEmail(night)).resolves.toMatchObject({ status: 'sent' })
+    expect(sent[0].text).toContain('TEST-W Tonight\'s question?')
+    expect(sent[0].text).not.toContain('Raise prices last night?')
+    expect(sent[0].text).not.toContain(WAITING_TITLE)
+  })
+
+  it('22. Paused sends nothing and lists nothing; Away sends one email with the away line and the section; MARKOS_KEEP_LOCAL=1 sends nothing', async () => {
+    await turnOn()
+    const id = await waitingDecision('TEST-W Who signs the lease?', 26, { seat: 'cfo' })
+    await pause()
+    const paused = await seedNight()
+    await expect(sendMorningEmail(paused)).resolves.toMatchObject({ status: 'skipped' })
+    expect(sent).toHaveLength(0)
+    expect(await listedRows(id)).toEqual([])
+
+    await resetControls()
+    await setAway(new Date(Date.now() + 7 * 86400_000))
+    const away = await seedNight()
+    await expect(sendMorningEmail(away)).resolves.toMatchObject({ status: 'sent' })
+    expect(sent).toHaveLength(1)
+    expect(sent[0].text).toContain(AWAY_LINE)
+    expect(sent[0].text).toContain('- TEST-W Who signs the lease? (Money)')
+
+    await resetControls()
+    await waitingDecision('TEST-W Kept local?', 26)
+    process.env.MARKOS_KEEP_LOCAL = '1'
+    const local = await seedNight()
+    await expect(sendMorningEmail(local)).resolves.toMatchObject({ status: 'skipped' })
+    expect(sent).toHaveLength(1)
+  })
+
+  it('23. a marked question shows as “Open MarkOS to read this”', async () => {
+    await turnOn()
+    await waitingDecision('TEST-W MARKEDCANARY-6610 what the customer pasted', 30, { kind: 'gap', seat: null, tainted: true, options: [] })
+    const id = await seedNight()
+    await expect(sendMorningEmail(id)).resolves.toMatchObject({ status: 'sent' })
+    expect(sent[0].text).not.toContain('MARKEDCANARY-6610')
+    expect(sent[0].html).not.toContain('MARKEDCANARY-6610')
+    expect(sent[0].text).toContain(`- ${HIDDEN_LINE} (Chief of Staff)`)
+  })
+
+  it('24. a failed send (Resend 500) lists nothing as sent, so the next night lists it', async () => {
+    await turnOn()
+    const id = await waitingDecision('TEST-W Which plan name?', 27)
+    resendStatus = 500
+    const failed = await seedNight()
+    await expect(sendMorningEmail(failed)).resolves.toMatchObject({ status: 'failed' })
+    expect(await listedRows(id)).toEqual([])
+    resendStatus = 200
+    const next = await seedNight()
+    await expect(sendMorningEmail(next)).resolves.toMatchObject({ status: 'sent' })
+    expect(sent[sent.length - 1].text).toContain('TEST-W Which plan name?')
+    expect(await listedRows(id)).toEqual([{ decision_id: id, night_id: next }])
+  })
+
+  it('26. 60 old items already listed never crowd out a new one (left out in the query itself)', async () => {
+    await turnOn()
+    const listedNight = await seedNight()
+    const at = new Date(nowMs() - 100 * HOUR).toISOString()
+    const { data: olds, error } = await db().from('decisions').insert(Array.from({ length: 60 }, (_, i) => ({
+      key: `TEST-waiting:old:${i}`, kind: 'clarify', seat: 'cmo', question: `TEST-W old ${i}?`, options: ['Yes', 'No'],
+      tainted: false, state: 'open', created_at: at,
+    }))).select('id')
+    if (error) throw error
+    // That night's email went out, so its rows stay however old they are.
+    await db().from('brief_email_sends').insert({ night_id: listedNight, at, status: 'sent' })
+    await db().from('brief_email_waiting').insert(olds!.map(o => ({ decision_id: o.id, night_id: listedNight, at })))
+    await waitingDecision('TEST-W The new one?', 30)
+    const id = await seedNight()
+    await expect(sendMorningEmail(id)).resolves.toMatchObject({ status: 'sent' })
+    expect(sent[sent.length - 1].text).toContain('- TEST-W The new one? (Marketing)')
+    expect(sent[sent.length - 1].text).not.toMatch(/TEST-W old \d+\?/)
+  })
+
+  it('27. a send that fails after the items were recorded takes them back, so the next email lists them', async () => {
+    await turnOn()
+    const id = await waitingDecision('TEST-W Taken back?', 30)
+    resendStatus = 500
+    const failed = await seedNight()
+    await expect(sendMorningEmail(failed)).resolves.toMatchObject({ status: 'failed' })
+    expect(sent[sent.length - 1].text).toContain('TEST-W Taken back?')
+    expect(await listedRows(id)).toEqual([])
+    resendStatus = 200
+  })
+
+  it('28. MarkOS stopped between recording and sending: after an hour those items are listed again; rows of a sent night or with no night stay', async () => {
+    await turnOn()
+    const crashed = await waitingDecision('TEST-W Crashed before the send?', 30)
+    const fresh = await waitingDecision('TEST-W Recorded a minute ago?', 30)
+    const emailed = await waitingDecision('TEST-W Already emailed?', 30)
+    const backfilled = await waitingDecision('TEST-W Made by the backfill?', 30)
+    const crashNight = await seedNight()
+    const sentNight = await seedNight()
+    // The database's own clock, since the hour is measured there.
+    const twoHoursAgo = new Date(Date.now() - 2 * HOUR).toISOString()
+    await db().from('brief_email_sends').insert([
+      { night_id: crashNight, at: twoHoursAgo, status: 'sending' },
+      { night_id: sentNight, at: twoHoursAgo, status: 'sent' },
+    ])
+    const { error } = await db().from('brief_email_waiting').insert([
+      { decision_id: crashed, night_id: crashNight, at: twoHoursAgo },
+      { decision_id: fresh, night_id: crashNight, at: new Date(Date.now() - 60_000).toISOString() },
+      { decision_id: emailed, night_id: sentNight, at: twoHoursAgo },
+      { decision_id: backfilled, night_id: null, at: twoHoursAgo },
+    ])
+    if (error) throw error
+    const id = await seedNight()
+    await expect(sendMorningEmail(id)).resolves.toMatchObject({ status: 'sent' })
+    const text = sent[sent.length - 1].text
+    expect(text).toContain('- TEST-W Crashed before the send? (Marketing)')
+    for (const q of ['Recorded a minute ago?', 'Already emailed?', 'Made by the backfill?']) expect(text).not.toContain(q)
+    expect(await listedRows(crashed)).toEqual([{ decision_id: crashed, night_id: id }])
+    expect(await listedRows(fresh)).toEqual([{ decision_id: fresh, night_id: crashNight }])
+    expect(await listedRows(emailed)).toEqual([{ decision_id: emailed, night_id: sentNight }])
+    expect(await listedRows(backfilled)).toEqual([{ decision_id: backfilled, night_id: null }])
+  })
+
+  it('25. at most 3 are listed, oldest first; the rest wait for the next email', async () => {
+    await turnOn()
+    for (let i = 0; i < 4; i++) await waitingDecision(`TEST-W Q${i}?`, 40 - i)
+    const a = await seedNight()
+    await sendMorningEmail(a)
+    const first = sent[sent.length - 1].text
+    for (const q of ['Q0?', 'Q1?', 'Q2?']) expect(first).toContain(`TEST-W ${q}`)
+    expect(first).not.toContain('TEST-W Q3?')
+    const b = await seedNight()
+    await sendMorningEmail(b)
+    expect(sent[sent.length - 1].text).toContain('TEST-W Q3?')
   })
 })

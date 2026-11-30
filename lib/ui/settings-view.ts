@@ -8,6 +8,7 @@ import { db } from '@/lib/db'
 import { getActiveProduct } from '@/lib/products/active'
 import { AGENTS, AGENT_KEYS, MODEL_CHOICES, OPEN_PROVIDERS, modelFor, refToString } from '@/lib/llm/models'
 import { loadModelOverrides } from '@/lib/company/seats'
+import { RETIRED_SEAT_KEYS } from '@/lib/engine/schemas'
 import { aiStatus, modelLabel } from '@/lib/llm/ai-status'
 import type { AiStatus } from '@/lib/llm/presets'
 import { modelPriceUnknown } from '@/lib/company/spend'
@@ -19,6 +20,7 @@ import { pageReader } from '@/lib/api/firecrawl'
 import { supportDir } from '@/lib/utils/app-dirs'
 import { morningEmailView, type MorningEmailView } from '@/lib/company/brief-email'
 import { runningNight } from './nights'
+import { plainRole } from './seats'
 import { nightShiftWords, type NightShiftWords } from './settings'
 
 export interface BackupPlace {
@@ -69,7 +71,6 @@ export interface SettingsView {
     models: ModelChoice[]
     rulesFor: { id: string; name: string } | null
     rules: HouseRule[]
-    workingDay: { workStart: string; workEnd: string; meetingWindows: string; maxMeetings: number }
     you: { name: string; role: string; company: string; replyTo: string }
   }
 }
@@ -136,16 +137,10 @@ export async function settingsView(): Promise<SettingsView> {
       active: product ? { id: product.id, name: product.name, url: String(product.url ?? ''), intakeStatus: String(product.intake_status ?? 'none') } : null,
     },
     advanced: {
-      seats: AGENT_KEYS.filter(k => k !== 'assistant').map(k => ({ key: k, name: AGENTS[k].name, title: AGENTS[k].title, current: refToString(modelFor(k)) })),
+      seats: AGENT_KEYS.filter(k => k !== 'assistant' && !RETIRED_SEAT_KEYS.includes(k)).map(k => ({ key: k, name: AGENTS[k].name, title: plainRole(AGENTS[k].title), current: refToString(modelFor(k)) })),
       models,
       rulesFor: product ? { id: product.id, name: product.name } : null,
       rules: (rules ?? []) as HouseRule[],
-      workingDay: {
-        workStart: profile?.work_start ?? '10:00',
-        workEnd: profile?.work_end ?? '19:00',
-        meetingWindows: profile?.meeting_windows ?? '11:00-13:00,16:00-18:00',
-        maxMeetings: Number(profile?.max_meetings_per_day ?? 3),
-      },
       you: { name: profile?.name ?? '', role: profile?.role ?? '', company: profile?.company ?? '', replyTo: profile?.sender_email ?? '' },
     },
   }

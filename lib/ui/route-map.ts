@@ -45,8 +45,6 @@ export const VIEWS = {
   settingsProduct: '/settings/product',
   products: '/products',
   newProduct: '/products/new',
-  room: '/room',
-  meetings: '/meetings',
   research: seatViewHref('cmo', 'research'),
   strategy: seatViewHref('cmo', 'strategy'),
   content: seatViewHref('cmo', 'content'),

@@ -2,11 +2,8 @@
 import { describe, expect, it } from 'vitest'
 import { read, rel, sourceFiles } from './source'
 
-// The two older composers stay until the team room and AI meetings go.
-const KNOWN = {
-  'components/execs/room-client.tsx': 'removed in Slice 3',
-  'components/execs/office-client.tsx': 'removed in Slice 3',
-} as const
+// The team room and AI meetings went in Slice 3b-4: no older composer is left.
+const KNOWN = {} as const
 
 const files = sourceFiles('app', 'components').filter(f => !rel(f).startsWith('app/api/'))
 
@@ -16,13 +13,13 @@ describe('one composer', () => {
     expect(posting).toEqual(['components/shell/ask-bar.tsx'])
   })
 
-  it('allows only the known older composers, each due to go', () => {
+  it('no older composer is left (the room and meetings went in Slice 3b-4)', () => {
     const composers = files
       .filter(f => /['"`]\/api\/(room|meetings)['"`$]/.test(read(f)) && /\bPOST\b/.test(read(f)))
       .map(rel)
       .sort()
     expect(composers).toEqual(Object.keys(KNOWN).sort())
-    for (const why of Object.values(KNOWN)) expect(why).toBe('removed in Slice 3')
+    expect(composers).toEqual([])
   })
 
   it('makes no AI call while you type', () => {

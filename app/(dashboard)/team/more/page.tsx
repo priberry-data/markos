@@ -18,8 +18,7 @@ import { hrefFor } from '@/lib/ui/route-map'
 import { SEAT_NAMES, isSeat, plainRole } from '@/lib/ui/seats'
 
 // Team > More: how the team works, who decides what, each seat's job and the playbooks
-// it carries (exactly what goes into its instructions), and, until Slice 3, the team room
-// and your calendar.
+// it carries (exactly what goes into its instructions).
 
 const GROUPS: Array<{ key: Role['group']; title: string }> = [
   { key: 'office', title: 'Your office' },
@@ -30,10 +29,10 @@ const GROUPS: Array<{ key: Role['group']; title: string }> = [
 const HOW: Array<[string, string]> = [
   ['You set the goals', 'One company goal and a few per product, each with an owner, a number and a date. Everyone works toward them. Change them in Settings, under Goals.'],
   ['You say what you want', 'Type or speak in the Ask bar at the top of every page. Any words, any language. Asks shows what happened to each one.'],
-  ['The Chief of Staff passes it on', 'Each part goes to the seat that owns it: marketing to Marketing, money to Money, bugs to Quality checks, a meeting to Myra.'],
-  ['Each seat does the work with its team', 'Marketing runs its specialists, Engineering has Quality checks and Platform, Operations has the Customer team. They hand work to each other, and every ask shows who did what.'],
+  ['Myra, your Chief of Staff, passes it on', 'Each part goes to the seat that owns it: marketing to Marketing, money to Money, bugs to Quality checks. A part no one on the team can do comes back to you as a card in Needs you.'],
+  ['Each seat does the work with its team', 'Marketing runs its specialists, Engineering has Quality checks and Platform, and the Customer team works under Myra. They hand work to each other, and every ask shows who did what.'],
   ['Anything public comes to you', 'Posts, emails and pitches wait in Review, and nothing goes out until you approve it. Decisions wait in Needs you on Today.'],
-  ['Every night, the shift runs', 'Quality checks look at your live sites, the marketing team works on two products, every seat reports, Myra books what needs you, and the Chief of Staff writes the morning brief against your goals. You read it in What happened.'],
+  ['Every night, the shift runs', 'Quality checks look at your live sites, the marketing team works on two products, every seat reports, and Myra, your Chief of Staff, writes the morning brief against your goals. You read it in What happened.'],
 ]
 
 const card = 'rounded-2xl border border-mk-line bg-mk-card px-5 py-4'
@@ -49,14 +48,6 @@ export default function TeamMorePage() {
         <h1 className="text-2xl font-bold text-mk-text sm:text-3xl">How we work</h1>
         <p className="text-mk-body">Who does what, what they decide alone and what always comes to you.</p>
       </header>
-
-      <section aria-labelledby="also-heading" className={card}>
-        <h2 id="also-heading" className="font-semibold text-mk-text">Also here until the next update</h2>
-        <ul className="mt-2 space-y-1 text-mk-body">
-          <li><Link href={hrefFor('room')} className={linkCls}>Team room</Link>: what the seats said to each other.</li>
-          <li><Link href={hrefFor('meetings')} className={linkCls}>Calendar</Link>: meetings Myra booked with you, and your to-dos from them.</li>
-        </ul>
-      </section>
 
       <section aria-labelledby="how-heading" className="space-y-3">
         <h2 id="how-heading" className="text-lg font-semibold text-mk-text">How we work together</h2>
@@ -124,7 +115,7 @@ function RoleCard({ r }: { r: Role }) {
   return (
     <article className={`${card} space-y-3`}>
       <div>
-        <h3 className="text-lg font-semibold text-mk-text">{nameOf(r.key, r.name)} <span className="text-sm font-normal text-mk-muted">· {plainRole(r.title)}</span></h3>
+        <h3 className="text-lg font-semibold text-mk-text">{nameOf(r.key, r.name)}{!nameOf(r.key, r.name).endsWith(r.title) && <> <span className="text-sm font-normal text-mk-muted">· {plainRole(r.title)}</span></>}</h3>
         <p className="text-sm text-mk-muted">{r.key === 'founder' ? 'The founder' : under}{r.when ? ` · ${r.when}` : ''}</p>
         <p className="mt-2 text-mk-body">{plainRole(r.purpose)}</p>
       </div>

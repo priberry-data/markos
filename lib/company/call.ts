@@ -12,6 +12,7 @@
 // unknown adds nothing to the dollars but still counts as an attempt.
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { configureAccounting, type CallContext, type CallRecord } from '@/lib/llm'
+import { aiLimiter, localLimiter } from '@/lib/llm/limiter'
 import { modelFor } from '@/lib/llm/models'
 import { trackCall } from '@/lib/utils/jobs'
 import { nowMs } from '@/lib/utils/clock'
@@ -100,8 +101,21 @@ function firstSpendHit(): CapReached | null {
   return null
 }
 
-interface Scope { attempts: number; controller: AbortController; signal: AbortSignal }
-const scopes = new AsyncLocalStorage<Scope>()
+/**
+ * One guarded call. Besides the attempt count it collects what its `call` event says: the time
+ * spent waiting for a turn in lib/llm's limiter (summed over tries and nested calls), the time
+ * the attempts took in all (which includes that wait), how many attempts reached the provider,
+ * their cost, and the purpose of the first.
+ */
+interface Scope {
+  attempts: number; controller: AbortController; signal: AbortSignal
+  queueMs: number; latencyMs: number; calls: number; costUsd: number; priced: boolean; purpose: string | null
+  provider: string | null; model: string | null
+}
+// On globalThis: the limiter wrapper (installed once) must see the store of whichever module
+// copy started the call.
+const scopeShared = globalThis as { __markosCallScopes?: AsyncLocalStorage<Scope> }
+const scopes = (scopeShared.__markosCallScopes ??= new AsyncLocalStorage<Scope>())
 
 // ---- the item scope (Slice 3a-2) ----------------------------------------------------------
 // Which seat run the calls in here belong to. executeTask runs a task inside it, so every
@@ -118,6 +132,16 @@ export function withItem<T>(scope: ItemScope, fn: () => Promise<T>): Promise<T> 
 
 export function currentItem(): ItemScope | null {
   return itemScopes.getStore() ?? null
+}
+
+// The night scope (Slice 3b-3): every call made while a night shift runs (steps, reports, the
+// marketing runs it starts) carries the night's id on its call event, so What happened counts a
+// night's calls exactly. On globalThis, like the stores above.
+const nightShared = globalThis as { __markosNightScopes?: AsyncLocalStorage<string> }
+const nightScopes = (nightShared.__markosNightScopes ??= new AsyncLocalStorage<string>())
+
+export function withNight<T>(nightId: string, fn: () => Promise<T>): Promise<T> {
+  return nightScopes.run(nightId, fn)
 }
 
 /**
@@ -153,6 +177,16 @@ const PAUSED_MESSAGE = 'MarkOS is paused. Press Resume to let the team work.'
 
 /** Records every attempt (as lib/llm did) and counts it against the current guarded call. */
 async function recordAttempt(row: CallRecord) {
+  const scope = scopes.getStore()
+  if (scope) {
+    scope.calls++
+    scope.latencyMs += Number(row.latency_ms ?? 0)
+    scope.costUsd += Number(row.cost_usd ?? 0)
+    if (priceUnknown(row)) scope.priced = false
+    scope.purpose ??= row.purpose
+    scope.provider ??= row.provider
+    scope.model ??= row.model
+  }
   const { db } = await import('@/lib/db')
   const { error } = await db().from('llm_calls').insert(row)
   if (error) console.error('[markos] could not record AI call:', error.message)
@@ -182,12 +216,58 @@ export function countAttempt(row?: Pick<CallRecord, 'provider' | 'model' | 'cost
   if (hit) scope.controller.abort(hit)
 }
 
+type Runner = { run: <T>(fn: () => Promise<T>, signal?: AbortSignal) => Promise<T> }
+const WRAPPED = Symbol.for('markos.limiter.wrapped')
+/**
+ * Wraps one of lib/llm's limiter instances (no lib/llm file changes): the time between asking
+ * for a turn and the limiter starting the call is added to the current guarded call's queue
+ * wait. Once per instance, whichever module copy gets there first.
+ */
+export function measureQueueWait(limiter: Runner) {
+  const l = limiter as Runner & { [WRAPPED]?: boolean }
+  if (l[WRAPPED]) return
+  l[WRAPPED] = true
+  const run = l.run.bind(l)
+  l.run = <T>(fn: () => Promise<T>, signal?: AbortSignal) => {
+    const asked = performance.now()
+    const scope = scopes.getStore()
+    return run(() => {
+      if (scope) scope.queueMs += Math.round(performance.now() - asked)
+      return fn()
+    }, signal)
+  }
+}
+
 let installed = false
-/** Installs the attempt counter as lib/llm's recorder. Safe to call more than once. */
+/** Installs the attempt counter as lib/llm's recorder, and the queue-wait wrapper. Safe to call more than once. */
 export function installCallCaps() {
   if (installed) return
   installed = true
   configureAccounting({ record: recordAttempt })
+  measureQueueWait(aiLimiter)
+  measureQueueWait(localLimiter)
+}
+
+/** The `call` event for one guarded call: never fails it. */
+async function recordCallEvent(ctx: CallContext, scope: Scope, outcome: string) {
+  const item = itemScopes.getStore()
+  const { recordEvent } = await import('./events')
+  // Stamped from the seat run, so What happened finds the call by its ask and by its night.
+  type RunIds = { directive_id: string | null; night_id: string | null; task_id: string | null }
+  let run: RunIds | null = null
+  if (ctx.runId) {
+    const { data } = await (await import('@/lib/db')).db().from('agent_runs').select('directive_id, night_id, task_id').eq('id', ctx.runId).maybeSingle()
+    run = (data as RunIds | null) ?? null
+  }
+  await recordEvent({
+    kind: 'call', seat: item?.seat ?? ctx.agent, taskId: item?.taskId ?? run?.task_id ?? null, runId: ctx.runId ?? null,
+    directiveId: run?.directive_id ?? null, nightId: run?.night_id ?? nightScopes.getStore() ?? null,
+    data: {
+      agent: ctx.agent, purpose: scope.purpose, provider: scope.provider, model: scope.model, outcome, tries: scope.calls,
+      queue_ms: scope.queueMs, run_ms: Math.max(0, scope.latencyMs - scope.queueMs),
+      cost_usd: Number(scope.costUsd.toFixed(6)), priced: scope.priced,
+    },
+  })
 }
 
 export function deadlineFor(ctx: CallContext): number {
@@ -222,14 +302,19 @@ export async function guarded<T>(ctx: CallContext, fn: (ctx: CallContext) => Pro
   const untrack = trackCall(() => { if (!controller.signal.aborted) controller.abort(new CapReached('paused', PAUSED_MESSAGE)) })
   const timer = setTimeout(() => controller.abort(new CapReached('minutes', 'This took longer than its time limit, so it was stopped.')), opts.deadlineMs ?? deadlineFor(ctx))
   const signal = ctx.signal ? AbortSignal.any([ctx.signal, controller.signal]) : controller.signal
+  const scope: Scope = { attempts: 0, controller, signal, queueMs: 0, latencyMs: 0, calls: 0, costUsd: 0, priced: true, purpose: null, provider: null, model: null }
+  let outcome = 'ok'
   try {
-    return await scopes.run({ attempts: 0, controller, signal }, () => fn({ ...ctx, signal }))
+    return await scopes.run(scope, () => fn({ ...ctx, signal }))
   } catch (err) {
     // The founder's Stop (the parent signal) keeps its own error; a cap says which cap.
-    if (!ctx.signal?.aborted && controller.signal.aborted && controller.signal.reason instanceof CapReached) throw controller.signal.reason
+    const capped = !ctx.signal?.aborted && controller.signal.aborted && controller.signal.reason instanceof CapReached
+    outcome = ctx.signal?.aborted ? 'stopped' : capped ? `cap:${(controller.signal.reason as CapReached).cap}` : 'error'
+    if (capped) throw controller.signal.reason
     throw err
   } finally {
     clearTimeout(timer)
     untrack()
+    await recordCallEvent(ctx, scope, outcome).catch(() => {})
   }
 }

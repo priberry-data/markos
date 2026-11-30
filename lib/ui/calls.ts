@@ -1,5 +1,7 @@
-// AI calls as Today and What happened count them: by time window (llm_calls has no night or
-// step id, and lib/llm is frozen), so every figure is shown with "≈".
+// AI calls as Today and What happened count them. A night from before Slice 3b has only
+// llm_calls rows (no night or step id, and lib/llm is frozen), counted by time window and shown
+// with "≈". From 3b every guarded call writes a call event carrying its night (call.ts), so a
+// night with events is counted from them, exactly.
 import { isLocalModel, priceUnknown, spendLabel } from '@/lib/company/spend'
 
 /** An llm_calls row, tagged once with what the live AI settings say about it. */
@@ -48,7 +50,33 @@ export function costLabel(calls: CallRow[]): string | null {
   return spendLabel({ usd, unknownCalls })
 }
 
-/** "≈ 18 AI calls". */
-export function callsLabel(n: number): string {
-  return `≈ ${n} AI call${n === 1 ? '' : 's'}`
+/** "≈ 18 AI calls" counted by time window, or "18 AI calls" counted from call events (exact). */
+export function callsLabel(n: number, exact = false): string {
+  return `${exact ? '' : '≈ '}${n} AI call${n === 1 ? '' : 's'}`
+}
+
+/** "40 s of AI time" / "3 min of AI time": run time without the wait for a turn. Null for none. */
+export function runTimeLabel(ms: number): string | null {
+  if (!(ms > 0)) return null
+  if (ms < 60_000) return `${Math.max(1, Math.round(ms / 1000))} s of AI time`
+  return `${Math.round(ms / 60_000)} min of AI time`
+}
+
+/**
+ * A call event (lib/company/events.ts) as a call row, for counting and pricing a night exactly:
+ * one row per guarded call (its tries are one call), with its seat and run time.
+ */
+export interface EventCall extends CallRow { seat: string | null; runMs: number }
+
+/** Tags call events like llm_calls rows. Not pure (it reads the AI connection), like tagCalls. */
+export function tagEventCalls(rows: Array<{ at: string; seat: string | null; data: Record<string, unknown> | null }> | null | undefined): EventCall[] {
+  // A guarded call that never reached the AI (stopped by a cap or Pause first) isn't counted.
+  return (rows ?? []).filter(r => Number((r.data ?? {}).tries ?? 1) > 0).map(r => {
+    const d = r.data ?? {}
+    const [tagged] = tagCalls([{
+      provider: String(d.provider ?? ''), model: String(d.model ?? ''), cost_usd: Number(d.cost_usd ?? 0),
+      status: d.outcome === 'ok' ? 'ok' : 'error', created_at: r.at,
+    }])
+    return { ...tagged, unknown: tagged.unknown || d.priced === false, seat: r.seat, runMs: Math.max(0, Number(d.run_ms ?? 0)) }
+  })
 }

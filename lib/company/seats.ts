@@ -8,12 +8,12 @@
 // handler here.
 import { cache } from 'react'
 import { db } from '@/lib/db'
-import { EXEC_KEYS, type ExecKey } from '@/lib/engine/schemas'
+import { EXEC_KEYS, RETIRED_SEAT_KEYS, type ExecKey } from '@/lib/engine/schemas'
 import { DEFAULT_KEY, allowedRef, setModelOverrides, type AgentKey } from '@/lib/llm/models'
 import { overlaps } from './registry'
 
 export type SeatStatusValue = 'active' | 'off' | 'retired'
-export const SEAT_CAPABILITIES = ['web', 'files', 'sql', 'records', 'calendar'] as const
+export const SEAT_CAPABILITIES = ['web', 'files', 'sql', 'records'] as const
 export type SeatCapability = (typeof SEAT_CAPABILITIES)[number]
 
 export interface Seat {
@@ -136,6 +136,8 @@ export async function setSeatStatus(key: string, status: SeatStatusValue): Promi
   const seats = await readSeats()
   const seat = seats.find(s => s.key === key)
   if (!seat) throw new Error('There is no such seat.')
+  // A seat MarkOS retired stays retired: markos_ensure_seats() would retire it again at boot.
+  if (status !== 'retired' && RETIRED_SEAT_KEYS.includes(key)) throw new Error('That seat was retired.')
   if (status === 'active') {
     const clash = overlaps([seat, ...seats.filter(s => s.key !== key && s.status === 'active')])
     if (clash.length) throw new Error(`Another seat already owns: ${clash.join(', ')}`)

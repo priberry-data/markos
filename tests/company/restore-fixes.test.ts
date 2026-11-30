@@ -247,7 +247,11 @@ describe.skipIf(!usable)('Slice 3a-1 and 3a-4: the seats and decisions tables an
     expect(r.status, r.stderr).toBe(0)
     const seats = await sql`select key, status, origin from seats order by key`
     expect(seats.map(s => s.key)).toEqual(['cfo', 'chief_of_staff', 'cmo', 'coo', 'cpo', 'cto', 'cx', 'data', 'ea', 'platform', 'qa', 'sales'])
-    expect(seats.every(s => s.status === 'active' && s.origin === 'seed')).toBe(true)
+    expect(seats.every(s => s.origin === 'seed')).toBe(true)
+    // Every seat active, except the ones retired since (3b-4: Myra's calendar seat; 3b-5: the COO).
+    expect(seats.filter(s => s.status !== 'active').map(s => [s.key, s.status])).toEqual([['coo', 'retired'], ['ea', 'retired']])
+    const [cos] = await sql`select owns from seats where key = 'chief_of_staff'`
+    expect(cos.owns).toEqual(expect.arrayContaining(['what is stuck or overdue', 'what is waiting on the founder', 'deadlines']))
     const decisions = await sql`select key, kind, state, answer_directive_id from decisions where night_id = ${night} or directive_id = ${waiting} order by key`
     expect(decisions.map(d => [d.key, d.kind, d.state, d.answer_directive_id])).toEqual([
       [`brief:${night}:0`, 'brief', 'approved', approvedAsk],
@@ -255,6 +259,185 @@ describe.skipIf(!usable)('Slice 3a-1 and 3a-4: the seats and decisions tables an
       [`brief:${night}:1`, 'brief', 'not_now', null],
       [`clarify:${waiting}`, 'clarify', 'open', null],
     ])
+  })
+})
+
+/** A backup as written before a column existed: the column and its values left out of one table. */
+function withoutColumn(text: string, table: string, column: string): string {
+  const start = text.indexOf(`COPY public."${table}" (`)
+  if (start < 0) return text
+  const headEnd = text.indexOf('\n', start)
+  const head = text.slice(start, headEnd)
+  const cols = head.slice(head.indexOf('(') + 1, head.indexOf(')')).split(', ')
+  const at = cols.findIndex(c => c.replace(/"/g, '') === column)
+  if (at < 0) return text
+  const end = text.indexOf('\n\\.\n', headEnd)
+  const rows = text.slice(headEnd + 1, end).split('\n').filter(Boolean).map(r => r.split('\t').filter((_, i) => i !== at).join('\t'))
+  const newHead = head.replace(`(${cols.join(', ')})`, `(${cols.filter((_, i) => i !== at).join(', ')})`)
+  return text.slice(0, start) + [newHead, ...rows].join('\n') + text.slice(end)
+}
+
+/** A backup with some rows of one table left out (those holding `marker`). */
+function withoutRows(text: string, table: string, marker: string): string {
+  const start = text.indexOf(`COPY public."${table}" (`)
+  if (start < 0) return text
+  const headEnd = text.indexOf('\n', start)
+  const end = text.indexOf('\n\\.\n', headEnd)
+  const rows = text.slice(headEnd + 1, end).split('\n').filter(r => r && !r.includes(marker))
+  // No blank line when every row goes: COPY would read it as a row.
+  return text.slice(0, headEnd + 1) + rows.map(r => `${r}\n`).join('') + text.slice(end + 1)
+}
+
+describe.skipIf(!usable)('Slice 3b: a backup from before 3b restores (native)', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'markos-3b-restore-'))
+  const full = path.join(tmp, 'full.sql.gz')
+  let ask = ''
+  let openGap = ''
+  let drafting = ''
+  let eaTask = ''
+  let cooTask = ''
+  let nightGap = ''
+  let doneGap = ''
+  let doneTask = ''
+  const COO_OWNS = ['operations', 'schedules', 'deadlines', 'what is stuck or overdue', 'what is waiting on the founder', 'coordination across products', 'testers and programmes']
+  const COS_OWNS = ['what we spent', 'what ran last night', 'what is waiting on me', 'our own records']
+  beforeAll(async () => {
+    const [a] = await sql`insert into directives (text, status, origin) values ('TEST: restore 3b file our trademark', 'unowned', 'founder') returning id`
+    ask = a.id
+    // As a 3a install had them: Myra's calendar seat active, with open work, and the Chief of
+    // Staff under its old name.
+    await sql`update seats set status = 'active', name = 'Myra · your calendar' where key = 'ea'`
+    await sql`update seats set name = 'Chief of Staff' where key = 'chief_of_staff'`
+    const [t] = await sql`insert into tasks (exec, task, origin, status) values ('ea', 'TEST: restore 3b book a call', 'night', 'queued') returning id`
+    eaTask = t.id
+    // And the COO as 3b-4 left it (3b-5): active, owning its record questions, the Customer team
+    // reporting to it, and open work.
+    await sql`update seats set status = 'active', name = 'Operations', owns = ${COO_OWNS} where key = 'coo'`
+    await sql`update seats set owns = ${COS_OWNS} where key = 'chief_of_staff'`
+    await sql`update seats set reports_to = 'coo' where key = 'cx'`
+    const [c] = await sql`insert into tasks (exec, task, origin, status) values ('coo', 'TEST: restore 3b chase the deadlines', 'night', 'waiting') returning id`
+    cooTask = c.id
+    const [g1] = await sql`insert into gaps (directive_id, capability, why, created_at) values (${ask}, 'legal_filing', 'TEST: restore 3b', now()) returning id`
+    openGap = g1.id
+    // A draft being written when the backup was taken: its card was claimed.
+    const [g2] = await sql`insert into gaps (directive_id, capability, why, state, created_at) values (${ask}, 'payments', 'TEST: restore 3b', 'drafting', now()) returning id`
+    drafting = g2.id
+    await sql`select markos_ensure_gap_cards()`
+    // A night's gap (no ask) with its card, and a gap whose task was done elsewhere that still
+    // has an open card, as a backup made before the live-gap rule could hold.
+    const [ng] = await sql`insert into gaps (capability, why, created_at) values ('payments', 'TEST: restore 3b night gap', now()) returning id`
+    nightGap = ng.id
+    await sql`select markos_gap_card(${nightGap})`
+    const [dt] = await sql`insert into tasks (exec, task, origin, status) values ('cto', 'TEST: restore 3b done elsewhere', 'night', 'done') returning id`
+    doneTask = dt.id
+    const [dg] = await sql`insert into gaps (task_id, capability, why, created_at) values (${doneTask}, 'write_code', 'TEST: restore 3b done gap', now()) returning id`
+    doneGap = dg.id
+    await sql`insert into decisions (key, kind, question, options, tainted, state, created_at) values (${`gap:${doneGap}`}, 'gap', 'TEST', '[]'::jsonb, false, 'open', now())`
+    // The open card was listed in a morning email already (3b-6; the backfill above counts the
+    // cards it makes as listed, too).
+    await sql`insert into brief_email_waiting (decision_id, at) select id, now() from decisions where key = ${`gap:${openGap}`} on conflict do nothing`
+    await sql`insert into decisions (key, kind, directive_id, question, state, answered_by, answer, created_at)
+      values (${`gap:${drafting}`}, 'gap', ${ask}, 'TEST', 'answered', 'founder', 'Prepare it as a draft', now())`
+    const r = nativeDb('dump', full)
+    if (r.status !== 0) throw new Error(`dump failed: ${r.stderr}`)
+  })
+  afterAll(async () => {
+    nativeDb('restore', full)
+    fs.rmSync(tmp, { recursive: true, force: true })
+    await sql`delete from gaps where directive_id = ${ask}`
+    await sql`delete from directives where id = ${ask}`
+    await sql`delete from decisions where key in ${sql([`gap:${nightGap}`, `gap:${doneGap}`])}`
+    await sql`delete from gaps where id in ${sql([nightGap, doneGap])}`
+    await sql`delete from tasks where id in ${sql([eaTask, cooTask, doneTask])}`
+  })
+
+  it('a 3a backup with Myra\'s calendar seat active and open work for it: the seat is retired, the work Couldn\'t do it, and the Chief of Staff is Myra (3b-4)', async () => {
+    const r = nativeDb('restore', full)
+    expect(r.status, r.stderr).toBe(0)
+    const seats = await sql`select key, status, name from seats where key in ('ea', 'chief_of_staff') order by key`
+    expect(seats.map(s => [s.key, s.status, s.name])).toEqual([
+      ['chief_of_staff', 'active', 'Myra · Chief of Staff'],
+      ['ea', 'retired', 'Myra (calendar, retired)'],
+    ])
+    const [t] = await sql`select status, error_message, cannot_do_reason from tasks where id = ${eaTask}`
+    expect(t).toEqual({ status: 'cannot_do', error_message: 'This seat was retired', cannot_do_reason: 'other' })
+  })
+
+  it('a backup with the COO active, owning the record questions, with open work: the seat is retired, its record questions are the Chief of Staff\'s (once each), the Customer team reports to the Chief of Staff, and the work Couldn\'t do it (3b-5)', async () => {
+    const r = nativeDb('restore', full)
+    expect(r.status, r.stderr).toBe(0)
+    const rows = await sql`select key, status, name, owns, reports_to from seats where key in ('coo', 'chief_of_staff', 'cx') order by key`
+    const by = Object.fromEntries(rows.map(x => [x.key, x]))
+    expect([by.coo.status, by.coo.name]).toEqual(['retired', 'Operations (retired)'])
+    expect(by.coo.owns).toEqual(['operations', 'schedules', 'coordination across products', 'testers and programmes'])
+    expect(by.chief_of_staff.owns).toEqual([...COS_OWNS, 'what is stuck or overdue', 'what is waiting on the founder', 'deadlines'])
+    expect(by.cx.reports_to).toBe('chief_of_staff')
+    const [t] = await sql`select status, error_message, cannot_do_reason from tasks where id = ${cooTask}`
+    expect(t).toEqual({ status: 'cannot_do', error_message: 'This seat was retired', cannot_do_reason: 'other' })
+    // Run again (boot does): nothing moves twice.
+    await sql`select markos_ensure_seats()`
+    const [cos] = await sql`select owns from seats where key = 'chief_of_staff'`
+    expect(cos.owns).toEqual(by.chief_of_staff.owns)
+  })
+
+  it('the waiting-email rows come back with a full backup; a backup from before 3b-6 restores with none, and the table takes new rows (3b-6)', async () => {
+    let r = nativeDb('restore', full)
+    expect(r.status, r.stderr).toBe(0)
+    const listed = async () => (await sql`select d.key from brief_email_waiting w join decisions d on d.id = w.decision_id where d.directive_id = ${ask}`).map(x => x.key)
+    expect(await listed()).toEqual([`gap:${openGap}`])
+    const text = zlib.gunzipSync(fs.readFileSync(full)).toString('utf8')
+    expect(text).toContain('COPY public."brief_email_waiting" (')
+    const old = path.join(tmp, 'before-3b-6.sql.gz')
+    fs.writeFileSync(old, zlib.gzipSync(without(text, ['brief_email_waiting'])))
+    r = nativeDb('restore', old)
+    expect(r.status, r.stderr).toBe(0)
+    expect(await listed()).toEqual([])
+    await sql`insert into brief_email_waiting (decision_id, at) select id, now() from decisions where key = ${`gap:${openGap}`}`
+    expect(await listed()).toEqual([`gap:${openGap}`])
+  })
+
+  it('a night\'s gap (no ask) keeps its card through a restore; an open card whose task was done is withdrawn', async () => {
+    const r = nativeDb('restore', full)
+    expect(r.status, r.stderr).toBe(0)
+    const [n] = await sql`select state from decisions where key = ${`gap:${nightGap}`}`
+    expect(n.state).toBe('open')
+    const [d] = await sql`select state from decisions where key = ${`gap:${doneGap}`}`
+    expect(d.state).toBe('withdrawn')
+  })
+
+  it('the dump leaves the event log out', () => {
+    expect(zlib.gunzipSync(fs.readFileSync(full)).toString('utf8')).not.toContain('COPY public."run_events"')
+  })
+
+  it('no gaps.draft column and no gap cards in it: every open gap gets its card, a half-written draft is open again, and the event log is empty and writable', async () => {
+    let text = zlib.gunzipSync(fs.readFileSync(full)).toString('utf8')
+    text = withoutRows(withoutColumn(text, 'gaps', 'draft'), 'decisions', '\tgap:')
+    expect(text).not.toMatch(/COPY public."gaps" \([^)]*\bdraft\b/)
+    const old = path.join(tmp, 'before-3b.sql.gz')
+    fs.writeFileSync(old, zlib.gzipSync(text))
+    const r = nativeDb('restore', old)
+    expect(r.status, r.stderr).toBe(0)
+    const gaps = await sql`select id, state, draft from gaps where directive_id = ${ask} order by capability`
+    expect(gaps.map(g => [g.id, g.state, g.draft])).toEqual([[openGap, 'open', null], [drafting, 'open', null]])
+    const cards = await sql`select key, state, tainted from decisions where directive_id = ${ask} order by key`
+    expect(cards.map(c => [c.key, c.state])).toEqual([[`gap:${drafting}`, 'open'], [`gap:${openGap}`, 'open']].sort((x, y) => x[0].localeCompare(y[0])))
+    // The dump has no event log; the only events are the retirement closing the two retired
+    // seats' open tasks (a status event each).
+    const evs = await sql`select kind, task_id from run_events order by task_id`
+    expect(evs.map(e => [e.kind, e.task_id]).sort()).toEqual([['status', eaTask], ['status', cooTask]].sort())
+    const { recordEvent } = await import('@/lib/company/events')
+    await recordEvent({ kind: 'note', directiveId: ask, data: { detail: 'TEST: after a restore' } })
+    expect((await sql`select count(*)::int as n from run_events where directive_id = ${ask}`)[0].n).toBe(1)
+    await sql`delete from run_events where directive_id = ${ask}`
+  })
+
+  it('the same backup with its answered draft card: the card reopens with the gap (markos_restore_backfills)', async () => {
+    const r = nativeDb('restore', full)
+    expect(r.status, r.stderr).toBe(0)
+    const [g] = await sql`select state from gaps where id = ${drafting}`
+    expect(g.state).toBe('open')
+    const [c] = await sql`select state, answered_by, answer from decisions where key = ${`gap:${drafting}`}`
+    expect(c).toEqual({ state: 'open', answered_by: null, answer: null })
   })
 })
 

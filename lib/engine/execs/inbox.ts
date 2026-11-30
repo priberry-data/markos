@@ -1,5 +1,6 @@
 import { db } from '@/lib/db'
 import { openDecisions, type DecisionRow } from '@/lib/company/decisions'
+import { gapFix, gapIdOf, gapOptions, gapsByIds, type GapRow } from '@/lib/company/gaps'
 import { settingsHref } from '@/lib/ui/settings'
 import { askHref, hrefFor, nightHref } from '@/lib/ui/route-map'
 import { hideSecrets } from '@/lib/company/secret-scan'
@@ -11,7 +12,7 @@ import { nowMs } from '@/lib/utils/clock'
 
 export interface InboxItem {
   key: string
-  kind: 'goals' | 'decision' | 'clarify' | 'question' | 'warning' | 'profile' | 'strategy' | 'posts' | 'outreach' | 'pitches' | 'customer_emails' | 'todo' | 'bug' | 'setup'
+  kind: 'goals' | 'decision' | 'clarify' | 'question' | 'gap' | 'warning' | 'profile' | 'strategy' | 'posts' | 'outreach' | 'pitches' | 'customer_emails' | 'todo' | 'bug' | 'setup'
   title: string
   detail: string
   product: { id: string; name: string } | null
@@ -25,8 +26,12 @@ export interface InboxItem {
   /** Decisions (brief, clarify, question): the row, and a clarify's answers as buttons. */
   decisionId?: string
   options?: string[]
+  /** A gap card: each option's key (gaps.ts GapAction), sent by its button instead of the index. */
+  optionKeys?: string[]
   /** Built from a customer's words or pasted text: no one-click answer, only "write it in your words". */
   tainted?: boolean
+  /** A gap card: the fix the owned part wrote, to copy (write_code only). */
+  fix?: string
   /** One of the (at most) 3 decisions shown at the top; the rest wait under "(n) more waiting". */
   top?: boolean
 }
@@ -69,7 +74,7 @@ export async function inboxItems(): Promise<InboxItem[]> {
     supabase.from('pipeline').select('product_id').eq('stage', 'identified').not('pitch_body', 'is', null),
     supabase.from('customers').select('product_id').not('draft_body', 'is', null),
     // A to-do you said Not now to stays hidden until its time (lib/company/work.ts snooze).
-    supabase.from('tasks').select('id, task, due, product_id').eq('exec', 'founder').eq('status', 'queued')
+    supabase.from('tasks').select('id, task, due, product_id, directive_id').eq('exec', 'founder').eq('status', 'queued')
       .or(`snoozed_until.is.null,snoozed_until.lte.${new Date(nowMs()).toISOString()}`).order('due', { nullsFirst: false }),
     supabase.from('issues').select('product_id').eq('status', 'open').in('severity', ['critical', 'high']),
   ])
@@ -81,7 +86,14 @@ export async function inboxItems(): Promise<InboxItem[]> {
   // Decisions (lib/company/decisions.ts): the brief's (at most 3 a day), the Chief of Staff's one
   // question before routing (its answers as buttons), and a question a finished ask left open.
   // Their state lives in the table, so an answered one is simply not here.
-  for (const [n, d] of rankDecisions(decisions).entries()) {
+  // A gap card shows only while its gap is still open (lib/company/gaps.ts), with options fixed by
+  // code; a marked one shows none of them.
+  const gaps = new Map((await gapsByIds(decisions.filter(d => d.kind === 'gap').map(d => gapIdOf(d.key)).filter((x): x is string => !!x))).map(g => [g.id, g]))
+  const shownGap = (d: DecisionRow): GapRow | null => {
+    const g = d.kind === 'gap' ? gaps.get(gapIdOf(d.key) ?? '') : undefined
+    return g && g.state === 'open' ? g : null
+  }
+  for (const [n, d] of rankDecisions(decisions.filter(d => d.kind !== 'gap' || shownGap(d))).entries()) {
     const common = { key: decisionKey(d.id), product: null, count: 1, exec: d.seat ?? undefined, decisionId: d.id, tainted: d.tainted, top: n < TOP_DECISIONS }
     const ask = d.directive_id ? askHref(d.directive_id) : hrefFor('asks')
     if (d.kind === 'brief') {
@@ -91,6 +103,16 @@ export async function inboxItems(): Promise<InboxItem[]> {
       items.push({ ...common, kind: 'clarify', title: d.question || 'Your Chief of Staff needs one answer first', detail: 'Pick an answer, or write your own', href: ask, directiveId: d.directive_id ?? undefined, options: d.options })
     } else if (d.kind === 'question') {
       items.push({ ...common, kind: 'question', title: d.question, detail: 'Your ask left this open. Answer it in your own words, or say No', href: ask, directiveId: d.directive_id ?? undefined })
+    } else if (d.kind === 'gap') {
+      const g = shownGap(d)!
+      const marked = d.tainted || g.tainted
+      const fix = marked ? null : await gapFix(g)
+      const opts = marked ? [] : gapOptions(g.capability, fix !== null)
+      items.push({
+        ...common, kind: 'gap', title: d.question, tainted: marked, href: ask, directiveId: d.directive_id ?? undefined,
+        detail: marked ? 'Say how you want to handle it in your own words, or say No' : g.why,
+        options: opts.map(o => o.label), optionKeys: opts.map(o => o.action), ...(fix ? { fix } : {}),
+      })
     }
   }
   // Warnings that used to sit in the bell: a post that couldn't go out (or may have), approved
@@ -105,7 +127,7 @@ export async function inboxItems(): Promise<InboxItem[]> {
     })
   }
   for (const t of todos ?? []) {
-    items.push({ key: `todo-${t.id}`, kind: 'todo', title: t.task as string, detail: t.due ? `Due ${t.due}` : 'Your action item', product: t.product_id ? byId.get(t.product_id as string) ?? null : null, count: 1, href: hrefFor('meetings') })
+    items.push({ key: `todo-${t.id}`, kind: 'todo', title: t.task as string, detail: t.due ? `Due ${t.due}` : 'Your action item', product: t.product_id ? byId.get(t.product_id as string) ?? null : null, count: 1, href: t.directive_id ? askHref(t.directive_id as string) : hrefFor('today') })
   }
   for (const p of ps) {
     const prod = byId.get(p.id as string)!
@@ -143,6 +165,6 @@ export async function inboxItems(): Promise<InboxItem[]> {
 
   const order: InboxItem['kind'][] = ['goals', 'decision', 'warning', 'strategy', 'todo', 'profile', 'bug', 'setup', 'pitches', 'customer_emails', 'posts', 'outreach']
   // Every decision kind shares one place, so their own ranking (rankDecisions) stands.
-  const rank = (k: InboxItem['kind']) => order.indexOf(k === 'clarify' || k === 'question' ? 'decision' : k)
+  const rank = (k: InboxItem['kind']) => order.indexOf(k === 'clarify' || k === 'question' || k === 'gap' ? 'decision' : k)
   return items.sort((a, b) => rank(a.kind) - rank(b.kind))
 }

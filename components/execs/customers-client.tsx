@@ -1,14 +1,15 @@
 'use client'
 
+// The Customer team's page (customers you add, conversations you paste, drafts you approve)
+// and Quality checks' issue status. Moved here from office-client.tsx when the meetings pages
+// went (Slice 3b-4). A pasted conversation goes to the Customer team, and the work made from it
+// is marked as a customer's words (lib/engine/execs/customers.ts).
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
-import { CalendarPlus, Check, Loader2, Mail, Send, X } from 'lucide-react'
+import { Loader2, Mail, X } from 'lucide-react'
 import { Pill, tone } from '@/components/engine/ui'
 import { cn } from '@/lib/utils'
-import { EXEC_LABELS } from './brief-client'
-import { when } from '@/lib/utils/when'
-import { nowIso } from '@/lib/utils/clock'
 
 async function api(url: string, method: string, body?: unknown) {
   const res = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })
@@ -29,116 +30,6 @@ function useAct() {
     } finally { setBusy(null) }
   }
   return { busy, act }
-}
-
-
-/** "Set up 20 minutes with the CFO about team pricing" — Myra books it. */
-export function BookMeeting() {
-  const [text, setText] = useState('')
-  const { busy, act } = useAct()
-  return (
-    <div className="flex gap-2">
-      <input className={tone.input} value={text} onChange={e => setText(e.target.value)} disabled={busy !== null}
-        placeholder="Ask Myra: “set up time with the CFO about team pricing this week”"
-        onKeyDown={e => { if (e.key === 'Enter' && text.trim()) act('book', async () => { const r = await api('/api/meetings', 'POST', { text }); setText(''); toast.success(`Booked for ${when(r.scheduledAt)}`) }) }} />
-      <button className={tone.primaryBtn} disabled={busy !== null || !text.trim()}
-        onClick={() => act('book', async () => { const r = await api('/api/meetings', 'POST', { text }); setText(''); toast.success(`Booked for ${when(r.scheduledAt)}`) })}>
-        {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <CalendarPlus className="w-4 h-4" />} Book
-      </button>
-    </div>
-  )
-}
-
-export function RetryCalendar() {
-  const { busy, act } = useAct()
-  return (
-    <button className="text-xs text-mk-accent hover:underline disabled:opacity-50" disabled={busy !== null}
-      onClick={() => act('sync', () => api('/api/meetings', 'POST', { action: 'sync' }), 'Tried again')}>
-      {busy ? 'Trying…' : 'Try again'}
-    </button>
-  )
-}
-
-export function MeetingActions({ id, status }: { id: string; status: string }) {
-  const { busy, act } = useAct()
-  if (status === 'done' || status === 'cancelled' || status === 'missed') return null
-  return (
-    <div className="flex flex-wrap gap-2">
-      <button className={tone.ghostBtn} disabled={busy !== null}
-        onClick={() => act('re', async () => { const r = await api(`/api/meetings/${id}`, 'POST', { action: 'reschedule' }); toast.success(`Moved to ${when(r.scheduledAt)}`) })}>
-        Reschedule
-      </button>
-      <button className={tone.ghostBtn} disabled={busy !== null}
-        onClick={() => { if (confirm('Cancel this meeting?')) act('cancel', () => api(`/api/meetings/${id}`, 'POST', { action: 'cancel' }), 'Cancelled') }}>
-        Cancel
-      </button>
-    </div>
-  )
-}
-
-export interface Line { speaker: string; content: string }
-
-export function MeetingRoom({ id, status, lines }: { id: string; status: string; lines: Line[] }) {
-  const router = useRouter()
-  const [text, setText] = useState('')
-  const [busy, setBusy] = useState<'say' | 'end' | null>(null)
-  const open = status === 'scheduled' || status === 'in_progress'
-
-  async function say() {
-    if (!text.trim()) return
-    setBusy('say')
-    try { await api(`/api/meetings/${id}`, 'POST', { action: 'say', text }); setText(''); router.refresh() }
-    catch (err) { toast.error((err as Error).message) } finally { setBusy(null) }
-  }
-  async function end() {
-    setBusy('end')
-    try { await api(`/api/meetings/${id}`, 'POST', { action: 'end' }); toast.success('Myra wrote the minutes; action items are now tasks'); router.refresh() }
-    catch (err) { toast.error((err as Error).message) } finally { setBusy(null) }
-  }
-
-  return (
-    <div className="space-y-3">
-      <div className="space-y-2">
-        {lines.length === 0 && <p className={tone.muted}>{open ? 'Start the meeting: ask a question, or decide an agenda item.' : 'Nothing was said in this meeting.'}</p>}
-        {lines.map((l, i) => (
-          <div key={i} className={cn('rounded-xl px-4 py-2.5 max-w-[85%]', l.speaker === 'founder' ? 'ml-auto bg-mk-accent/20' : tone.inset)}>
-            <p className="text-[11px] text-mk-accent-soft mb-0.5">{l.speaker === 'founder' ? 'You' : EXEC_LABELS[l.speaker] ?? l.speaker}</p>
-            <p className="text-sm text-mk-body whitespace-pre-wrap">{l.content}</p>
-          </div>
-        ))}
-        {busy === 'say' && <p className={tone.muted}><Loader2 className="inline w-3 h-3 animate-spin mr-1" />thinking…</p>}
-      </div>
-      {open && (
-        <div className="space-y-2">
-          <div className="flex gap-2 items-end">
-            <textarea className={cn(tone.input, 'min-h-[60px]')} value={text} onChange={e => setText(e.target.value)} disabled={busy !== null}
-              placeholder="Ask, push back, or decide: “Go with option B, ship it Friday.”"
-              onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) say() }} />
-            <button className={tone.primaryBtn} disabled={busy !== null || !text.trim()} onClick={say}><Send className="w-4 h-4" /></button>
-          </div>
-          <button className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-medium bg-mk-ok text-mk-bg hover:opacity-90 disabled:opacity-50"
-            disabled={busy !== null} onClick={end}>
-            {busy === 'end' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />} End meeting — Myra writes the minutes
-          </button>
-        </div>
-      )}
-    </div>
-  )
-}
-
-export function TodoRow({ id, task, due, why }: { id: string; task: string; due: string | null; why: string | null }) {
-  const { busy, act } = useAct()
-  const overdue = due && due < nowIso().slice(0, 10)
-  return (
-    <div className={`${tone.inset} px-3 py-2 flex items-start gap-3`}>
-      <button aria-label="Done" disabled={busy !== null} onClick={() => act('done', () => api(`/api/tasks/${id}`, 'POST', { action: 'done' }), 'Done')}
-        className="mt-0.5 w-4 h-4 rounded border border-mk-faint hover:border-mk-ok shrink-0" />
-      <div className="flex-1">
-        <p className="text-sm text-mk-body">{task}</p>
-        <p className="text-[11px] text-mk-muted">{due && <span className={overdue ? 'text-mk-bad' : ''}>due {due}{overdue ? ' — overdue' : ''}</span>}{why ? ` · ${why}` : ''}</p>
-      </div>
-    </div>
-  )
 }
 
 export interface CustomerView {
@@ -257,23 +148,5 @@ export function IssueStatus({ id, status }: { id: string; status: string }) {
       className="bg-mk-card border border-mk-line rounded-lg px-2 py-1 text-xs text-mk-text">
       <option value="open">open</option><option value="fixed">fixed</option><option value="wont_fix">won’t fix</option>
     </select>
-  )
-}
-
-export function WorkingDay({ p }: { p: { work_start: string; work_end: string; meeting_windows: string; max_meetings_per_day: number; night_budget_usd: number } }) {
-  const [v, setV] = useState({ ...p })
-  const { busy, act } = useAct()
-  const field = (k: keyof typeof v, label: string, w = 'w-28') => (
-    <label className={`block ${w}`}><span className="block text-xs text-mk-muted mb-1.5">{label}</span>
-      <input className={tone.input} value={String(v[k])} onChange={e => setV({ ...v, [k]: e.target.value })} /></label>
-  )
-  return (
-    <div className="flex flex-wrap items-end gap-3">
-      {field('work_start', 'Day starts')}{field('work_end', 'Day ends')}
-      {field('meeting_windows', 'Meeting windows', 'w-64')}{field('max_meetings_per_day', 'Max meetings/day')}
-      {field('night_budget_usd', 'Night cap (USD)')}
-      <button className={tone.primaryBtn} disabled={busy !== null}
-        onClick={() => act('save', () => api('/api/profile', 'PATCH', { ...v, max_meetings_per_day: Number(v.max_meetings_per_day), night_budget_usd: Number(v.night_budget_usd) }), 'Saved — Myra will plan around it')}>Save</button>
-    </div>
   )
 }

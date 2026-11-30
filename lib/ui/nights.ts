@@ -5,7 +5,7 @@ import { marketingRuns } from '@/lib/engine/runs'
 import type { MorningBrief } from '@/lib/engine/schemas'
 import type { Analytics } from '@/lib/engine/execs/analytics'
 import { nowIso } from '@/lib/utils/clock'
-import { CALL_COLS, tagCalls, type CallRow } from './calls'
+import { CALL_COLS, tagCalls, tagEventCalls, type CallRow, type EventCall } from './calls'
 import { nightRows, type NightInfo, type NightRow, type NightTask } from './what-happened'
 
 export interface Night extends NightInfo {
@@ -51,18 +51,53 @@ export async function nightCalls(n: Pick<NightInfo, 'started_at' | 'finished_at'
   return tagCalls(data as Parameters<typeof tagCalls>[0])
 }
 
-/** One night's rows for What happened, with the calls they were counted from. */
-export async function nightDetail(n: Night): Promise<{ rows: NightRow[]; calls: CallRow[] }> {
+/** The night's call events (Slice 3b), each with the seat it counts toward; [] for an older night. */
+/** Pages of call events read for one night; past this the count is shown with "≈". */
+export const NIGHT_EVENT_PAGES = 20
+
+/**
+ * One night's call events, oldest first, read page by page (a database with a row cap, like
+ * Docker's 1,000, never cuts the list short silently). `complete` is false only when the last
+ * of `maxPages` pages came back full (so more may remain), or a page couldn't be read.
+ */
+export async function nightEventCalls(nightId: string, maxPages = NIGHT_EVENT_PAGES): Promise<{ calls: EventCall[]; complete: boolean }> {
+  const rows: Array<{ at: string; seat: string | null; data: Record<string, unknown> | null }> = []
+  const PAGE = 1000
+  let complete = false
+  for (let page = 0; page < maxPages; page++) {
+    const { data, error } = await db().from('run_events').select('at, seat, data').eq('night_id', nightId).eq('kind', 'call')
+      .order('at').order('id').range(rows.length, rows.length + PAGE - 1)
+    if (error) break
+    rows.push(...((data ?? []) as typeof rows))
+    // A page shorter than asked for is the last one.
+    if ((data?.length ?? 0) < PAGE) { complete = true; break }
+  }
+  const { seatForAgent } = await import('./team')
+  const calls = tagEventCalls(rows as Parameters<typeof tagEventCalls>[0]).map(c => ({ ...c, seat: c.seat ? seatForAgent(c.seat) : null }))
+  return { calls, complete }
+}
+
+/**
+ * One night's rows for What happened, with the calls they were counted from: its call events
+ * when it has them (exact), else the llm_calls rows made while it ran (by time window, "≈").
+ */
+export async function nightDetail(n: Night): Promise<{ rows: NightRow[]; calls: CallRow[]; exact: boolean; runMs: number }> {
   const supabase = db()
   const until = n.finished_at ?? nowIso()
-  const [calls, { data: tasks }, { data: reports }, { data: runs }] = await Promise.all([
-    nightCalls(n),
+  const [{ calls: events, complete }, { data: tasks }, { data: reports }, { data: runs }] = await Promise.all([
+    nightEventCalls(n.id),
     supabase.from('tasks').select('id, exec, directive_id, task, tainted, started_at').eq('night_id', n.id).order('started_at'),
     supabase.from('exec_reports').select('exec, created_at').eq('night_id', n.id),
     marketingRuns(supabase.from('agent_runs').select('run_type, started_at')).gte('started_at', n.started_at).lte('started_at', until),
   ])
+  const fromEvents = events.length > 0
+  // Exact only when every call event was read; otherwise the counts carry "≈".
+  const exact = fromEvents && complete
+  const calls = fromEvents ? events : await nightCalls(n)
   return {
-    rows: nightRows(n, calls, (tasks ?? []) as NightTask[], (reports ?? []) as Array<{ exec: string; created_at: string }>, (runs ?? []) as Array<{ run_type: string; started_at: string }>),
+    rows: nightRows(n, calls, (tasks ?? []) as NightTask[], (reports ?? []) as Array<{ exec: string; created_at: string }>, (runs ?? []) as Array<{ run_type: string; started_at: string }>, fromEvents ? events : null, complete),
     calls,
+    exact,
+    runMs: events.reduce((t, c) => t + c.runMs, 0),
   }
 }
