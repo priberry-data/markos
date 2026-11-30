@@ -268,7 +268,7 @@ describe('the night shift', () => {
   })
 
   it('puts a task stopped by the usage limit back in the queue', async () => {
-    const [id] = await createTasks([{ exec: 'cfo', productId: null, task: 'Limit test task' }])
+    const [id] = await createTasks([{ exec: 'cfo', productId: null, task: 'Limit test task', origin: 'night' }])
     usageLimit = true
     await expect(executeTask(id)).rejects.toMatchObject({ kind: 'usage_limit' })
     const { data } = await db().from('tasks').select('status').eq('id', id).single()

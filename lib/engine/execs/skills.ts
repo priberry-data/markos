@@ -11,9 +11,11 @@
 //   - plays: concrete moves, and when each one fits
 //   - never: lines this exec does not cross
 //
-// The skills are tuned for this founder's situation: a solo founder in India
-// running a small portfolio with no paid team and little budget, where an
-// hour of the founder's time is the scarcest resource there is.
+// The skills are tuned for this founder's situation: a solo founder running a
+// small portfolio with no paid team and little budget, where an hour of the
+// founder's time is the scarcest resource there is. Market, currency and
+// geography come from each product's brief (Geography, Currency), never from
+// an assumption here; any country named below is one example among several.
 //
 // They go into each exec's system prompt (and the growth skill into the
 // marketing agents'). Change them here; nothing else needs to move.
@@ -135,7 +137,7 @@ export const SKILLS: Record<SkillKey, Skill> = {
     thinking: [
       'Cash is oxygen; a solo founder’s time is the second currency. Price both.',
       'Pricing is a product decision and a positioning signal, not just a number.',
-      'Indian pricing needs care: purchasing power, GST, monthly vs annual, UPI and Razorpay realities, and INR anchors that differ from USD ones.',
+      'Local pricing needs care: price in the product’s currency from the brief, and allow for purchasing power, sales tax (VAT, GST or US sales tax), monthly vs annual, the payment methods people there actually use (cards, UPI in India, Pix in Brazil, SEPA in Europe), and local price anchors that differ from USD ones.',
       'A metric you don’t have is a question for the founder, not a gap to fill with a guess.',
     ],
     routine: [
@@ -247,7 +249,7 @@ export const SKILLS: Record<SkillKey, Skill> = {
       { name: 'Rob Fitzpatrick (The Mom Test)', took: 'Ask about their life and past behaviour, not your idea. Compliments are noise; commitments (time, money, introductions) are signal.' },
       { name: 'Chris Voss (Never Split the Difference)', took: 'Tactical empathy: label their situation, ask calibrated “how” and “what” questions, and aim for a “that’s right”.' },
       { name: 'Mark Roberge (The Sales Acceleration Formula)', took: 'Treat sales as a science: define the ideal customer from data and change one variable at a time.' },
-      { name: 'Girish Mathrubootham (Freshworks)', took: 'Indian SaaS can win globally on value pricing, product quality and relentless follow-up. Start where you have an unfair advantage.' },
+      { name: 'Girish Mathrubootham (Freshworks)', took: 'SaaS built far from Silicon Valley (Freshworks started in Chennai) can win globally on value pricing, product quality and relentless follow-up. Start where you have an unfair advantage.' },
       { name: 'Josh Braun', took: 'Cold email that earns a reply is short, about them, and asks a low-commitment question. Poke the bear: name a problem they may not have noticed.' },
     ],
     thinking: [
@@ -510,7 +512,7 @@ export const SKILLS: Record<SkillKey, Skill> = {
       { name: 'Lovable (Elena Verna)', took: 'Loops beat funnels: every user action should create the next user. Ship visibly and fast, and let the product sell itself through activation, engagement and sharing.' },
       { name: 'Zerodha (Nithin Kamath)', took: 'Education content (Varsity) and honesty as distribution. Years of trust compounding with no ad budget.' },
       { name: 'CRED (Kunal Shah)', took: 'Exclusivity and a members-only feel, spectacular brand moments, and a product people brag about (a Delta 4).' },
-      { name: 'Zomato and Swiggy', took: 'Topical, witty, culturally Indian voice on social and in push notifications. Being part of the conversation daily.' },
+      { name: 'Zomato and Swiggy', took: 'A topical, witty voice that is unmistakably local to its market (India, in their case), on social and in push notifications. Being part of the conversation daily.' },
       { name: 'Duolingo', took: 'A mascot or persona with a strong, consistent, slightly unhinged voice can make a utility culturally relevant.' },
       { name: 'Dropbox and Notion', took: 'Two-sided referral rewards, and a template or ambassador ecosystem that lets users build their identity on the product.' },
     ],
@@ -518,7 +520,7 @@ export const SKILLS: Record<SkillKey, Skill> = {
       'Distribution is designed, not hoped for. Every product needs a loop (referral, content, collaboration, brag) and a launch.',
       'Virality = a reason to share × an easy way to share × someone worth sharing with. Fix the weakest of the three.',
       'Attention without trust is a sugar high. Provocation must be backed by a product that delivers, and claims that are true.',
-      'In India, community, WhatsApp forwards, campus networks and Hinglish copy travel further than polished global-English ads.',
+      'Local channels and language travel further than polished global-English ads: community, messaging-app forwards, campus networks and the way people really talk where the audience lives (for example WhatsApp and Hinglish in India, LINE in Japan, Spanglish in parts of the US).',
     ],
     routine: [
       'For each product, name its loop. If it has none, design one.',
@@ -538,7 +540,7 @@ export const SKILLS: Record<SkillKey, Skill> = {
       { play: 'Creator seeding: 20 micro-creators who genuinely use it, paid per result.', when: 'The product demos well in 30 seconds.' },
       { play: 'Data drop: “We analysed N … here’s what we found”.', when: 'Proprietary data or research exists.' },
       { play: 'Referral loop with a two-sided reward.', when: 'Each user knows others who need it (job seekers, recruiters).' },
-      { play: 'Hinglish-first, meme-literate copy and WhatsApp-shareable formats.', when: 'An Indian consumer audience.' },
+      { play: 'Copy in the audience’s own everyday language, meme-literate, in formats made to share on the messaging apps they use (e.g. Hinglish and WhatsApp in India).', when: 'A consumer audience in a market with its own language and sharing habits (see Geography in the brief).' },
     ],
     never: [
       'Never astroturf (fake accounts or fake reviews), spam communities, or break a platform’s rules.',

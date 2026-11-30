@@ -11,10 +11,11 @@ Under the CMO sits a marketing team that researches the live web, drafts a strat
 **you approve**, writes your content, finds where your audience is, and reviews its
 own work before you see it.
 
-Single-user and local-only: no login, no cloud database, nothing deployed. **You choose the
+Single-user and local-only: no login, no cloud database, nothing deployed, no telemetry. **You choose the
 AI**: your Claude plan through Claude Code (the default, with no API key and no per-call bill),
 an API key from Gemini, OpenAI, OpenRouter, Groq, DeepSeek, Mistral and others, or a free model
-on your own computer with Ollama or LM Studio. See [Choosing your AI](#choosing-your-ai).
+on your own computer with Ollama or LM Studio. See [Choosing your AI](#choosing-your-ai), and
+[Privacy](#privacy-what-leaves-your-computer) for everything that does leave your computer.
 
 ## What it is
 
@@ -26,8 +27,11 @@ nothing is posted or sent without your click.
 
 MarkOS runs on **Mac, Windows and Linux**. On every change, [CI](.github/workflows/ci.yml)
 installs it from scratch on Windows x64, Linux (x64 and arm64) and an Intel Mac, with the one-line installers
-too, starts the server, checks its pages, backs up, runs a night shift and schedules it, and runs
-the full test suite. Apple-silicon Macs get the same run weekly (GitHub's arm64 Macs are often
+too, starts the server, checks its pages, backs up, runs a night shift and the full test suite.
+Its newest steps schedule the night shift the way install does (launchd on the Mac, a systemd
+timer or cron on Linux, Task Scheduler on Windows), check the job before removing it, then
+uninstall and check the app and shortcut are gone and the data is still there (the CI runs show
+where each step has passed). Apple-silicon Macs get the same run weekly (GitHub's arm64 Macs are often
 at capacity) and by hand before releases. MarkOS has been used day to day on a Mac.
 
 CI also runs MarkOS against a real model on the CI machine (Ollama with a small model), through
@@ -40,7 +44,8 @@ rest need keys, so they're checked against stubs of the OpenAI chat-completions 
 OpenRouter's documented search format, not live). If anything fails on your machine, please
 [open an issue](https://github.com/priberry-data/markos/issues).
 
-- **Mac** (Apple silicon or Intel), **Windows 10 or 11** (x64), or **Linux** (x64 or arm64)
+- **Mac** (Apple silicon or Intel), **Windows 10 or 11** (x64 only), or **Linux** (x64 or arm64).
+  Windows on ARM is not supported yet: `doctor` stops there.
 - Node 22 or newer (`node --version`), from [nodejs.org](https://nodejs.org), your package manager, nvm, fnm or volta
 - An AI for the team, any one of these (you pick it in Settings → Your AI after installing):
   - **Claude Code**, signed in to your Claude plan: no per-call bill.
@@ -93,6 +98,7 @@ node scripts/markos.mjs start | stop      # the server and database, without a w
 node scripts/markos.mjs night-shift       # run the night shift daily at 02:00 (add "remove" to undo)
 node scripts/markos.mjs backup            # back up your data now
 node scripts/markos.mjs restore <file>    # put a backup back
+node scripts/markos.mjs uninstall         # take MarkOS off this computer, keeping your data
 ```
 
 **Where MarkOS keeps its files**
@@ -109,7 +115,8 @@ Postgres from npm (once) and PostgREST from its GitHub release, checked against 
 checksum, into the `runtime` folder above. Pages poll for updates every few seconds, and only
 while the tab is visible.
 
-**The database stays on your computer.** Both ports listen on 127.0.0.1 only. Each install
+**The database stays on your computer** (its backups may not: on a Mac they go to iCloud Drive
+when it's on, see [Your data](#your-data)). Both ports listen on 127.0.0.1 only. Each install
 signs its keys with its own random secret (`jwt-secret` in the data folder), and a request
 without the server's key gets nothing.
 
@@ -121,6 +128,37 @@ untouched. To set up a new install on Docker anyway, use `./install.sh --docker`
 (`MARKOS_VM_MEMORY`), runs only the Supabase services MarkOS uses, and binds them to this
 Mac. Start a Docker database with the scripts, not a bare `supabase start`: without this
 install's secret it comes up on keys that match nothing.
+
+**Uninstall**
+
+From the MarkOS folder (`~/markos` if you used the one-line install), on any system:
+
+```bash
+node scripts/markos.mjs uninstall                 # remove MarkOS, keep your data
+node scripts/markos.mjs uninstall --dry-run       # only list what it would remove and keep
+node scripts/markos.mjs uninstall --delete-data   # remove your data too
+```
+
+It removes the scheduled night shift (launchd, Task Scheduler, or the systemd timer or cron line),
+the MarkOS app or shortcut on your Desktop (and the Linux app-menu entry), the server and database
+if they are running, and the database programs. It asks you to type `yes` first (`--yes` skips
+that), then prints exactly what it removed and where your data is.
+
+Your data stays: the database, its keys, `ai.json` (your AI settings), backups and logs, in the
+folder in the table above. `--delete-data` removes those too, only after you type
+`delete my MarkOS data`; nothing skips that step. It never deletes anything outside MarkOS's own
+folders: backups kept elsewhere (iCloud Drive on a Mac, or `MARKOS_BACKUP_DIR`) and the MarkOS code
+folder, with its `.env.local`, are listed for you to delete yourself.
+
+It removes only what this install made: its own night job (a second install with its own
+`MARKOS_HOME` has its own job name) and only if it runs this copy of MarkOS, a shortcut only if it
+opens this copy, and the server only if it runs from this copy's folder. If another copy of MarkOS
+uses the same data folder (its server is running, or the night job runs it), uninstall removes
+nothing and says so: uninstall from that copy, or give each copy its own `MARKOS_HOME`. It never
+touches a folder without MarkOS's own files in it, or your home folder; the database programs stay
+while anything still runs from them. It won't run while the team is working or a MarkOS window is
+open. An install on Docker (Mac) keeps its database in Docker; uninstall leaves Docker
+alone.
 
 ## First run
 
@@ -139,6 +177,9 @@ install's secret it comes up on keys that match nothing.
    - your own X / LinkedIn app keys, then connect them in Settings so approved posts go out on time
    - `GEMINI_API_KEY` / `ANTHROPIC_API_KEY`, if you'd rather keep those keys here than in
      Settings (these win over Settings)
+   - `FIRECRAWL_API_KEY` to read product sites through Firecrawl, or `MARKOS_JINA_READER=1` to let
+     the r.jina.ai page reader read them when Firecrawl isn't set up or fails (both off by default; see
+     [Privacy](#privacy-what-leaves-your-computer))
 
 ## Choosing your AI
 
@@ -216,7 +257,7 @@ enforces them.
 | An AI that can't search the web is never asked to: searches go to one that can, or the agent says it had none. A team on your Claude plan never has its searches moved onto a per-call API bill. | `tests/llm/routing.test.ts`, `tests/engine/execs.test.ts` "goes on without the web, and says why" |
 | A cited file must be a real file inside a folder the agent could read (a full path, or one relative to that folder, as the code digest lists them), and never a secret file. | `tests/engine/citation.test.ts` |
 | API keys entered in Settings are saved readable only by you, in MarkOS's own folder, and never sent back to the browser. | `tests/llm/openai-compat.test.ts` "the saved connection" |
-| The server answers only this computer. Other websites (a page another program serves on this computer included), and pages whose domain points at 127.0.0.1, can't change anything. Scripts need a local token. | `tests/utils/local-guard.test.ts` |
+| The server answers only this computer. Other websites (a page another program serves on this computer included), and pages whose domain points at 127.0.0.1, can't change anything. A change needs a click in the MarkOS window (it carries this start-up's nonce); the local token opens only the night shift's `/api/night`. | `tests/utils/local-guard.test.ts` |
 | The database gives nothing to a request with no key or the anon key, so a web page can't read it through 127.0.0.1. | `tests/engine/db-access.test.ts` |
 | Database keys and the local token never appear on a command line, where any user of the computer could read them with `ps`. | `tests/utils/script-secrets.test.ts` |
 | A post goes out with the words the piece holds at the moment it is claimed, never an older copy. A post whose outcome is unclear (the connection dropped, no answer) goes back to drafts for you to check instead of being sent again, so it can't post twice. | `tests/engine/publish.test.ts` "what goes out is the claimed row, and an unsure post is never retried" |
@@ -238,9 +279,48 @@ come back as drafts to approve again. Secrets in `.env.local` and your X /
 LinkedIn connections are never in git or the backups: keep the secrets in your password
 manager, and reconnect the accounts after a restore.
 
-The server listens only on 127.0.0.1. Changes through its API need either the MarkOS window
-itself or the local token (`local-token` in the data folder), which is
-created on first start and used by the night shift.
+The server listens only on 127.0.0.1. Changes through its API need a click in the MarkOS window
+(a same-origin request carrying this start-up's nonce). The local token (`local-token` in the data
+folder, created on first start) opens only `/api/night`, for the night shift; a script that tries
+anything else with it is refused.
+
+## Privacy: what leaves your computer
+
+MarkOS sends no usage data of its own, and it turns off Next.js's telemetry
+(`NEXT_TELEMETRY_DISABLED=1`) for every build and start it runs. Your data lives in the database
+on your computer. These are the things that do go out, and how to change each:
+
+- **Calls to the AI you pick.** That is the point: prompts (with your product brief, and a digest
+  of your code for AIs other than Claude Code) go to Claude Code's servers, or to the provider of
+  your API key. Web searches go to the AI that searches (see [Choosing your AI](#choosing-your-ai)).
+  A model on your computer (Ollama, LM Studio) keeps prompts on it, but if Claude Code or a
+  Gemini, Anthropic or OpenRouter key is also set up, web searches go there.
+- **Reading your product's site.** REX reads your site, and QA checks its key pages each night.
+  This computer fetches those pages itself. With `FIRECRAWL_API_KEY` set, REX reads through
+  Firecrawl instead, which gets the address. The r.jina.ai page reader is **off** unless you add
+  `MARKOS_JINA_READER=1` to `.env.local`; then, whenever Firecrawl isn't set up or fails, the
+  address goes to r.jina.ai first, and this computer reads the page only if that fails too.
+  (`MARKOS_DISABLE_JINA_FALLBACK=1`, the old switch, still turns it off.) Settings → Privacy shows
+  which are on.
+- **Backups on a Mac go to iCloud Drive** (*MarkOS Backups*) when iCloud Drive is on, so they
+  survive the computer. To keep them on the Mac, set `MARKOS_BACKUP_DIR` to a local folder in
+  `~/.zshenv` (see [Your data](#your-data)). On Windows and Linux they stay in the data folder.
+- **Dictation.** The mic uses your browser's speech recognition. Chrome sends the audio to Google
+  to turn it into text (other browsers may send it to their maker). Typing sends nothing.
+- **Only after you say so:** emails and pitches go out through Resend when you click Send; posts
+  go to X or LinkedIn at their scheduled time once you've approved them; and the sign-in to
+  connect those accounts happens when you start it.
+- **Databases you connect** (Settings → Data connections): MarkOS runs read-only queries against
+  them, wherever they are hosted.
+- **Installing and building.** `npm install` downloads packages from npm (the database too). The
+  installer downloads PostgREST from its GitHub release and checks it against a pinned sha256
+  before using it. Each build fetches the Inter font from Google Fonts (`next/font`), at build time
+  only; the running app serves it from your computer.
+
+So "nothing leaves your computer" is not a claim MarkOS makes, even on a local model: the page
+reads, the backups on a Mac and dictation above still apply. What it does promise is that your
+prompts stay on your computer with a local model and no other AI set up, and that nothing is sent
+or posted without your approval.
 
 ## The executive team
 
@@ -306,7 +386,8 @@ hop only, never a chain). Anything public waits for your one-tap OK:
 **The night shift** reads any new product, works your queued instructions first,
 gives two products (the longest-waiting) a full marketing and prospecting pass,
 collects every exec's report, and then writes the brief. It fits a Claude plan:
-- a nightly cap stops the shift cleanly
+- a nightly cap, checked before every AI call (not only between steps), stops the shift
+  cleanly; each task and report in it also has its own cap
 - if the plan's usage limit resets before morning, the shift waits for the reset and
   carries on
 - otherwise it stops, and the brief says what didn't happen
@@ -326,7 +407,7 @@ REX research ──► SAGE strategy ──► you approve / edit / ask for a re
                                         │
                       ARIA reviews everything; sends back what must change
                                         │
-                     Approvals · Today · export · LYRA · weekly PULSE review
+                     Approvals · Today · export · weekly PULSE review
 ```
 
 | Agent | Does | Runs |
@@ -342,7 +423,6 @@ REX research ──► SAGE strategy ──► you approve / edit / ask for a re
 | **IVY** | Sourced investor targets and narrative | Only when "currently raising" |
 | **ARIA** | Reviews every draft; code checks + judgement; one targeted revision | Every run |
 | **PULSE** | Weekly review from real activity and your numbers; proposes strategy changes for you to approve | On demand |
-| **LYRA** | The assistant: answers anything, proposes actions you confirm with one click | Side panel |
 
 ## What it guarantees
 
@@ -360,9 +440,12 @@ REX research ──► SAGE strategy ──► you approve / edit / ask for a re
 - **Never sends on its own.** Outreach needs an address you confirmed, no placeholders,
   and a configured sender.
 - **Usage is visible and capped.** Every AI call is recorded (`llm_calls`). Each run and
-  each night has a cap (Settings), measured as API-equivalent value. On Claude Code
-  nothing is billed per call, and local models cost nothing. For API keys MarkOS can't
-  price (all but Gemini, the Anthropic API and OpenRouter), set a limit with the provider.
+  each night has a cap (Settings), measured as API-equivalent value and checked before
+  every AI call. On Claude Code nothing is billed per call, and local models cost nothing.
+  A call whose price MarkOS can't compute (all API keys but Gemini, the Anthropic API and
+  OpenRouter, and models those report at $0) is shown as "price unknown", never $0. The
+  dollar cap can't count it, so the night's 40-call and 5-hour limits hold it instead, and
+  Settings says so. Set a spend limit with the provider too.
 - **Numbers are real or blank.** Exec reports take numbers only from facts gathered by
   code (git, the database) or that you entered. A number with no basis is removed.
 
@@ -371,6 +454,9 @@ REX research ──► SAGE strategy ──► you approve / edit / ask for a re
 On any system: `node scripts/markos.mjs start` brings up the database once, then the commands
 below work. On an Apple Silicon Mac, make sure `node` is the arm64 build (`node -p process.arch` prints
 `arm64`). An x86 Node under Rosetta works but is slow and can break the CSS build.
+
+MarkOS turns Next.js telemetry off when it builds or starts the app. The commands below run Next
+directly, so set `NEXT_TELEMETRY_DISABLED=1` in your shell to keep it off there too.
 
 ```bash
 node scripts/native-db.mjs start                   # start the database (MarkOS does it on open)
@@ -382,12 +468,12 @@ node scripts/markos.mjs night                      # a night shift now, the way 
 
 ```
 lib/llm/            provider-neutral AI layer (Claude Code default; Gemini, Anthropic API, any OpenAI-compatible API, Ollama), ledger, caps
-lib/engine/         brain (shared brief), agents, ARIA review, orchestrator, items, LYRA, schemas
+lib/engine/         brain (shared brief), agents, ARIA review, orchestrator, items, schemas
 lib/engine/execs/   the executive team: roster, facts, reports, tasks, Chief of Staff, intake, night shift
 lib/social/         posting approved content to X / LinkedIn
 app/(dashboard)/    Today, Approvals, Research, Strategy, Content, Distribution, Search, …
 supabase/migrations the schema, then one file per later change (applied at start)
-scripts/            markos.mjs (install, open, start, stop, night shift, backup; every system), native-db.mjs (the database),
+scripts/            markos.mjs (install, open, start, stop, night shift, backup; every system), uninstall.mjs, native-db.mjs (the database),
                     paths.mjs (per-system folders); Mac extras: make-desktop-app.sh, night-shift.sh, lib-start.sh
 ```
 

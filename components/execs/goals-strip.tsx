@@ -3,6 +3,7 @@ import { Target } from 'lucide-react'
 import { Avatar } from './team-card'
 import { ConfirmGoals, ProposeGoals } from './goals-client'
 import type { Goal } from '@/lib/engine/execs/goals'
+import { nowMs } from '@/lib/utils/clock'
 
 // "What we're working toward" — the first thing on Home and in the room.
 
@@ -59,8 +60,7 @@ export function GoalsStrip({ goals, products, compact = false }: { goals: Goal[]
 function Meta({ g }: { g: Goal }) {
   const pct = g.target && g.current !== null ? Math.min(100, Math.round((Number(g.current) / Number(g.target)) * 100)) : null
   // A server component renders once per request, so reading the clock here is safe.
-  // eslint-disable-next-line react-hooks/purity
-  const days = g.due ? Math.ceil((Date.parse(g.due) - Date.now()) / 86400_000) : null
+  const days = g.due ? Math.ceil((Date.parse(g.due) - nowMs()) / 86400_000) : null
   return (
     <div className="mt-1 space-y-1">
       <p className="text-xs text-mk-muted">

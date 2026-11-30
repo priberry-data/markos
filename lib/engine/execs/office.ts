@@ -1,5 +1,5 @@
 import { db } from '@/lib/db'
-import { generateObject } from '@/lib/llm'
+import { generateObject } from '@/lib/company/llm'
 import { addEvent, calendarEnabled, removeEvent } from '@/lib/calendar/mac'
 import {
   AgendaSchema, MeetingRequestSchema, MeetingTurnSchema, MinutesSchema, EXEC_KEYS,
@@ -9,6 +9,7 @@ import { applyModelSettings, portfolio, renderPortfolio, workContext } from './c
 import { EXECS, systemFor } from './roster'
 import { createTasks } from './tasks'
 import { post } from './team-room'
+import { now as clockNow, nowIso, nowMs } from '@/lib/utils/clock'
 
 // The founder's office, run by the Executive Assistant.
 //
@@ -106,7 +107,7 @@ export async function bookMeeting(args: {
 }): Promise<{ id: string; scheduledAt: Date } | null> {
   const s = await settings()
   const duration = [15, 20, 30, 45].includes(args.durationMin ?? 0) ? args.durationMin! : 20
-  const from = new Date(Math.max(Date.now() + 30 * MIN, args.earliest?.getTime() ?? 0))
+  const from = new Date(Math.max(nowMs() + 30 * MIN, args.earliest?.getTime() ?? 0))
   const slot = findSlot({ from, durationMin: duration, windows: s.windows, maxPerDay: s.maxPerDay, busy: await busyFrom(from) })
   if (!slot) return null
 
@@ -205,7 +206,7 @@ export async function syncToCalendar(meetingId: string) {
 export async function retryCalendarSync() {
   if (!calendarEnabled()) return
   const { data } = await db().from('meetings').select('id').eq('status', 'scheduled').is('calendar_uid', null)
-    .gte('scheduled_at', new Date().toISOString()).limit(10)
+    .gte('scheduled_at', nowIso()).limit(10)
   for (const m of data ?? []) await syncToCalendar(m.id as string)
 }
 
@@ -216,7 +217,7 @@ export async function cancelMeeting(meetingId: string, opts: { quiet?: boolean }
   }
   const removed = m?.calendar_uid ? await removeEvent(m.calendar_uid as string) : true
   await db().from('meetings').update({
-    status: 'cancelled', updated_at: new Date().toISOString(),
+    status: 'cancelled', updated_at: nowIso(),
     calendar_error: removed ? null : 'Cancelled here, but the event could not be removed from your Calendar — delete it there.',
   }).eq('id', meetingId)
 }
@@ -227,11 +228,11 @@ export async function rescheduleMeeting(meetingId: string) {
   if (!m) throw new Error('Meeting not found')
   if (m.calendar_uid) await removeEvent(m.calendar_uid as string)
   const s = await settings()
-  const from = new Date(Math.max(Date.now() + 30 * MIN, new Date(m.scheduled_at as string).getTime() + 60 * MIN))
+  const from = new Date(Math.max(nowMs() + 30 * MIN, new Date(m.scheduled_at as string).getTime() + 60 * MIN))
   const busy = (await busyFrom(from)).filter(b => b.start.getTime() !== new Date(m.scheduled_at as string).getTime())
   const slot = findSlot({ from, durationMin: Number(m.duration_min), windows: s.windows, maxPerDay: s.maxPerDay, busy })
   if (!slot) throw new Error('No free slot in the next two weeks — widen your meeting windows in Settings.')
-  await supabase.from('meetings').update({ scheduled_at: slot.toISOString(), calendar_uid: null, calendar_error: null, updated_at: new Date().toISOString() }).eq('id', meetingId)
+  await supabase.from('meetings').update({ scheduled_at: slot.toISOString(), calendar_uid: null, calendar_error: null, updated_at: nowIso() }).eq('id', meetingId)
   await syncToCalendar(meetingId)
   return slot
 }
@@ -243,11 +244,11 @@ export async function rescheduleMeeting(meetingId: string) {
  */
 export async function addToUpcomingDecisionMeeting(item: string, owner: string): Promise<{ id: string; title: string; at: string } | null> {
   const { data: m } = await db().from('meetings').select('id, title, agenda, scheduled_at').eq('status', 'scheduled').eq('kind', 'decision')
-    .gte('scheduled_at', new Date().toISOString()).lte('scheduled_at', new Date(Date.now() + 3 * 86400_000).toISOString())
+    .gte('scheduled_at', nowIso()).lte('scheduled_at', new Date(nowMs() + 3 * 86400_000).toISOString())
     .order('scheduled_at').limit(1).maybeSingle()
   if (!m) return null
   const agenda = [...(m.agenda as Array<{ item: string; owner: string; decision_needed: boolean }>), { item, owner, decision_needed: true }]
-  const { error } = await db().from('meetings').update({ agenda, updated_at: new Date().toISOString() }).eq('id', m.id)
+  const { error } = await db().from('meetings').update({ agenda, updated_at: nowIso() }).eq('id', m.id)
   if (error) throw new Error(`Could not update the agenda: ${error.message}`)
   return { id: m.id as string, title: m.title as string, at: m.scheduled_at as string }
 }
@@ -258,7 +259,7 @@ export async function bookFromRequest(text: string, signal?: AbortSignal) {
   const products = await portfolio()
   const { data: req } = await generateObject({ agent: 'ea', signal }, {
     system: systemFor('ea'),
-    prompt: `PRODUCTS:\n${renderPortfolio(products)}\n\nTEAM: ${EXEC_KEYS.filter(k => k !== 'ea').map(k => `${k} (${EXECS[k].title})`).join(', ')}\n\nToday is ${new Date().toISOString().slice(0, 10)}. The founder asked: """${text}"""\nWork out who should be in the meeting, about what, and for how long.`,
+    prompt: `PRODUCTS:\n${renderPortfolio(products)}\n\nTEAM: ${EXEC_KEYS.filter(k => k !== 'ea').map(k => `${k} (${EXECS[k].title})`).join(', ')}\n\nToday is ${nowIso().slice(0, 10)}. The founder asked: """${text}"""\nWork out who should be in the meeting, about what, and for how long.`,
     schema: MeetingRequestSchema,
     purpose: 'meeting request',
   })
@@ -282,11 +283,11 @@ export async function planMeetings(nightId: string, signal?: AbortSignal): Promi
   const supabase = db()
   const { data: reports } = await supabase.from('exec_reports').select('exec, product_id, report').eq('night_id', nightId)
   const { data: upcoming } = await supabase.from('meetings').select('execs, product_id, kind, scheduled_at')
-    .eq('status', 'scheduled').gte('scheduled_at', new Date().toISOString())
+    .eq('status', 'scheduled').gte('scheduled_at', nowIso())
   const booked: string[] = []
 
   // Weekly staff meeting: the first working day of the week, if none is booked this week.
-  const now = new Date()
+  const now = clockNow()
   const weekStart = new Date(now); weekStart.setDate(now.getDate() - ((now.getDay() + 6) % 7)); weekStart.setHours(0, 0, 0, 0)
   const { count: staffThisWeek } = await supabase.from('meetings').select('id', { count: 'exact', head: true })
     .eq('kind', 'staff').gte('scheduled_at', weekStart.toISOString()).neq('status', 'cancelled')
@@ -303,7 +304,7 @@ export async function planMeetings(nightId: string, signal?: AbortSignal): Promi
   // decisions, spread across execs so nothing important hides behind one
   // busy area. Everything else stays written, in the Inbox and the brief.
   const pendingDecision = (upcoming ?? []).some(m => m.kind === 'decision' &&
-    Date.parse(m.scheduled_at as string) - Date.now() < 2 * 86400_000)
+    Date.parse(m.scheduled_at as string) - nowMs() < 2 * 86400_000)
   if (pendingDecision) return booked
 
   const { data: productRows } = await supabase.from('products').select('id, name')
@@ -388,14 +389,14 @@ export async function endMeeting(meetingId: string) {
   if (!m) throw new Error('Meeting not found')
   const { data: transcript } = await supabase.from('meeting_messages').select('speaker, content').eq('meeting_id', meetingId).order('created_at')
   if (!transcript?.length) {
-    await supabase.from('meetings').update({ status: 'missed', updated_at: new Date().toISOString() }).eq('id', meetingId)
+    await supabase.from('meetings').update({ status: 'missed', updated_at: nowIso() }).eq('id', meetingId)
     return null
   }
   await applyModelSettings()
   const products = await portfolio()
   const { data: minutes } = await generateObject({ agent: 'ea' }, {
     system: systemFor('ea'),
-    prompt: `Write the minutes of this meeting. Record only what was actually said or decided. Every action item gets one owner (an exec key, or "founder") and a due date (default: within 3 working days of ${new Date().toISOString().slice(0, 10)}).
+    prompt: `Write the minutes of this meeting. Record only what was actually said or decided. Every action item gets one owner (an exec key, or "founder") and a due date (default: within 3 working days of ${nowIso().slice(0, 10)}).
 
 PRODUCTS:\n${renderPortfolio(products)}
 MEETING: ${m.title}
@@ -407,10 +408,11 @@ TRANSCRIPT:\n${transcript.map(t => `${t.speaker === 'founder' ? 'Founder' : EXEC
 
   const byName = new Map(products.map(p => [p.name.toLowerCase(), p.id]))
   const productOf = (name: string | null) => (name ? byName.get(name.toLowerCase()) ?? null : (m.product_id as string | null))
-  // The founder's decisions in a meeting carry the founder's authority: these tasks can hand work on.
+  // Action items are the model's reading of the minutes, not the founder's click, so they
+  // carry the meeting's authority: they run, but can't hand work on or book more meetings.
   await createTasks(minutes.action_items.filter(a => a.owner !== 'founder' && a.owner !== 'ea').map(a => ({
     exec: a.owner as ExecKey, productId: productOf(a.product), task: a.task, due: a.due,
-    why: `Agreed in “${m.title}”`, origin: 'founder',
+    why: `Agreed in “${m.title}”`, origin: 'meeting',
   })))
   // The founder's own action items: tracked by the EA, never executed by an agent.
   const founderItems = minutes.action_items.filter(a => a.owner === 'founder')
@@ -421,14 +423,14 @@ TRANSCRIPT:\n${transcript.map(t => `${t.speaker === 'founder' ? 'Founder' : EXEC
     })))
     if (error) throw new Error(`Could not save your action items: ${error.message}`)
   }
-  await supabase.from('meetings').update({ status: 'done', minutes, updated_at: new Date().toISOString() }).eq('id', meetingId)
+  await supabase.from('meetings').update({ status: 'done', minutes, updated_at: nowIso() }).eq('id', meetingId)
   return minutes
 }
 
 /** Meetings whose time passed without anyone opening them. */
 export async function markMissedMeetings() {
-  await db().from('meetings').update({ status: 'missed', updated_at: new Date().toISOString() })
-    .eq('status', 'scheduled').lt('scheduled_at', new Date(Date.now() - 6 * 3600_000).toISOString())
+  await db().from('meetings').update({ status: 'missed', updated_at: nowIso() })
+    .eq('status', 'scheduled').lt('scheduled_at', new Date(nowMs() - 6 * 3600_000).toISOString())
 }
 
 /** Cancel Myra's upcoming decision meetings and plan again from the latest night's reports. */
@@ -437,7 +439,7 @@ export async function replanMeetings(signal?: AbortSignal): Promise<string[]> {
   const { data: night } = await supabase.from('nights').select('id').not('brief', 'is', null).order('started_at', { ascending: false }).limit(1).maybeSingle()
   if (!night) return []
   const { data: mine } = await supabase.from('meetings').select('id').eq('status', 'scheduled').eq('kind', 'decision').eq('created_by', 'ea')
-    .gte('scheduled_at', new Date().toISOString())
+    .gte('scheduled_at', nowIso())
   for (const m of mine ?? []) await cancelMeeting(m.id as string, { quiet: true })
   const booked = await planMeetings(night.id as string, signal)
   if ((mine ?? []).length) {

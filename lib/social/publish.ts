@@ -1,6 +1,8 @@
 import { db } from '@/lib/db'
 import { findPlaceholder } from '@/lib/engine/sources'
 import { notify } from '@/lib/engine/store'
+import { bootSafety, safetySweep } from '@/lib/company/boot'
+import { nowMs } from '@/lib/utils/clock'
 
 // Posting to X and LinkedIn — only ever what the founder approved.
 //
@@ -9,7 +11,11 @@ import { notify } from '@/lib/engine/store'
 // back to draft (lib/engine/items.ts). An approved piece goes out when its scheduled
 // time arrives, if that platform is connected. If MarkOS isn't running at that
 // time it goes out the next time it is, and the post records when it really
-// went out.
+// went out — but never stale: an approval expires 7 days after the click, nothing
+// posts more than 12 hours past its send time without a fresh click, and nothing
+// posts while sends are held (Pause, Away, a restored backup). Those rules live in
+// the claim (claim_due_post in the database), and boot applies them before the
+// first tick (lib/company/boot.ts).
 
 export type SocialPlatform = 'twitter' | 'linkedin'
 
@@ -56,7 +62,7 @@ async function token(platform: SocialPlatform): Promise<TokenRow> {
   const { data } = await db().from('social_tokens').select('*').eq('platform', platform).maybeSingle()
   if (!data) throw new PostError(`${platform === 'twitter' ? 'X' : 'LinkedIn'} isn't connected. Connect it in Settings.`, true)
   const row = data as TokenRow
-  const expiring = row.token_expires_at && Date.parse(row.token_expires_at) < Date.now() + 60_000
+  const expiring = row.token_expires_at && Date.parse(row.token_expires_at) < nowMs() + 60_000
   if (platform === 'twitter' && expiring) return refreshTwitter(row)
   if (platform === 'linkedin' && expiring) throw new PostError('The LinkedIn connection expired. Reconnect it in Settings.', true)
   return row
@@ -83,7 +89,7 @@ async function refreshTwitter(row: TokenRow): Promise<TokenRow> {
     ...row,
     access_token: t.access_token,
     refresh_token: t.refresh_token ?? row.refresh_token,
-    token_expires_at: t.expires_in ? new Date(Date.now() + t.expires_in * 1000).toISOString() : null,
+    token_expires_at: t.expires_in ? new Date(nowMs() + t.expires_in * 1000).toISOString() : null,
   }
   await db().from('social_tokens').update({
     access_token: next.access_token, refresh_token: next.refresh_token, token_expires_at: next.token_expires_at,
@@ -147,15 +153,14 @@ interface ClaimedPost {
 }
 
 /**
- * Claim one post for sending: approved -> posting, only if it is still approved. Returns the row
- * as the claim left it, whose words and platform are what goes out, or null. So two tickers can
- * never post the same piece twice, and an edit or a refine-and-reapprove made while an earlier
- * post was going out is what gets posted, never a copy read before.
+ * Claim one due post for sending, under the publisher's rules: due now and at most 12 hours
+ * late, approved less than 7 days ago, not held, not posted, no Pause or Away. Returns the
+ * claimed row, whose words and platform are what goes out, or null. The publisher is the only
+ * thing that posts: there is no Post now route (nothing in MarkOS called it), so the claim's
+ * any-send-time mode (p_due = false) is never used.
  */
 async function claimPost(id: string): Promise<ClaimedPost | null> {
-  const { data, error } = await db().from('content_items').update({ status: 'posting' })
-    .eq('id', id).eq('status', 'approved').is('published_at', null)
-    .select('id, product_id, platform, title, body, hashtags, performance_json')
+  const { data, error } = await db().rpc('claim_post', { p_id: id, p_now: new Date(nowMs()).toISOString(), p_due: true })
   if (error) throw new Error(`Could not claim a post: ${error.message}`)
   return ((data ?? []) as ClaimedPost[])[0] ?? null
 }
@@ -165,25 +170,25 @@ async function claimPost(id: string): Promise<ClaimedPost | null> {
  * - Posted: the row says so, with the exact text that went out.
  * - Refused, or never sent (PostError): back to approved, with the reason, so it can go out
  *   once fixed. Only if it is still going out: a reject while the post was in flight wins.
+ *   approved_at is left alone: a failure never makes an approval younger.
  * - Unsure (the request went out and no clear answer came back): back to draft for the founder
  *   to check, never retried automatically (it could post twice), as after a crash
  *   (lib/utils/recover-runs.ts).
  */
-async function postClaimed(item: ClaimedPost): Promise<{ posted: true } | { posted: false; error: Error }> {
+async function postClaimed(item: ClaimedPost): Promise<{ posted: true; url: string | null } | { posted: false; error: Error }> {
   const supabase = db()
   const text = postText(item)
   try {
     const result = await postTo(item.platform as SocialPlatform, text)
-    const at = new Date().toISOString()
+    const at = new Date(nowMs()).toISOString()
     await supabase.from('content_items').update({
       status: 'posted', published_at: at, updated_at: at,
       performance_json: { ...(item.performance_json as object ?? {}), post_id: result.id, post_url: result.url, posted_text: text },
     }).eq('id', item.id)
-    return { posted: true }
+    return { posted: true, url: result.url }
   } catch (err) {
     const error = err as Error
-    const performance_json = { ...(item.performance_json as object ?? {}), last_error: error.message, last_error_at: new Date().toISOString() }
-    const where = item.platform === 'twitter' ? 'X' : 'LinkedIn'
+    const performance_json = { ...(item.performance_json as object ?? {}), last_error: error.message, last_error_at: new Date(nowMs()).toISOString() }
     if (err instanceof PostError) {
       await supabase.from('content_items').update({ status: 'approved', performance_json }).eq('id', item.id).eq('status', 'posting')
       await notify(item.product_id, {
@@ -192,11 +197,11 @@ async function postClaimed(item: ClaimedPost): Promise<{ posted: true } | { post
     } else {
       await supabase.from('content_items').update({
         status: 'draft', edited: true, performance_json,
-        rejected_reason: `This may have gone out: ${error.message} Check ${where} before approving it again.`,
+        rejected_reason: `This may have gone out: ${error.message} Check ${item.platform === 'twitter' ? 'X' : 'LinkedIn'} before approving it again.`,
       }).eq('id', item.id).eq('status', 'posting')
       await notify(item.product_id, {
         type: 'post_failed', title: `“${item.title ?? 'A post'}” may have gone out`, actionUrl: '/content',
-        message: `${error.message} It is back in drafts and won’t be posted again by itself: check ${where} first.`,
+        message: `${error.message} It is back in drafts and won’t be posted again by itself: check ${item.platform === 'twitter' ? 'X' : 'LinkedIn'} first.`,
       })
     }
     return { posted: false, error }
@@ -210,15 +215,21 @@ export async function publishDue(): Promise<{ posted: number; failed: number }> 
   const connected = (tokens ?? []).map(t => t.platform as string).filter(p => p === 'twitter' || p === 'linkedin')
   if (connected.length === 0) return { posted: 0, failed: 0 }
 
-  // Only ids: what goes out comes from the row the claim returns, never from this list.
+  // The same bounds as the claim, so a stale row never even looks due. The claim decides,
+  // and what goes out comes from the row the claim returns, never from this list.
+  const t = nowMs()
+  const iso = (ms: number) => new Date(ms).toISOString()
   const { data: due } = await supabase.from('content_items')
     .select('id')
-    .eq('status', 'approved').in('platform', connected).is('published_at', null)
-    .lte('scheduled_at', new Date().toISOString()).order('scheduled_at').limit(10)
+    .eq('status', 'approved').in('platform', connected).is('published_at', null).is('held_reason', null)
+    .gt('approved_at', iso(t - APPROVAL_TTL_MS)).lte('scheduled_at', iso(t)).gte('scheduled_at', iso(t - LATE_LIMIT_MS))
+    .order('scheduled_at').limit(10)
 
   let posted = 0
   let failed = 0
   for (const candidate of due ?? []) {
+    // Claim it first, so two tickers can never post the same piece twice, and so every
+    // rule (expiry, lateness, Pause, Away, held) is checked again at this instant.
     const item = await claimPost(candidate.id as string)
     if (!item) continue
     const outcome = await postClaimed(item)
@@ -229,12 +240,42 @@ export async function publishDue(): Promise<{ posted: number; failed: number }> 
   return { posted, failed }
 }
 
-let ticker: NodeJS.Timeout | null = null
+export const APPROVAL_TTL_MS = 7 * 86400_000
+export const LATE_LIMIT_MS = 12 * 3600_000
 
-/** Started once with the server: checks for due posts every five minutes. */
-export function startPublisher() {
+let ticker: NodeJS.Timeout | null = null
+let bootDone = false
+
+/**
+ * One publisher tick: the safety sweep (expiry, Away holds, a restore marker), then due
+ * posts. If boot safety hasn't succeeded yet, it is retried first, and nothing posts
+ * until it does: fail closed.
+ */
+export async function publisherTick(): Promise<void> {
+  if (!bootDone) {
+    await bootSafety(new Date(nowMs()))
+    bootDone = true
+  } else {
+    await safetySweep(new Date(nowMs()))
+  }
+  await publishDue()
+}
+
+/**
+ * Started once with the server, after run recovery: applies expiry and the holds BEFORE
+ * the first tick (A6.3: a machine left off for two weeks posts nothing stale when it wakes),
+ * then checks for due posts every five minutes.
+ */
+export async function startPublisher(): Promise<void> {
   if (ticker) return
-  const tick = () => publishDue().catch(err => console.error('[publisher]', err))
+  try {
+    await bootSafety(new Date(nowMs()))
+    bootDone = true
+  } catch (err) {
+    // Nothing posts until a tick manages it (publisherTick retries boot safety first).
+    console.error('[publisher] boot safety failed; nothing will post until it succeeds:', err)
+  }
+  const tick = () => publisherTick().catch(err => console.error('[publisher]', err))
   ticker = setInterval(tick, 5 * 60_000)
   ticker.unref?.()
   setTimeout(tick, 30_000).unref?.()

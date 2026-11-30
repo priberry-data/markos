@@ -2,6 +2,7 @@ import { db } from '@/lib/db'
 import { getActiveProduct } from '@/lib/products/active'
 import { agentStatus, currentOutput } from '@/lib/engine/status'
 import { gatherMetrics } from '@/lib/engine/agents/review'
+import { spendLabel } from '@/lib/company/spend-label'
 import { WeeklyReviewSchema } from '@/lib/engine/schemas'
 import { LineChart, Activity, PenLine, ThumbsUp, ThumbsDown, ListChecks, Compass } from 'lucide-react'
 import { PageHeader, Card, SectionTitle, Empty, NeedsStrategy } from '@/components/engine/ui'
@@ -49,7 +50,7 @@ export default async function ReviewPage() {
               <Stat label="People contacted" value={metrics.outreach.contacted} />
               <Stat label="Reply rate" value={replyRate} />
               <Stat label="In talks / won" value={`${metrics.outreach.inTalks} / ${metrics.outreach.won}`} />
-              <Stat label="AI spend" value={`$${metrics.aiCostUsd.toFixed(2)}`} />
+              <Stat label="AI spend" value={spendLabel({ usd: metrics.aiCostUsd, unknownCalls: metrics.aiCostUnknownCalls })} />
             </div>
             <p className="text-xs text-mk-muted mt-3">MarkOS only counts what it can see. Traffic, signups and revenue come from you, below.</p>
           </Card>

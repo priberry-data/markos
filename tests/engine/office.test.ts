@@ -98,17 +98,20 @@ describe('meetings', () => {
     const minutes = await endMeeting(booked!.id)
     expect(minutes!.decisions[0].decision).toBe('Price B')
     const { data: work } = await db().from('tasks').select('exec, task, due, origin').eq('product_id', productId).eq('exec', 'cfo')
-    expect(work).toContainEqual(expect.objectContaining({ task: 'Update the pricing page copy', due: '2026-10-21', origin: 'founder' }))
+    expect(work).toContainEqual(expect.objectContaining({ task: 'Update the pricing page copy', due: '2026-10-21', origin: 'meeting' }))
     const { data: mine } = await db().from('tasks').select('status').eq('exec', 'founder').eq('task', 'Tell the two pilot customers')
     expect(mine![0].status).toBe('queued')
   })
 
   it('a task for Myra books a meeting', async () => {
-    const [id] = await createTasks([{ exec: 'ea', productId, task: 'Set up time with the CFO about pricing' }])
+    // The founder typed this (a directive), so Myra may book a new meeting for it.
+    const { data: d } = await db().from('directives').insert({ text: 'TEST: set up time with the CFO' }).select('id').single()
+    const [id] = await createTasks([{ exec: 'ea', productId, task: 'Set up time with the CFO about pricing', directiveId: d!.id }])
     await executeTask(id)
     const { data: t } = await db().from('tasks').select('status, result_summary').eq('id', id).single()
     expect(t!.status).toBe('done')
     expect(t!.result_summary).toMatch(/Booked for/)
+    await db().from('directives').delete().eq('id', d!.id)
   })
 
   it('books one decision meeting for what needs the founder — and no more while one is coming up', async () => {

@@ -1,4 +1,4 @@
-import { researchThenShape, type CallContext } from '@/lib/llm'
+import { researchThenShape, type CallContext } from '@/lib/company/llm'
 import { CHARTER } from '../charter'
 import { scrapeUrl } from '@/lib/api/firecrawl'
 import { renderBrief, type Brain } from '../brain'
@@ -43,7 +43,8 @@ export async function runResearch(ctx: CallContext, brain: Brain): Promise<Resea
     console.warn(`[REX] could not read ${product.url}:`, (err as Error).message)
   }
 
-  const founderBrief = renderBrief(brain, { research: false, strategy: false })
+  // The web search sees public product facts only, never the founder's private fields.
+  const founderBrief = renderBrief(brain, { audience: 'public' })
 
   // 2. Live web research, then 3. structure it.
   const { data, sources } = await researchThenShape(ctx, {

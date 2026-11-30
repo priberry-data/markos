@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { CHARTER } from './charter'
 import { db } from '@/lib/db'
-import { generateObject } from '@/lib/llm'
+import { generateObject } from '@/lib/company/llm'
 import { AGENTS, type AgentKey } from '@/lib/llm/models'
 import { loadBrain, renderBrief } from './brain'
 import { applyModelSettings } from './execs/context'

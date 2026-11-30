@@ -24,7 +24,7 @@ export interface ExecProfile {
   role: string
 }
 
-const GROUND_RULES = `GROUND RULES — these override everything else:
+const GROUND_RULES = `GROUND RULES — how PRIORITIES 1 and 2 apply to your work:
 - Numbers: state a number only if it is in FACTS, in a file you read, or on a page your web search returned. Otherwise the value is null and you add it to numbers_needed. Never estimate revenue, users, traffic or conversion.
 - Sources: cite only URLs from the SOURCES list or file paths you actually read.
 - Honesty: if you could not do something (no repo, no data, a search failed), say so plainly. A short honest report beats a long invented one.
@@ -112,7 +112,7 @@ function teammates(exec: ExecKey): string {
   })
   return `YOUR TEAMMATES — hand work only to someone who owns it and can do it:
 ${lines.join('\n')}
-WHAT NOBODY ON THE TEAM CAN DO: run code or tests, query or change production databases, deploy, log into third-party dashboards (Razorpay, analytics, stores), or send anything public. Work that needs those goes to the founder as "needs_your_input" — never as a handoff.
+WHAT NOBODY ON THE TEAM CAN DO: run code or tests, query or change production databases, deploy, log into third-party dashboards (payments, analytics, stores), or send anything public. Work that needs those goes to the founder as "needs_your_input" — never as a handoff.
 Each exec carries at most 3 open tasks; pick the moves that matter most.`
 }
 

@@ -6,6 +6,7 @@ import { Map, BookOpen, Loader2 } from 'lucide-react'
 import { StrategyEditor } from './strategy-editor'
 import { StartLaunchButton } from '@/components/engine/start-launch-button'
 import { RunWatcher } from '@/components/engine/run-watcher'
+import { marketingRuns } from '@/lib/engine/runs'
 
 export const dynamic = 'force-dynamic'
 
@@ -17,7 +18,7 @@ export default async function StrategyPage() {
   const [{ data: brain }, { count: sourceCount }, { data: revising }] = await Promise.all([
     supabase.from('product_brains').select('strategy, strategy_status, strategy_approved_at, strategy_output_id').eq('product_id', product.id).maybeSingle(),
     supabase.from('sources').select('id', { count: 'exact', head: true }).eq('product_id', product.id),
-    supabase.from('agent_runs').select('id, run_type, phase').eq('product_id', product.id).eq('status', 'running')
+    marketingRuns(supabase.from('agent_runs').select('id, run_type, phase').eq('product_id', product.id).eq('status', 'running'))
       .order('started_at', { ascending: false }).limit(1).maybeSingle(),
   ])
 

@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { buildOutreachEmailHtml, sendEmail } from '@/lib/api/resend'
 import { findPlaceholder } from '@/lib/engine/sources'
-import { CHANGED, RELOAD, claimForSend, readShown, sameAsShown, stillShown, unclaim } from '@/lib/engine/send-guard'
+import { CHANGED, RELOAD, claimForSend, readShown, refuseIfPaused, sameAsShown, stillShown, unclaim } from '@/lib/engine/send-guard'
+import { nowIso, nowMs } from '@/lib/utils/clock'
 
 /**
  * Send the Customer team's draft — the founder's click, to an address the
@@ -22,16 +23,17 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (!c.draft_body?.trim()) return NextResponse.json({ error: 'There is no draft to send.' }, { status: 400 })
   const gap = findPlaceholder(c.draft_body) ?? findPlaceholder(c.draft_subject)
   if (gap) return NextResponse.json({ error: `The draft still contains ${gap}. Edit it first.` }, { status: 400 })
-  if (!shown.force && c.last_contacted_at && Date.now() - Date.parse(c.last_contacted_at) < 14 * 86400_000) {
+  if (!shown.force && c.last_contacted_at && nowMs() - Date.parse(c.last_contacted_at) < 14 * 86400_000) {
     return NextResponse.json({ error: `You wrote to ${c.name} less than two weeks ago.`, canForce: true }, { status: 409 })
   }
   if (!process.env.RESEND_FROM_EMAIL) {
     return NextResponse.json({ error: 'Set RESEND_FROM_EMAIL in .env.local to an address on a domain verified in Resend.' }, { status: 400 })
   }
 
-  const stamp = new Date().toISOString()
+  const stamp = nowIso()
   const claim = { last_contacted_at: stamp, updated_at: stamp }
-  const row = await claimForSend('customers', id, shown.version, claim)
+  const row = await claimForSend('customers', id, shown.version, claim).catch(refuseIfPaused)
+  if (row instanceof Response) return row
   if (!row) return NextResponse.json({ error: CHANGED }, { status: 409 })
   const before = { last_contacted_at: c.last_contacted_at, updated_at: shown.version }
   const to = String(row.email ?? '').trim()

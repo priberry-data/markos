@@ -8,6 +8,7 @@ import { Pill, tone } from '@/components/engine/ui'
 import { cn } from '@/lib/utils'
 import { EXEC_LABELS } from './brief-client'
 import { when } from '@/lib/utils/when'
+import { nowIso } from '@/lib/utils/clock'
 
 async function api(url: string, method: string, body?: unknown) {
   const res = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })
@@ -127,7 +128,7 @@ export function MeetingRoom({ id, status, lines }: { id: string; status: string;
 
 export function TodoRow({ id, task, due, why }: { id: string; task: string; due: string | null; why: string | null }) {
   const { busy, act } = useAct()
-  const overdue = due && due < new Date().toISOString().slice(0, 10)
+  const overdue = due && due < nowIso().slice(0, 10)
   return (
     <div className={`${tone.inset} px-3 py-2 flex items-start gap-3`}>
       <button aria-label="Done" disabled={busy !== null} onClick={() => act('done', () => api(`/api/tasks/${id}`, 'POST', { action: 'done' }), 'Done')}

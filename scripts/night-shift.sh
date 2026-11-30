@@ -6,7 +6,10 @@
 # window is open. The work itself happens inside the MarkOS server, exactly as
 # it does during the day.
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
-LOG="$HOME/Library/Logs/MarkOS"
+# MARKOS_HOME (a second install, carried by its plist): its logs live in its own folder, as in
+# scripts/paths.mjs.
+LOG="${MARKOS_HOME:+$MARKOS_HOME/logs}"
+LOG="${LOG:-$HOME/Library/Logs/MarkOS}"
 MARKOS_QUIET=1
 mkdir -p "$LOG"
 exec >> "$LOG/night-shift.log" 2>&1

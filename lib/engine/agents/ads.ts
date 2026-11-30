@@ -1,4 +1,4 @@
-import { generateObject, type CallContext } from '@/lib/llm'
+import { generateObject, type CallContext } from '@/lib/company/llm'
 import { CHARTER } from '../charter'
 import { adBudget, currencyFor, renderBrief, type Brain } from '../brain'
 import { AdsSchema } from '../schemas'

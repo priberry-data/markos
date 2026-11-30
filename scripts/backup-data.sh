@@ -11,7 +11,8 @@ export DOCKER_HOST="unix://$HOME/.colima/default/docker.sock"
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
 
 ICLOUD="$HOME/Library/Mobile Documents/com~apple~CloudDocs"
-if [ -d "$ICLOUD" ]; then DEST="$ICLOUD/MarkOS Backups"; else DEST="$HOME/Library/Application Support/MarkOS/backups"; fi
+if [ -n "$MARKOS_HOME" ]; then DEST="$MARKOS_HOME/backups"
+elif [ -d "$ICLOUD" ]; then DEST="$ICLOUD/MarkOS Backups"; else DEST="$HOME/Library/Application Support/MarkOS/backups"; fi
 DEST="${MARKOS_BACKUP_DIR:-$DEST}"
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 PID="$(grep -m1 '^project_id' "$REPO/supabase/config.toml" | cut -d'"' -f2)"

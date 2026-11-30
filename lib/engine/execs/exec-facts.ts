@@ -6,6 +6,10 @@ import { portfolio } from './context'
 import { qaFacts } from './qa'
 import { customerFacts } from './customers'
 import { EXECS } from './roster'
+import { marketingRuns } from '@/lib/engine/runs'
+import { shown } from '@/lib/company/marks'
+import { nowIso, nowMs } from '@/lib/utils/clock'
+import { priceUnknown, spendLabel } from '@/lib/company/spend'
 
 // The facts each exec works from — gathered by code, the same for a report
 // and for a task, so an exec never has to say "I can't see the data".
@@ -17,22 +21,26 @@ async function platformFacts(since: Date): Promise<string> {
   const supabase = db()
   const iso = since.toISOString()
   const [{ data: calls }, { data: tasks }, { data: nights }] = await Promise.all([
-    supabase.from('llm_calls').select('agent, purpose, model, status, error, latency_ms, cost_usd').gte('created_at', iso).limit(5000),
+    supabase.from('llm_calls').select('agent, purpose, provider, model, status, error, latency_ms, cost_usd').gte('created_at', iso).limit(5000),
     supabase.from('tasks').select('exec, origin, status, error_message').gte('created_at', iso).limit(2000),
     supabase.from('nights').select('status, paused_reason, log').gte('started_at', iso).order('started_at', { ascending: false }).limit(7),
   ])
   const c = calls ?? []
   const errs = new Map<string, number>()
   for (const x of c.filter(x => x.status === 'error')) errs.set(`${x.agent}/${x.purpose}: ${String(x.error).slice(0, 90)}`, (errs.get(`${x.agent}/${x.purpose}: ${String(x.error).slice(0, 90)}`) ?? 0) + 1)
-  const byPurpose = new Map<string, { n: number; ms: number; usd: number }>()
+  const byPurpose = new Map<string, { n: number; ms: number; usd: number; unknownCalls: number }>()
   for (const x of c) {
     const k = `${x.agent}/${x.purpose} (${x.model})`
-    const v = byPurpose.get(k) ?? { n: 0, ms: 0, usd: 0 }
-    v.n++; v.ms += Number(x.latency_ms ?? 0); v.usd += Number(x.cost_usd ?? 0)
+    const v = byPurpose.get(k) ?? { n: 0, ms: 0, usd: 0, unknownCalls: 0 }
+    v.n++; v.ms += Number(x.latency_ms ?? 0)
+    if (priceUnknown(x)) v.unknownCalls++
+    else v.usd += Number(x.cost_usd ?? 0)
     byPurpose.set(k, v)
   }
   const slow = [...byPurpose.entries()].sort((a, b) => b[1].ms / b[1].n - a[1].ms / a[1].n).slice(0, 6)
-  const costly = [...byPurpose.entries()].sort((a, b) => b[1].usd - a[1].usd).slice(0, 6)
+  // A step MarkOS can't price is listed too, labelled, so it never hides behind $0.
+  const costly = [...byPurpose.entries()].filter(([, v]) => v.usd > 0 || v.unknownCalls)
+    .sort((a, b) => b[1].usd - a[1].usd || b[1].unknownCalls - a[1].unknownCalls).slice(0, 6)
   const t = tasks ?? []
   const taskErrs = new Map<string, number>()
   for (const x of t.filter(x => x.status === 'failed' || x.status === 'cancelled')) {
@@ -44,7 +52,7 @@ async function platformFacts(since: Date): Promise<string> {
     `MarkOS's AI calls since the last report: ${c.length} (${c.filter(x => x.status === 'error').length} errors)`,
     `Errors by cause:\n${[...errs.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, n]) => `- ${n}× ${k}`).join('\n') || '- none'}`,
     `Slowest steps (average):\n${slow.map(([k, v]) => `- ${k}: ${Math.round(v.ms / v.n / 1000)}s × ${v.n}`).join('\n') || '- none'}`,
-    `Most expensive steps (API-equivalent):\n${costly.map(([k, v]) => `- ${k}: $${v.usd.toFixed(2)} over ${v.n} calls`).join('\n') || '- none'}`,
+    `Most expensive steps (API-equivalent):\n${costly.map(([k, v]) => `- ${k}: ${spendLabel(v)} over ${v.n} calls`).join('\n') || '- none'}`,
     `Tasks: ${t.length} created; ${t.filter(x => x.status === 'done').length} done, ${t.filter(x => x.status === 'failed').length} failed, ${t.filter(x => x.status === 'cancelled').length} cancelled`,
     `Task failures and cancellations by cause:\n${[...taskErrs.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, n]) => `- ${n}× ${k}`).join('\n') || '- none'}`,
     `Night shifts: ${(nights ?? []).map(n => `${n.status}${n.paused_reason ? ` (${n.paused_reason})` : ''}`).join(', ') || 'none'}`,
@@ -63,8 +71,8 @@ export async function execFacts(exec: ExecKey, productId: string | null, since: 
 
   if (exec === 'cmo' && productId) {
     const [{ data: runs }, counts, { data: brain }] = await Promise.all([
-      supabase.from('agent_runs').select('run_type, status, warnings, error_message, started_at')
-        .eq('product_id', productId).gte('started_at', since.toISOString()).order('started_at'),
+      marketingRuns(supabase.from('agent_runs').select('run_type, status, warnings, error_message, started_at')
+        .eq('product_id', productId).gte('started_at', since.toISOString())).order('started_at'),
       pendingCounts(productId),
       supabase.from('product_brains').select('strategy_status, strategy_approved_at').eq('product_id', productId).maybeSingle(),
     ])
@@ -76,7 +84,7 @@ export async function execFacts(exec: ExecKey, productId: string | null, since: 
   if (exec === 'sales' && productId) {
     const { data: rows } = await supabase.from('pipeline').select('name, kind, stage, next_step, last_contacted_at, verified')
       .eq('product_id', productId).not('stage', 'in', '(lost,dropped)').order('updated_at', { ascending: false }).limit(40)
-    const stale = (rows ?? []).filter(r => r.stage === 'contacted' && r.last_contacted_at && Date.now() - new Date(r.last_contacted_at).getTime() > 5 * DAY)
+    const stale = (rows ?? []).filter(r => r.stage === 'contacted' && r.last_contacted_at && nowMs() - new Date(r.last_contacted_at).getTime() > 5 * DAY)
     parts.push(`Pipeline:\n${(rows ?? []).map(r => `- ${r.name} (${r.kind}, ${r.stage}${r.verified ? '' : ', unverified'})${r.next_step ? ` next: ${r.next_step}` : ''}`).join('\n') || '- empty'}`)
     if (stale.length) parts.push(`Contacted over 5 days ago with no reply recorded: ${stale.map(r => r.name).join(', ')}`)
   }
@@ -84,8 +92,8 @@ export async function execFacts(exec: ExecKey, productId: string | null, since: 
   if (exec === 'qa' && productId) parts.push(await qaFacts(productId))
   if (exec === 'cx' && productId) parts.push(await customerFacts(productId))
   if ((exec === 'cto' || exec === 'cpo') && productId) {
-    const { data: open } = await supabase.from('issues').select('title, severity, origin').eq('product_id', productId).eq('status', 'open').limit(20)
-    parts.push(`Open issues (from QA, live checks and customers):\n${(open ?? []).map(i => `- [${i.severity}] ${i.title} (${i.origin})`).join('\n') || '- none'}`)
+    const { data: open } = await supabase.from('issues').select('title, severity, origin, tainted').eq('product_id', productId).eq('status', 'open').limit(20)
+    parts.push(`Open issues (from QA, live checks and customers):\n${(open ?? []).map(i => `- [${i.severity}] ${shown(i.title as string, i.tainted as boolean)} (${i.origin})`).join('\n') || '- none'}`)
   }
 
   if (exec === 'data') {
@@ -103,12 +111,12 @@ export async function execFacts(exec: ExecKey, productId: string | null, since: 
 
   if (exec === 'coo') {
     const [{ data: open }, products] = await Promise.all([
-      supabase.from('tasks').select('exec, task, status, due, created_at, product_id').in('status', ['queued', 'running', 'failed']).order('created_at').limit(40),
+      supabase.from('tasks').select('exec, task, status, due, created_at, product_id, tainted').in('status', ['queued', 'running', 'failed']).order('created_at').limit(40),
       portfolio(),
     ])
     const name = new Map(products.map(p => [p.id, p.name]))
-    const today = new Date().toISOString().slice(0, 10)
-    parts.push(`Open or failed tasks:\n${(open ?? []).map(t => `- ${t.exec} · ${t.product_id ? name.get(t.product_id) : 'portfolio'} · ${t.status}${t.due ? ` · due ${t.due}${t.due < today ? ' (OVERDUE)' : ''}` : ''}: ${t.task}`).join('\n') || '- none'}`)
+    const today = nowIso().slice(0, 10)
+    parts.push(`Open or failed tasks:\n${(open ?? []).map(t => `- ${t.exec} · ${t.product_id ? name.get(t.product_id) : 'portfolio'} · ${t.status}${t.due ? ` · due ${t.due}${t.due < today ? ' (OVERDUE)' : ''}` : ''}: ${shown(t.task as string, t.tainted as boolean)}`).join('\n') || '- none'}`)
     const waiting = await Promise.all(products.map(async p => ({ p, c: await pendingCounts(p.id) })))
     parts.push(`Waiting on the founder, per product:\n${waiting.map(({ p, c }) => `- ${p.name}: ${c.content} drafts, ${c.outreach} outreach, ${c.strategy ? 'strategy to approve' : 'no strategy waiting'}; intake ${p.intake_status}`).join('\n')}`)
   }

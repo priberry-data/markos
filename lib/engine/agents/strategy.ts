@@ -1,4 +1,4 @@
-import { generateObject, type CallContext } from '@/lib/llm'
+import { generateObject, type CallContext } from '@/lib/company/llm'
 import { CHARTER } from '../charter'
 import { skillsPrompt } from '../execs/skills'
 import { renderBrief, type Brain } from '../brain'

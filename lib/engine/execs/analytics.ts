@@ -1,5 +1,6 @@
 import { db } from '@/lib/db'
 import { repoFacts } from './facts'
+import { nowMs } from '@/lib/utils/clock'
 
 // The team's daily analysis, done by code: what moved this week compared with
 // last week, and — just as important — what didn't move at all.
@@ -44,10 +45,10 @@ const inWindow = (v: unknown, from: number, to: number) => {
   const t = ts(v)
   return Number.isFinite(t) && t >= from && t < to
 }
-const daysSince = (v: unknown) => Math.floor((Date.now() - ts(v)) / DAY)
+const daysSince = (v: unknown) => Math.floor((nowMs() - ts(v)) / DAY)
 
 function trend(name: string, rows: Row[], field: string, filter: (r: Row) => boolean = () => true): Trend {
-  const now = Date.now()
+  const now = nowMs()
   const recent = rows.filter(filter)
   return {
     name,
@@ -58,7 +59,7 @@ function trend(name: string, rows: Row[], field: string, filter: (r: Row) => boo
 
 export async function analyse(productId: string | null): Promise<Analytics> {
   const supabase = db()
-  const since = new Date(Date.now() - 60 * DAY).toISOString()
+  const since = new Date(nowMs() - 60 * DAY).toISOString()
 
   let contentQ = supabase.from('content_items').select('status, created_at, published_at, updated_at')
   let outreachQ = supabase.from('outreach_targets').select('status, created_at, sent_at')
@@ -105,8 +106,8 @@ export async function analyse(productId: string | null): Promise<Analytics> {
   for (const prod of (products.data ?? []) as Array<{ name: string; repo_paths: string[] }>) {
     for (const path of prod.repo_paths ?? []) {
       const [week, twoWeeks] = await Promise.all([
-        repoFacts(path, new Date(Date.now() - 7 * DAY)),
-        repoFacts(path, new Date(Date.now() - 14 * DAY)),
+        repoFacts(path, new Date(nowMs() - 7 * DAY)),
+        repoFacts(path, new Date(nowMs() - 14 * DAY)),
       ])
       if (!week.isGit) continue
       trends.push({
@@ -137,8 +138,8 @@ export async function analyse(productId: string | null): Promise<Analytics> {
   const oldestDraft = drafts.map(r => daysSince(r.created_at)).sort((a, b) => b - a)[0]
   if (oldestDraft >= 3) stalls.push({ what: `${drafts.length} content drafts waiting for approval (oldest)`, days: oldestDraft })
   const lastPost = c.map(r => ts(r.published_at)).filter(Number.isFinite).sort((a, b) => b - a)[0]
-  if (c.length && (!lastPost || Date.now() - lastPost > 7 * DAY)) {
-    stalls.push({ what: 'nothing published', days: lastPost ? Math.floor((Date.now() - lastPost) / DAY) : 60 })
+  if (c.length && (!lastPost || nowMs() - lastPost > 7 * DAY)) {
+    stalls.push({ what: 'nothing published', days: lastPost ? Math.floor((nowMs() - lastPost) / DAY) : 60 })
   }
   const followUps = p.filter(r => r.stage === 'contacted' && daysSince(r.last_contacted_at) >= 3)
   if (followUps.length) stalls.push({ what: `${followUps.length} prospects contacted with no reply recorded (oldest)`, days: Math.max(...followUps.map(r => daysSince(r.last_contacted_at))) })
@@ -151,8 +152,8 @@ export async function analyse(productId: string | null): Promise<Analytics> {
     }
   }
   const lastMetric = founderMetrics.map(m => Date.parse(m.latestOn)).sort((a, b) => b - a)[0]
-  if (!lastMetric || Date.now() - lastMetric > 7 * DAY) {
-    stalls.push({ what: 'no business numbers entered by the founder', days: lastMetric ? Math.floor((Date.now() - lastMetric) / DAY) : 60 })
+  if (!lastMetric || nowMs() - lastMetric > 7 * DAY) {
+    stalls.push({ what: 'no business numbers entered by the founder', days: lastMetric ? Math.floor((nowMs() - lastMetric) / DAY) : 60 })
   }
 
   const waitingOnFounder = drafts.length + o.filter(r => r.status === 'identified').length +

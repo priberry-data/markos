@@ -1,4 +1,4 @@
-import { researchThenShape, type CallContext } from '@/lib/llm'
+import { researchThenShape, type CallContext } from '@/lib/company/llm'
 import { CHARTER } from '../charter'
 import { skillsPrompt } from '../execs/skills'
 import { renderBrief, type Brain } from '../brain'
@@ -30,13 +30,14 @@ Rules:
 
 export async function runDistribution(ctx: CallContext, brain: Brain, opts: { runId: string | null }) {
   const brief = renderBrief(brain)
+  const publicBrief = renderBrief(brain, { audience: 'public' })
   const gather = brain.research?.audience.where_they_gather.map(w => `${w.name} (${w.platform})`).join(', ')
 
   const { data, sources, evidence } = await researchThenShape(ctx, {
     system: `${SYSTEM}\n\n${skillsPrompt('distribution')}`,
     researchTokens: 7000,
     shapeTokens: 10000,
-    researchPrompt: `${brief}
+    researchPrompt: `${publicBrief}
 
 ## YOUR TASK
 Use Google Search to find specific, currently active channels to reach ${brain.product.name}'s audience${brain.product.target_geography ? ` in ${brain.product.target_geography}` : ''}:
@@ -46,7 +47,9 @@ Use Google Search to find specific, currently active channels to reach ${brain.p
 4. Podcasts that interview founders or cover this topic — with links and any guest submission page.
 5. Potential partners whose customers overlap.
 For each, record the URL you found it at, and any PUBLICLY listed contact (email address or contact page) exactly as shown. Don't guess contacts.`,
-    shapeInstructions: `Turn the findings into a distribution plan for "${brain.product.name}".
+    shapeInstructions: `${brief}
+
+Turn the findings into a distribution plan for "${brain.product.name}".
 - targets: up to 20 of the strongest fits from the notes, best first. For each: its real URL, "source" = the URL from the SOURCES list it was found in, "contact" ONLY if an email or contact page appears verbatim in the notes (else null), "audience_size" only if stated.
 - approach: how to engage without spamming.
 - draft_message: a ready-to-send first message tailored to that target. Write it so it needs no name placeholder.

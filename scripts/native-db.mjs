@@ -294,16 +294,28 @@ async function dump(file) {
 // and dump()'s: SET/SELECT lines are run, COPY blocks are streamed, psql's \restrict and
 // comments are skipped. Rows load with triggers paused, so their order doesn't matter.
 //
-// All of it is one transaction. Until it commits, the running app (if it is open) keeps seeing
-// the old data, never an empty or half-loaded database; if anything fails, nothing changed. The
-// last step inside it (restore-hold.sql) sends every approved post back to drafts, so a
-// backup's old approvals never go out by themselves.
+// All of it is one transaction. Until it commits, the running app (if it is open) keeps
+// seeing the old data, never an empty or half-loaded database; if anything fails, nothing
+// changed. The last steps inside it: restore-hold.sql sends every approved or going-out post
+// back to drafts, so a backup's old approvals never go out by themselves; then
+// markos_after_restore keeps a Pause that was on, holds any approved send for the founder's
+// Release, and re-applies the rules a backup from before Phase 0 doesn't carry (see the
+// migration).
 async function restore(file) {
   const lines = zlib.gunzipSync(fs.readFileSync(file)).toString('utf8').split('\n')
   const hold = fs.readFileSync(path.join(REPO, 'scripts', 'restore-hold.sql'), 'utf8')
   const sql = sqlClient()
   const conn = await sql.reserve()
   try {
+    // A backup never lifts Pause: read it before the data is replaced. If it can't be read,
+    // nothing is changed (a guess of "not paused" would let a restore lift it).
+    let pausedAt = null
+    try {
+      const live = await conn`select paused_at from public.company_controls where id = 1`
+      pausedAt = live[0]?.paused_at ?? null
+    } catch (err) {
+      die(`Couldn't read whether MarkOS is Paused, so nothing was restored: ${err.message}`)
+    }
     await conn.unsafe('begin')
     try {
       await conn.unsafe('set local session_replication_role = replica')
@@ -315,7 +327,7 @@ async function restore(file) {
         if (/^COPY .* FROM stdin;$/.test(line)) {
           const w = await conn.unsafe(line.slice(0, -1)).writable()
           while (lines[++i] !== '\\.') {
-            if (i >= lines.length) throw new Error('Backup ended inside a table.')
+            if (i >= lines.length) throw new Error('Backup ended inside a table. Nothing was restored.')
             if (!w.write(lines[i] + '\n')) await new Promise((r) => w.once('drain', r))
           }
           await new Promise((resolve, reject) => { w.once('finish', resolve); w.once('error', reject); w.end() })
@@ -325,12 +337,17 @@ async function restore(file) {
       }
       await conn.unsafe('set local session_replication_role = origin')
       await conn.unsafe(hold)
+      await conn`select public.markos_after_restore(${pausedAt})`
       await conn.unsafe('commit')
     } catch (err) {
       await conn.unsafe('rollback').catch(() => {})
       die(`The restore failed, so nothing changed: ${err.message}`)
     }
   } finally { conn.release(); await sql.end() }
+  // A second layer: MarkOS also holds approved sends when it next sees this marker (a no-op
+  // after the steps above). Written only after the commit, so a failed restore holds nothing.
+  fs.mkdirSync(SUPPORT, { recursive: true })
+  fs.writeFileSync(path.join(SUPPORT, 'restored'), new Date().toISOString() + '\n')
 }
 
 const [cmd, arg] = process.argv.slice(2)

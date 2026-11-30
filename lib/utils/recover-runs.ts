@@ -1,4 +1,6 @@
 import { db } from '@/lib/db'
+import { marketingRuns } from '@/lib/engine/runs'
+import { nowIso } from '@/lib/utils/clock'
 
 /**
  * Runs execute inside the MarkOS server process. If that process stops (the
@@ -8,15 +10,15 @@ import { db } from '@/lib/db'
  * waiting for you, not for the process.
  */
 export async function recoverInterruptedRuns() {
-  const { data, error } = await db()
+  const { data, error } = await marketingRuns(db()
     .from('agent_runs')
     .update({
       status: 'failed',
       error_message: 'Interrupted — MarkOS was closed while this run was in progress. Run it again.',
-      completed_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
+      completed_at: nowIso(),
+      updated_at: nowIso(),
     })
-    .eq('status', 'running')
+    .eq('status', 'running'))
     .select('id')
 
   if (error) {
@@ -34,7 +36,7 @@ export async function recoverInterruptedRuns() {
  * next time instead of being lost.
  */
 export async function recoverInterruptedWork() {
-  const now = new Date().toISOString()
+  const now = nowIso()
   const [nights, tasks, directives, posts] = await Promise.all([
     db().from('nights').update({ status: 'failed', error_message: 'Interrupted — MarkOS stopped during the night shift.', finished_at: now })
       .eq('status', 'running').select('id'),

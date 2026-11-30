@@ -4,8 +4,12 @@
 //  - a web page in the founder's browser posting to localhost:3001 (cross-site request), including
 //    a page served by another program on this computer (same name, another port: another website),
 //  - a page whose own domain resolves to 127.0.0.1 (DNS rebinding: the Host header gives it away).
-// Reads (GET/HEAD/OPTIONS) stay open to local callers. Changes need either the MarkOS window
-// itself (a same-origin request) or the local token (the night shift and scripts).
+// Reads (GET/HEAD/OPTIONS) stay open to local callers. A change needs the MarkOS window itself:
+// a same-origin request that also carries this boot's nonce (proxy.ts hands it to the window as
+// a session cookie and components/nonce-fetch.tsx sends it back as a header). A forged Origin
+// alone can't approve anything. The local token opens only TOKEN_PATHS (the night shift).
+// Honest limit: any program running as the founder can read the token file or fetch a page and
+// its cookie; the nonce stops header forgery, not a process that already owns the account.
 import { readFileSync } from 'node:fs'
 import { timingSafeEqual } from 'node:crypto'
 import path from 'node:path'
@@ -13,6 +17,10 @@ import { supportDir } from './app-dirs'
 
 export const TOKEN_FILE = path.join(/*turbopackIgnore: true*/ supportDir(), 'local-token')
 export const TOKEN_HEADER = 'x-markos-token'
+export const NONCE_HEADER = 'x-markos-nonce'
+export const NONCE_COOKIE = 'markos_nonce'
+/** The only paths the local token opens. Everything else needs a click in the window. */
+export const TOKEN_PATHS = ['/api/night']
 
 const LOCAL_NAMES = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
@@ -65,25 +73,29 @@ export interface LocalRequest {
   origin: string | null
   secFetchSite: string | null
   token: string | null
+  /** The x-markos-nonce header. */
+  nonce?: string | null
+  /** The request path, e.g. /api/night. */
+  path?: string
 }
 
-export type Verdict = { ok: true } | { ok: false; reason: string }
+export type Verdict = { ok: true } | { ok: false; reason: string; code?: 'stale' }
 
-export function checkLocalRequest(req: LocalRequest, expectedToken: string | null): Verdict {
+const tokenPath = (p: string | undefined) => !!p && TOKEN_PATHS.some(t => p === t || p === `${t}/`)
+
+export function checkLocalRequest(req: LocalRequest, expectedToken: string | null, expectedNonce: string | null = null): Verdict {
   if (!isLocalName(hostnameOf(req.host))) return { ok: false, reason: 'MarkOS only answers requests addressed to this computer.' }
   if (SAFE_METHODS.has(req.method.toUpperCase())) return { ok: true }
   if (req.origin && req.origin !== 'null') {
     // Only the MarkOS window itself: the very name and port this request was sent to.
     const origin = hostAndPort(req.origin, true)
-    return origin !== null && origin === hostAndPort(req.host!, false)
-      ? { ok: true }
-      : { ok: false, reason: 'Changes from another website are refused.' }
-  }
-  // No Origin: a browser marks cross-site requests anyway; anything else must carry the token.
-  if (req.secFetchSite && req.secFetchSite !== 'same-origin' && req.secFetchSite !== 'none') {
+    if (origin === null || origin !== hostAndPort(req.host!, false)) return { ok: false, reason: 'Changes from another website are refused.' }
+  } else if (req.secFetchSite && req.secFetchSite !== 'same-origin' && req.secFetchSite !== 'none') {
+    // No Origin: a browser marks cross-site requests anyway.
     return { ok: false, reason: 'Changes from another website are refused.' }
   }
-  return sameToken(req.token, expectedToken)
-    ? { ok: true }
-    : { ok: false, reason: `Changes need the MarkOS window or the local token (${TOKEN_HEADER}).` }
+  if (sameToken(req.nonce ?? null, expectedNonce)) return { ok: true }
+  if (tokenPath(req.path) && sameToken(req.token, expectedToken)) return { ok: true }
+  if (req.nonce) return { ok: false, code: 'stale', reason: 'MarkOS restarted since this page loaded. Reload the page and try again.' }
+  return { ok: false, reason: 'Changes need a click in the MarkOS window.' }
 }

@@ -1,17 +1,20 @@
 import { db } from '@/lib/db'
-import { canReadFiles, generateObject, generateText, searchModelFor, unusableAi, type CallContext } from '@/lib/llm'
+import { canReadFiles, generateObject, generateText, searchModelFor, unusableAi, type CallContext } from '@/lib/company/llm'
 import { ProviderError, type Source } from '@/lib/llm/types'
 import { startJob } from '@/lib/utils/jobs'
 import { describeFailure } from '../orchestrator'
 import { findPlaceholder, verifySources } from '../sources'
 import { recordSources } from '../store'
 import { TaskResultSchema, type ExecKey, type TaskResult } from '../schemas'
-import { applyModelSettings, workContext } from './context'
+import { applyModelSettings, publicContext, workContext } from './context'
 import { execFacts } from './exec-facts'
 import { repoDigestBlock } from './repo-digest'
 import { analyse, renderAnalytics } from './analytics'
 import { EXECS, systemFor } from './roster'
 import { post } from './team-room'
+import { readPathsSafe } from '@/lib/company/read-paths'
+import { CapReached, spendScope, withSpend } from '@/lib/company/call'
+import { nowIso, nowMs } from '@/lib/utils/clock'
 
 // A task is one piece of work for one exec — from the founder (via the Chief
 // of Staff) or handed over by another exec. Internal work runs on its own;
@@ -26,12 +29,14 @@ export interface TaskRow {
   why: string | null
   origin: string
   night_id: string | null
+  /** Came from outside (a customer): no files, no web, no private context. */
+  tainted?: boolean
 }
 
 export async function createTasks(rows: Array<{
   exec: ExecKey; productId: string | null; task: string; why?: string | null
   priority?: 'high' | 'normal' | 'low'; due?: string | null; origin?: string
-  directiveId?: string | null; nightId?: string | null
+  directiveId?: string | null; nightId?: string | null; tainted?: boolean
 }>): Promise<string[]> {
   if (rows.length === 0) return []
   const { data, error } = await db().from('tasks').insert(rows.map(r => ({
@@ -41,12 +46,29 @@ export async function createTasks(rows: Array<{
     why: r.why ?? null,
     priority: r.priority ?? 'normal',
     due: r.due && /^\d{4}-\d{2}-\d{2}$/.test(r.due) ? r.due : null,
-    origin: r.origin ?? 'founder',
+    origin: originOf(r),
     directive_id: r.directiveId ?? null,
     night_id: r.nightId ?? null,
+    // The Customer team works from pasted customer conversations: its tasks are always marked
+    // (as markos_after_restore marks them after a restore).
+    tainted: (r.tainted ?? false) || originOf(r) === 'cx',
   }))).select('id')
   if (error) throw new Error(`Could not save tasks: ${error.message}`)
   return (data ?? []).map(r => r.id as string)
+}
+
+/**
+ * Founder authority comes only from the founder's own click: a directive they
+ * typed (the directive row is the record of it). An agent can't stamp a task
+ * 'founder', and there is no default. Without this, a model that says "the
+ * founder agreed" in the team room would get the founder's powers: hand-offs,
+ * booking meetings, skipping the work-in-progress limit.
+ */
+export function originOf(r: { origin?: string; directiveId?: string | null }): string {
+  if (r.directiveId) return r.origin ?? 'founder'
+  if (!r.origin) throw new Error('A task needs an origin: who asked for it.')
+  if (r.origin === 'founder') throw new Error('Only a directive the founder typed can carry the founder\'s authority.')
+  return r.origin
 }
 
 /**
@@ -112,9 +134,10 @@ export async function queueOwnMoves(
 /** No exec carries more than this many open tasks it gave itself or got from a teammate. */
 export const WIP_LIMIT = 3
 
-/** Open tasks per exec right now (the founder's own instructions never count against this). */
-async function openLoad(): Promise<Map<string, number>> {
-  const { data } = await db().from('tasks').select('exec').in('status', ['queued', 'running']).neq('origin', 'founder')
+/** Open tasks per exec right now (the founder's own typed instructions never count against this). */
+export async function openLoad(): Promise<Map<string, number>> {
+  const { data } = await db().from('tasks').select('exec, origin, directive_id').in('status', ['queued', 'running'])
+    .or('origin.neq.founder,directive_id.is.null')
   const load = new Map<string, number>()
   for (const t of data ?? []) load.set(t.exec as string, (load.get(t.exec as string) ?? 0) + 1)
   return load
@@ -130,39 +153,43 @@ export function dispatchTask(id: string) {
   startJob(`task:${id}`, signal => executeTask(id, signal))
 }
 
-export async function executeTask(id: string, signal?: AbortSignal): Promise<void> {
+/** budgetUsd: this task's own spend cap (the night gives every task one; see night.ts). */
+export async function executeTask(id: string, signal?: AbortSignal, opts: { budgetUsd?: number } = {}): Promise<void> {
   const supabase = db()
   const { data: task } = await supabase.from('tasks').select('*').eq('id', id).single()
   if (!task || task.status !== 'queued') return
-  await supabase.from('tasks').update({ status: 'running', started_at: new Date().toISOString() }).eq('id', id)
+  await supabase.from('tasks').update({ status: 'running', started_at: nowIso() }).eq('id', id)
 
   try {
-    const result = await doTask(task as TaskRow, signal)
+    const result = opts.budgetUsd === undefined
+      ? await doTask(task as TaskRow, signal)
+      : await withSpend(spendScope({ scope: 'run', capUsd: opts.budgetUsd }), () => doTask(task as TaskRow, signal))
     const { error } = await supabase.from('tasks').update({
       status: 'done',
       result: result.result,
       result_summary: result.result.summary,
       sources: result.sources,
-      finished_at: new Date().toISOString(),
+      finished_at: nowIso(),
     }).eq('id', id)
     if (error) throw new Error(`Could not save the task result: ${error.message}`)
     await post({
-      speaker: task.exec === 'founder' ? 'system' : task.exec, kind: 'done', taskId: id, productId: task.product_id,
+      speaker: task.exec === 'founder' ? 'system' : task.exec, kind: 'done', taskId: id, productId: task.product_id, tainted: !!task.tainted,
       to: task.origin && task.origin !== 'founder' && task.origin !== task.exec && EXECS[task.origin as ExecKey] ? [task.origin] : [],
       content: `Done — ${task.task}\n${result.result.summary}`,
     })
   } catch (err) {
     const message = describeFailure(err).message
-    // Stopped by the plan's usage limit: back in the queue, to run after the reset.
-    const paused = err instanceof ProviderError && err.kind === 'usage_limit'
+    // Stopped by the plan's usage limit, or by the night's cap: back in the queue, to run after
+    // the reset or on the next night. Neither is the task's fault.
+    const paused = (err instanceof ProviderError && err.kind === 'usage_limit') || (err instanceof CapReached && err.scope === 'night')
     await supabase.from('tasks').update({
       status: signal?.aborted ? 'cancelled' : paused ? 'queued' : 'failed',
       error_message: message,
       started_at: paused ? null : undefined,
-      finished_at: paused ? null : new Date().toISOString(),
+      finished_at: paused ? null : nowIso(),
     }).eq('id', id)
     if (!paused && !signal?.aborted) {
-      await post({ speaker: task.exec, kind: 'failed', taskId: id, productId: task.product_id, content: `Couldn’t finish “${task.task}”: ${message}` })
+      await post({ speaker: task.exec, kind: 'failed', taskId: id, productId: task.product_id, tainted: !!task.tainted, content: `Couldn’t finish “${task.task}”: ${message}` })
     }
     // Let the night shift see a usage-limit stop and pause, rather than burn through the queue.
     throw err
@@ -211,8 +238,12 @@ async function doTask(task: TaskRow, signal?: AbortSignal): Promise<{ result: Ta
     }
   }
   const profile = EXECS[task.exec]
-  const ctx = await workContext(task.product_id)
-  const readPaths = profile.repo ? (task.exec === 'platform' ? [process.cwd()] : ctx.readPaths) : []
+  // A task built from outside text (a customer's words) gets no files, no web search and no
+  // private context: one call with public product facts. The founder can rewrite it in their
+  // own words to give it the full team.
+  const tainted = !!task.tainted
+  const ctx = tainted ? await publicContext(task.product_id) : await workContext(task.product_id)
+  const readPaths = !tainted && profile.repo ? (task.exec === 'platform' ? [process.cwd()] : ctx.readPaths) : []
   const call: CallContext = { agent: task.exec, productId: task.product_id, signal }
 
   // 1. Gather: search the web and/or read the repo, when the role allows.
@@ -220,11 +251,13 @@ async function doTask(task: TaskRow, signal?: AbortSignal): Promise<{ result: Ta
   let evidence = ''
   let sources: Source[] = []
   // Web and files go in separate calls, never one: see buildArgs in claude-code.ts.
+  // A web search sees public product facts only; a file read sees no web-sourced sections.
+  const [webCtx, filesCtx] = tainted ? [ctx, ctx] : await Promise.all([publicContext(task.product_id), workContext(task.product_id, { brief: 'files' })])
   const gather = async (web: boolean, paths: string[]) => {
     if (!web && !paths.length) return null
     return generateText(call, {
       system: systemFor(task.exec),
-      prompt: `${ctx.text}
+      prompt: `${web ? webCtx.text : filesCtx.text}
 
 ## YOUR TASK
 ${task.task}
@@ -238,7 +271,7 @@ ${web ? 'Search the web for what this task needs. ' : ''}${paths.length ? `You m
     })
   }
   // Only search when some AI that's set up can really search; never let one guess.
-  let web = profile.web && searchModelFor(task.exec) !== null
+  let web = !tainted && profile.web && searchModelFor(task.exec) !== null
   // Why the search didn't run, when every AI that could do it turned out unusable (signed
   // out, no billing): the task goes on without the web and says so, instead of failing or
   // stopping the night. A plan's usage limit isn't this: it pauses the task until the reset.
@@ -252,7 +285,8 @@ ${web ? 'Search the web for what this task needs. ' : ''}${paths.length ? `You m
     })
     : null
   // Claude Code opens the files itself; any other AI gets a digest MarkOS reads.
-  const readFiles = canReadFiles(task.exec)
+  // Claude Code opens files itself only where no secret file would slip past its deny rules.
+  const readFiles = canReadFiles(task.exec) && (await readPathsSafe(readPaths)) === 'paths'
   for (const g of [searched, readFiles ? await gather(false, readPaths) : null]) {
     if (!g) continue
     notes = notes ? `${notes}\n\n${g.text}` : g.text
@@ -261,15 +295,17 @@ ${web ? 'Search the web for what this task needs. ' : ''}${paths.length ? `You m
   }
   // Kept apart from the notes: the notes are the agent's own work; these are not.
   const codeBlock = !readFiles && readPaths.length ? await repoDigestBlock(readPaths) : ''
-  const noSearch = profile.web && !web
+  const noSearch = profile.web && !web && !tainted
 
   // The same facts and analytics a report gets, counted by code.
-  const since = new Date(Date.now() - 14 * 86400_000)
-  const [facts, analytics] = await Promise.all([
+  const since = new Date(nowMs() - 14 * 86400_000)
+  const [facts, analytics] = tainted ? ['', null] : await Promise.all([
     execFacts(task.exec, task.product_id, since, readPaths),
     analyse(task.product_id),
   ])
-  const factsBlock = `## ANALYTICS (counted by code)\n${renderAnalytics(analytics)}\n\n## FACTS (gathered by code — the only numbers you may state)\n${facts}`
+  const factsBlock = analytics
+    ? `## ANALYTICS (counted by code)\n${renderAnalytics(analytics)}\n\n## FACTS (gathered by code — the only numbers you may state)\n${facts}`
+    : '## FACTS\nThis task came from a customer’s words, so it runs without the company’s private numbers. State no numbers; say what the founder should check.'
 
   // 2. Deliver in the fixed shape.
   const known = [...sources, ...ctx.known]

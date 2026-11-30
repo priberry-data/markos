@@ -294,7 +294,7 @@ export const IntakeSchema = z.object({
   stage: z.string().describe('e.g. live with paying users, beta, internal testers'),
   target_audience: z.string(),
   target_geography: z.string(),
-  currency: z.string().nullable().describe('Main ISO currency, e.g. INR'),
+  currency: z.string().nullable().describe('Main ISO currency, e.g. USD, EUR, INR'),
   pricing_summary: z.string().nullable().describe('Plans and prices exactly as the code or docs state them; null if not found'),
   brand_voice: z.string().nullable(),
   primary_color: z.string().nullable().describe('Hex, from the brand CSS or docs'),

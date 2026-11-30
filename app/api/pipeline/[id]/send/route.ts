@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { sendEmail, buildOutreachEmailHtml } from '@/lib/api/resend'
 import { findPlaceholder } from '@/lib/engine/sources'
-import { CHANGED, RELOAD, claimForSend, readShown, sameAsShown, stillShown, unclaim } from '@/lib/engine/send-guard'
+import { CHANGED, RELOAD, claimForSend, readShown, refuseIfPaused, sameAsShown, stillShown, unclaim } from '@/lib/engine/send-guard'
+import { nowIso } from '@/lib/utils/clock'
 
 /**
  * Send a pitch. The same guards as outreach: an address the founder confirmed,
@@ -33,9 +34,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     return NextResponse.json({ error: 'Set RESEND_FROM_EMAIL in .env.local to an address on a domain verified in Resend.' }, { status: 400 })
   }
 
-  const stamp = new Date().toISOString()
+  const stamp = nowIso()
   const claim = { stage: 'contacted', last_contacted_at: stamp, updated_at: stamp }
-  const claimed = await claimForSend('pipeline', id, shown.version, claim)
+  const claimed = await claimForSend('pipeline', id, shown.version, claim).catch(refuseIfPaused)
+  if (claimed instanceof Response) return claimed
   if (!claimed) return NextResponse.json({ error: CHANGED }, { status: 409 })
   const before = { stage: row.stage, last_contacted_at: row.last_contacted_at, updated_at: shown.version }
   const address = String(claimed.contact ?? '').trim()

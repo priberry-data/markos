@@ -27,7 +27,11 @@ if [ "$1" = "remove" ]; then
   exit 0
 fi
 
-mkdir -p "$HOME/Library/LaunchAgents" "$HOME/Library/Logs/MarkOS"
+# The job's own log: in this install's folder when it has one (MARKOS_HOME, as in scripts/paths.mjs).
+LOGDIR="${MARKOS_HOME:+$MARKOS_HOME/logs}"
+LOGDIR="${LOGDIR:-$HOME/Library/Logs/MarkOS}"
+JOBLOG="$LOGDIR/launchd-night$( [ "$LABEL" = local.markos.night-shift ] || printf '%s' "-${LABEL##*-}" ).log"
+mkdir -p "$HOME/Library/LaunchAgents" "$LOGDIR"
 cat > "$PLIST" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -39,8 +43,8 @@ cat > "$PLIST" <<PLIST
 $( [ -n "$ENVXML" ] && printf '  <key>EnvironmentVariables</key>\n  <dict>%s</dict>\n' "$ENVXML" )
   <key>StartCalendarInterval</key>
   <dict><key>Hour</key><integer>$HOUR</integer><key>Minute</key><integer>0</integer></dict>
-  <key>StandardOutPath</key><string>$HOME/Library/Logs/MarkOS/launchd-night$( [ "$LABEL" = local.markos.night-shift ] || printf '%s' "-${LABEL##*-}" ).log</string>
-  <key>StandardErrorPath</key><string>$HOME/Library/Logs/MarkOS/launchd-night$( [ "$LABEL" = local.markos.night-shift ] || printf '%s' "-${LABEL##*-}" ).log</string>
+  <key>StandardOutPath</key><string>$(xml "$JOBLOG")</string>
+  <key>StandardErrorPath</key><string>$(xml "$JOBLOG")</string>
 </dict>
 </plist>
 PLIST

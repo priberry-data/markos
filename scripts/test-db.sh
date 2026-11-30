@@ -11,7 +11,8 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 # own ports so it never collides with the Docker one. Also used when Docker isn't installed
 # or isn't running.
 if [ "$MARKOS_DB" = "native" ] || ! docker info >/dev/null 2>&1; then
-  export MARKOS_NATIVE_DIR="$REPO/test-db/.native" MARKOS_PG_PORT=56332 MARKOS_REST_PORT=56331
+  # MARKOS_TEST_PG_PORT / MARKOS_TEST_REST_PORT let a second checkout test side by side.
+  export MARKOS_NATIVE_DIR="$REPO/test-db/.native" MARKOS_PG_PORT="${MARKOS_TEST_PG_PORT:-56332}" MARKOS_REST_PORT="${MARKOS_TEST_REST_PORT:-56331}"
   export MARKOS_SECRET_FILE="$REPO/test-db/.native/jwt-secret"
   NODE="$HOME/.local/node-arm64/bin/node"; [ -x "$NODE" ] || NODE="$(command -v node)"
   if [ "$1" = "reset" ]; then "$NODE" "$REPO/scripts/native-db.mjs" stop >&2 || true; rm -rf "$MARKOS_NATIVE_DIR/data"; fi

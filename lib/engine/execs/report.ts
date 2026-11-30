@@ -1,5 +1,5 @@
 import { db } from '@/lib/db'
-import { canReadFiles, generateObject, type CallContext } from '@/lib/llm'
+import { canReadFiles, generateObject, type CallContext } from '@/lib/company/llm'
 import { ExecReportSchema, type ExecKey, type ExecReport } from '../schemas'
 import { applyModelSettings, citationOk, lastReport, recentWork, workContext } from './context'
 import { execFacts } from './exec-facts'
@@ -8,6 +8,8 @@ import { EXECS, systemFor } from './roster'
 import { queueHandoffs, queueOwnMoves } from './tasks'
 import { post } from './team-room'
 import { analyse, renderAnalytics } from './analytics'
+import { readPathsSafe } from '@/lib/company/read-paths'
+import { nowIso, nowMs } from '@/lib/utils/clock'
 
 // One exec writes its report: per product, or once for the portfolio.
 //
@@ -28,11 +30,12 @@ export async function writeReport(args: {
   const { exec, productId, nightId } = args
   await applyModelSettings()
   const previous = await lastReport(exec, productId)
-  const since = previous?.at ?? new Date(Date.now() - 7 * DAY)
-  const ctx = await workContext(productId)
+  const since = previous?.at ?? new Date(nowMs() - 7 * DAY)
+  // A report that reads files gets no web-sourced sections in its brief.
+  const ctx = await workContext(productId, { brief: EXECS[exec].repo ? 'files' : 'full' })
   const readPaths = EXECS[exec].repo ? (exec === 'platform' ? [process.cwd()] : ctx.readPaths) : []
   // Claude Code opens the files itself; any other AI gets a digest MarkOS reads.
-  const readFiles = canReadFiles(exec)
+  const readFiles = canReadFiles(exec) && (await readPathsSafe(readPaths)) === 'paths'
   const [facts, work, analytics, digest] = await Promise.all([
     execFacts(exec, productId, since, readPaths), recentWork(exec, productId, since), analyse(productId),
     readFiles ? '' : repoDigestBlock(readPaths),
@@ -77,7 +80,10 @@ If nothing happened, say that in one line rather than padding.`,
   if (productId && report.issues.length) {
     const { error: issueError } = await db().from('issues').upsert(report.issues.map(i => ({
       product_id: productId, title: i.title, severity: i.severity, evidence: i.evidence, area: i.area,
-      origin: exec, status: 'open', updated_at: new Date().toISOString(),
+      origin: exec, status: 'open', updated_at: nowIso(),
+      // The Customer team's issues come from customers' words: marked, like the paste's own.
+      // Other teams leave the mark as it is (an issue a customer raised stays marked).
+      ...(exec === 'cx' ? { tainted: true } : {}),
     })), { onConflict: 'product_id,title' })
     if (issueError) throw new Error(`Could not save issues: ${issueError.message}`)
   }

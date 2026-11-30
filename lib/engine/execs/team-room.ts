@@ -1,11 +1,13 @@
 import { db } from '@/lib/db'
-import { generateObject } from '@/lib/llm'
+import { generateObject } from '@/lib/company/llm'
 import { startJob } from '@/lib/utils/jobs'
 import { describeFailure } from '../orchestrator'
 import { AgentReplySchema, EXEC_KEYS, RoomRespondersSchema, TeammateAnswerSchema, type ExecKey } from '../schemas'
 import { applyModelSettings, portfolio, renderPortfolio, workContext } from './context'
 import { EXECS, systemFor } from './roster'
 import { CHARTER } from '../charter'
+import { shown } from '@/lib/company/marks'
+import { assertNotPaused } from '@/lib/company/controls'
 
 // The team room: one group conversation between the founder and every agent.
 //
@@ -31,7 +33,10 @@ export async function post(msg: {
   taskId?: string | null
   meetingId?: string | null
   replyTo?: string | null
+  /** Words that came from outside (a customer): kept out of agents' file and web calls. */
+  tainted?: boolean
 }): Promise<string | null> {
+  const tainted = await postTainted(msg)
   const { data, error } = await db().from('team_messages').insert({
     speaker: msg.speaker,
     content: msg.content.slice(0, 6000),
@@ -41,19 +46,36 @@ export async function post(msg: {
     task_id: msg.taskId ?? null,
     meeting_id: msg.meetingId ?? null,
     reply_to: msg.replyTo ?? null,
+    tainted,
   }).select('id').single()
   // The room is a window on the work, not the work itself: a failed post is logged, never fatal.
   if (error) { console.error('[team room] could not post:', error.message); return null }
   return data.id as string
 }
 
+/** What the Customer team says in its report, hand-offs and moves can carry a customer's words. */
+const CUSTOMER_KINDS = new Set(['report', 'handoff', 'move'])
+
+/**
+ * The room keeps a message's mark itself, so no caller can forget it (the same rules
+ * markos_after_restore applies to a backup): the Customer team's report, hand-offs and moves,
+ * and every message about a marked task. A task whose mark can't be read counts as marked.
+ */
+async function postTainted(msg: { speaker: Speaker; kind?: string; taskId?: string | null; tainted?: boolean }): Promise<boolean> {
+  if (msg.tainted) return true
+  if (msg.speaker === 'cx' && CUSTOMER_KINDS.has(msg.kind ?? 'chat')) return true
+  if (!msg.taskId) return false
+  const { data, error } = await db().from('tasks').select('tainted').eq('id', msg.taskId).maybeSingle()
+  return error ? true : Boolean(data?.tainted)
+}
+
 const label = (s: string) => (s === 'founder' ? 'Founder' : s === 'chief_of_staff' ? 'Chief of Staff' : EXECS[s as ExecKey]?.title ?? s)
 
 async function history(limit = 30): Promise<string> {
-  const { data } = await db().from('team_messages').select('speaker, to_seats, kind, content, created_at')
+  const { data } = await db().from('team_messages').select('speaker, to_seats, kind, content, created_at, tainted')
     .order('created_at', { ascending: false }).limit(limit)
   return (data ?? []).reverse().map(m =>
-    `${label(m.speaker as string)}${(m.to_seats as string[]).length ? ` → ${(m.to_seats as string[]).map(label).join(', ')}` : ''}${m.kind !== 'chat' ? ` [${m.kind}]` : ''}: ${m.content}`,
+    `${label(m.speaker as string)}${(m.to_seats as string[]).length ? ` → ${(m.to_seats as string[]).map(label).join(', ')}` : ''}${m.kind !== 'chat' ? ` [${m.kind}]` : ''}: ${shown(m.content as string, m.tainted as boolean)}`,
   ).join('\n') || '(the room is quiet)'
 }
 
@@ -61,12 +83,12 @@ async function myDesk(exec: ExecKey): Promise<string> {
   const supabase = db()
   const [{ data: report }, { data: tasks }] = await Promise.all([
     supabase.from('exec_reports').select('report, product_id').eq('exec', exec).order('created_at', { ascending: false }).limit(1).maybeSingle(),
-    supabase.from('tasks').select('task, status, result_summary').eq('exec', exec).in('status', ['queued', 'running', 'done'])
+    supabase.from('tasks').select('task, status, result_summary, tainted').eq('exec', exec).in('status', ['queued', 'running', 'done'])
       .order('created_at', { ascending: false }).limit(8),
   ])
   return [
     `Your latest report: ${report ? JSON.stringify(report.report).slice(0, 3000) : '(none yet)'}`,
-    `Your recent and open tasks:\n${(tasks ?? []).map(t => `- [${t.status}] ${t.task}${t.result_summary ? ` → ${t.result_summary}` : ''}`).join('\n') || '- none'}`,
+    `Your recent and open tasks:\n${(tasks ?? []).map(t => t.tainted ? `- [${t.status}] ${shown('', true)}` : `- [${t.status}] ${t.task}${t.result_summary ? ` → ${t.result_summary}` : ''}`).join('\n') || '- none'}`,
   ].join('\n\n')
 }
 
@@ -83,6 +105,7 @@ export function mentions(text: string): ExecKey[] {
 export async function founderSays(text: string): Promise<string> {
   const clean = text.trim().slice(0, 4000)
   if (!clean) throw new Error('Say something first')
+  await assertNotPaused()
   const id = await post({ speaker: 'founder', content: clean, to: mentions(clean) })
   if (!id) throw new Error('Could not post your message')
   startJob(`room:${id}`, signal => respond(id, clean, signal))
@@ -139,17 +162,25 @@ async function carryOut(
   signal: AbortSignal,
   allowAsk = true,
 ) {
-  const { createTasks, dispatchTask } = await import('./tasks')
+  const { createTasks, dispatchTask, openLoad, WIP_LIMIT } = await import('./tasks')
   const productId = (name: string | null) => (name ? products.find(p => p.name.toLowerCase() === name.toLowerCase())?.id ?? null : null)
+  // The speaking seat is the origin, never the founder: what an agent says in the room isn't a
+  // founder's click. Room work counts toward the work-in-progress limit like any hand-off.
+  const load = await openLoad()
   for (const a of actions.slice(0, 3)) {
     if (a.type === 'task') {
       const { isMeetingRequest } = await import('./tasks')
       const owner = a.to && EXECS[a.to] && !(a.to === 'ea' && !isMeetingRequest(a.content)) ? a.to : exec
-      const [id] = await createTasks([{ exec: owner, productId: productId(a.product), task: a.content, due: a.due, origin: 'founder', why: 'Agreed in the team room' }])
+      if ((load.get(owner) ?? 0) >= WIP_LIMIT) {
+        await post({ speaker: exec, content: `${EXECS[owner].title} already has ${WIP_LIMIT} open tasks, so “${a.content}” waits until one is done.`, replyTo })
+        continue
+      }
+      load.set(owner, (load.get(owner) ?? 0) + 1)
+      const [id] = await createTasks([{ exec: owner, productId: productId(a.product), task: a.content, due: a.due, origin: exec, why: 'Agreed in the team room' }])
       if (owner !== exec) await post({ speaker: exec, kind: 'handoff', to: [owner], content: a.content, taskId: id, productId: productId(a.product), replyTo })
       dispatchTask(id)
     } else if (a.type === 'meeting') {
-      const [id] = await createTasks([{ exec: 'ea', productId: productId(a.product), task: `${a.content} (with ${EXECS[exec].title})`, origin: 'founder', why: `Asked for by ${EXECS[exec].title} in the team room` }])
+      const [id] = await createTasks([{ exec: 'ea', productId: productId(a.product), task: `${a.content} (with ${EXECS[exec].title})`, origin: exec, why: `Asked for by ${EXECS[exec].title} in the team room` }])
       await post({ speaker: exec, kind: 'handoff', to: ['ea'], content: `Please book time with the founder: ${a.content}`, taskId: id, replyTo })
       dispatchTask(id)
     } else if (a.type === 'ask' && allowAsk && a.to && a.to !== exec && EXECS[a.to]) {

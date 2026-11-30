@@ -17,6 +17,9 @@ import { notify, recordSources, saveOutput, setStep, updateRun } from './store'
 import type { Strategy } from './schemas'
 import { reviewAndRevise } from './review'
 import { findPlaceholder } from './sources'
+import { marketingRuns } from '@/lib/engine/runs'
+import { assertNotPaused } from '@/lib/company/controls'
+import { nowIso } from '@/lib/utils/clock'
 
 // ARIA — the orchestrator.
 //
@@ -76,6 +79,7 @@ async function step<T>(runId: string, agent: AgentKey, fn: () => Promise<T>): Pr
 
 /** Start a full launch for a product. Any run already in progress for it is stopped first. */
 export async function startLaunch(productId: string): Promise<string> {
+  await assertNotPaused()   // Pause: no new AI work, and no run row left stuck at running
   const supabase = db()
 
   const { data: active } = await supabase
@@ -83,6 +87,7 @@ export async function startLaunch(productId: string): Promise<string> {
     .select('id')
     .eq('product_id', productId)
     .in('status', ['running', 'awaiting_approval'])
+    .not('run_type', 'like', 'seat%')
   for (const run of active ?? []) {
     cancelJob(run.id, 'Replaced by a new launch')
     await updateRun(run.id, { status: 'cancelled', phase: null, error: 'Replaced by a new launch.' })
@@ -118,7 +123,7 @@ async function planningPhase(runId: string, productId: string, signal: AbortSign
         product_id: productId,
         research: result.research,
         research_output_id: saved.id,
-        updated_at: new Date().toISOString(),
+        updated_at: nowIso(),
       })
       if (error) throw new Error(`Could not save research: ${error.message}`)
       const notes = [
@@ -160,7 +165,7 @@ async function saveDraftStrategy(runId: string, productId: string, strategy: Str
     strategy_output_id: saved.id,
     strategy_status: 'draft',
     strategy_approved_at: null,
-    updated_at: new Date().toISOString(),
+    updated_at: nowIso(),
   })
   if (error) throw new Error(`Could not save the strategy: ${error.message}`)
   await setStep(runId, 'strategy', 'done', { detail: 'Waiting for your approval', outputId: saved.id })
@@ -184,6 +189,7 @@ async function failRun(runId: string, productId: string, err: unknown, signal: A
  * becomes canonical in the product brain and every later agent writes from it.
  */
 export async function approveStrategy(productId: string, edited?: Strategy): Promise<string | null> {
+  await assertNotPaused()   // Pause: no new AI work, and no run row left stuck at running
   const supabase = db()
   const { data: brainRow } = await supabase.from('product_brains').select('strategy, strategy_output_id').eq('product_id', productId).single()
   if (!brainRow?.strategy) throw new Error('There is no strategy to approve yet.')
@@ -192,8 +198,8 @@ export async function approveStrategy(productId: string, edited?: Strategy): Pro
   const { error } = await supabase.from('product_brains').update({
     strategy,
     strategy_status: 'approved',
-    strategy_approved_at: new Date().toISOString(),
-    updated_at: new Date().toISOString(),
+    strategy_approved_at: nowIso(),
+    updated_at: nowIso(),
   }).eq('product_id', productId)
   if (error) throw new Error(`Could not approve the strategy: ${error.message}`)
 
@@ -202,12 +208,12 @@ export async function approveStrategy(productId: string, edited?: Strategy): Pro
       .update({ status: 'current', ...(edited ? { content_json: strategy } : {}) })
       .eq('id', brainRow.strategy_output_id)
   }
-  await supabase.from('approvals').update({ status: 'approved', approved_at: new Date().toISOString() })
+  await supabase.from('approvals').update({ status: 'approved', approved_at: nowIso() })
     .eq('product_id', productId).eq('output_type', 'strategy_document').eq('status', 'pending')
 
   // Continue the paused launch, if there is one.
-  const { data: run } = await supabase.from('agent_runs').select('id')
-    .eq('product_id', productId).eq('status', 'awaiting_approval')
+  const { data: run } = await marketingRuns(supabase.from('agent_runs').select('id')
+    .eq('product_id', productId).eq('status', 'awaiting_approval'))
     .order('started_at', { ascending: false }).limit(1).maybeSingle()
   if (!run) return null
 
@@ -222,6 +228,7 @@ export async function approveStrategy(productId: string, edited?: Strategy): Pro
  * "we don't sell to enterprises"). The result comes back as a draft to review.
  */
 export async function reviseStrategy(productId: string, notes: string): Promise<string> {
+  await assertNotPaused()   // Pause: no new AI work, and no run row left stuck at running
   const { data: run, error } = await db()
     .from('agent_runs')
     .insert({ product_id: productId, run_type: 'strategy_revision', status: 'running', phase: 'strategy', progress_percent: 10 })
@@ -467,6 +474,7 @@ async function productionPhase(runId: string, productId: string, signal: AbortSi
  * untouched drafts are superseded; anything you approved or edited is kept.
  */
 export async function startAgentRun(productId: string, agent: AgentKey): Promise<string> {
+  await assertNotPaused()   // Pause: no new AI work, and no run row left stuck at running
   if (agent === 'research' || agent === 'strategy') return startLaunch(productId)
   if (agent === 'review') return startWeeklyReview(productId)
   if (!PRODUCTION_AGENTS.includes(agent)) throw new Error(`${AGENTS[agent].name} can't be run on its own.`)
@@ -494,6 +502,7 @@ export async function startAgentRun(productId: string, agent: AgentKey): Promise
 
 /** PULSE: review the week from real numbers; proposed changes go to the founder. */
 export async function startWeeklyReview(productId: string): Promise<string> {
+  await assertNotPaused()   // Pause: no new AI work, and no run row left stuck at running
   const brain = await loadBrain(productId)
   if (brain.strategyStatus !== 'approved') throw new Error('Approve the strategy first — the review measures against it.')
 

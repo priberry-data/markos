@@ -13,6 +13,7 @@ import { SEATS, teamStatus } from '@/lib/engine/execs/team-status'
 import { ROLES } from '@/lib/engine/execs/roles'
 import type { MorningBrief, TaskResult } from '@/lib/engine/schemas'
 import type { Analytics } from '@/lib/engine/execs/analytics'
+import { now as clockNow, nowIso } from '@/lib/utils/clock'
 
 export const dynamic = 'force-dynamic'
 
@@ -20,13 +21,13 @@ export const dynamic = 'force-dynamic'
 // you — then one box to tell them anything, and the morning brief.
 
 function greeting() {
-  const h = new Date().getHours()
+  const h = clockNow().getHours()
   return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'
 }
 
 export default async function HomePage() {
   const supabase = db()
-  const dayEnd = new Date(); dayEnd.setHours(23, 59, 59, 999)
+  const dayEnd = clockNow(); dayEnd.setHours(23, 59, 59, 999)
   const [{ data: night }, { data: products }, { data: directives }, { data: profile }, status, inbox, { count: meetingsToday }, { count: todos }] = await Promise.all([
     supabase.from('nights').select('*').order('started_at', { ascending: false }).limit(1).maybeSingle(),
     supabase.from('products').select('id, name').eq('status', 'active').order('created_at'),
@@ -35,7 +36,7 @@ export default async function HomePage() {
     teamStatus(),
     inboxItems(),
     supabase.from('meetings').select('id', { count: 'exact', head: true }).eq('status', 'scheduled')
-      .gte('scheduled_at', new Date().toISOString()).lte('scheduled_at', dayEnd.toISOString()),
+      .gte('scheduled_at', nowIso()).lte('scheduled_at', dayEnd.toISOString()),
     supabase.from('tasks').select('id', { count: 'exact', head: true }).eq('exec', 'founder').eq('status', 'queued'),
   ])
   const goals = await listGoals()

@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { sendEmail, buildOutreachEmailHtml } from '@/lib/api/resend'
 import { findPlaceholder } from '@/lib/engine/sources'
-import { CHANGED, RELOAD, claimForSend, readShown, sameAsShown, stillShown, unclaim } from '@/lib/engine/send-guard'
+import { CHANGED, RELOAD, claimForSend, readShown, refuseIfPaused, sameAsShown, stillShown, unclaim } from '@/lib/engine/send-guard'
+import { nowIso } from '@/lib/utils/clock'
 
 /**
  * Send an outreach email. Refuses unless: the address was confirmed by the
@@ -34,9 +35,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   }
 
   // Claimed as sent before it goes, in the same write that checks nothing changed: never twice.
-  const stamp = new Date().toISOString()
+  const stamp = nowIso()
   const claim = { status: 'contacted', sent_at: stamp, updated_at: stamp }
-  const row = await claimForSend('outreach_targets', id, shown.version, claim, 'sent_at')
+  const row = await claimForSend('outreach_targets', id, shown.version, claim, 'sent_at').catch(refuseIfPaused)
+  if (row instanceof Response) return row
   if (!row) return NextResponse.json({ error: CHANGED }, { status: 409 })
   const before = { status: t.status, sent_at: null, updated_at: shown.version }
   const address = String(row.handle_or_email ?? '').trim()

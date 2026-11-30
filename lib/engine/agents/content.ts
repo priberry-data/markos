@@ -1,4 +1,4 @@
-import { generateObject, type CallContext } from '@/lib/llm'
+import { generateObject, type CallContext } from '@/lib/company/llm'
 import { CHARTER } from '../charter'
 import { skillsPrompt } from '../execs/skills'
 import { renderBrief, type Brain } from '../brain'
@@ -6,6 +6,7 @@ import { ContentPlatformSchema, type ContentPlatform, type Platform } from '../s
 import { saveOutput } from '../store'
 import { findPlaceholder } from '../sources'
 import { insertRows, PIECES_PER_PLATFORM, platformsFromStrategy, slotDate, supersedeUntouched } from './common'
+import { now as clockNow } from '@/lib/utils/clock'
 
 // NOVA — the content calendar.
 //
@@ -85,7 +86,7 @@ export async function persistContent(brain: Brain, content: ContentOutput, runId
     runId, productId: brain.product.id, agent: 'content', outputType: 'content_calendar', content,
   })
   await supersedeUntouched('content_items', brain.product.id)
-  const start = startDate ?? new Date()
+  const start = startDate ?? clockNow()
   let placeholders = 0
   const rows = content.calendars.flatMap(cal => cal.pieces.map(p => {
     if (findPlaceholder(p.body) || findPlaceholder(p.title)) placeholders++

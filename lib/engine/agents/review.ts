@@ -1,9 +1,11 @@
 import { db } from '@/lib/db'
 import { CHARTER } from '../charter'
-import { generateObject, type CallContext } from '@/lib/llm'
+import { generateObject, type CallContext } from '@/lib/company/llm'
 import { renderBrief, type Brain } from '../brain'
 import { WeeklyReviewSchema } from '../schemas'
 import { saveOutput } from '../store'
+import { now } from '@/lib/utils/clock'
+import { summariseSpend } from '@/lib/company/spend'
 
 // PULSE — the weekly review, from real numbers only.
 //
@@ -24,11 +26,13 @@ export interface WeeklyMetrics {
   houseRules: string[]
   founderNumbers: Array<{ metric: string; value: number; note: string | null; recorded_for: string }>
   aiCostUsd: number
+  /** AI calls whose price MarkOS can't compute (not in aiCostUsd). */
+  aiCostUnknownCalls: number
 }
 
 export async function gatherMetrics(productId: string, days = 7): Promise<WeeklyMetrics> {
   const supabase = db()
-  const to = new Date()
+  const to = now()
   const from = new Date(to.getTime() - days * DAY)
   const since = from.toISOString()
 
@@ -37,10 +41,11 @@ export async function gatherMetrics(productId: string, days = 7): Promise<Weekly
     supabase.from('outreach_targets').select('status, updated_at').eq('product_id', productId).neq('status', 'superseded'),
     supabase.from('house_rules').select('rule').eq('product_id', productId).eq('active', true),
     supabase.from('metric_entries').select('metric, value, note, recorded_for').eq('product_id', productId).gte('recorded_for', since.slice(0, 10)).order('recorded_for'),
-    supabase.from('llm_calls').select('cost_usd').eq('product_id', productId).gte('created_at', since),
+    supabase.from('llm_calls').select('provider, model, cost_usd, status').eq('product_id', productId).gte('created_at', since),
   ])
 
   const c = items ?? []
+  const spend = summariseSpend(calls)
   const byPlatformPosted: Record<string, number> = {}
   for (const i of c) if (i.status === 'posted') byPlatformPosted[i.platform] = (byPlatformPosted[i.platform] ?? 0) + 1
   const t = targets ?? []
@@ -67,7 +72,8 @@ export async function gatherMetrics(productId: string, days = 7): Promise<Weekly
     },
     houseRules: (rules ?? []).map(r => r.rule as string),
     founderNumbers: (numbers ?? []).map(n => ({ metric: n.metric, value: Number(n.value), note: n.note, recorded_for: n.recorded_for })),
-    aiCostUsd: (calls ?? []).reduce((s, x) => s + Number(x.cost_usd ?? 0), 0),
+    aiCostUsd: spend.usd,
+    aiCostUnknownCalls: spend.unknownCalls,
   }
 }
 

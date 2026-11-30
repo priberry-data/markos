@@ -2,7 +2,9 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import type { NextRequest } from 'next/server'
 import { db } from '@/lib/db'
 import { APPROVE_CHANGED, APPROVE_RELOAD, approveContent, editContent, editOutreach, rejectItem } from '@/lib/engine/items'
-import { CHANGED } from '@/lib/engine/send-guard'
+import { CHANGED, PAUSED } from '@/lib/engine/send-guard'
+import { resetControls } from '../company/controls-helpers'
+import { setClockForTests } from '@/lib/utils/clock'
 
 // Send sends the words the card showed, once; Approve approves the version the card showed.
 // Resend is faked, and its key here is a fake one, so no email can leave this machine.
@@ -153,6 +155,47 @@ describe('Send', () => {
     expect(sent).toHaveLength(0)
   })
 
+  it('sends nothing while Paused, and leaves the row as it was', async () => {
+    stubResend()
+    const t = await target()
+    const { data: p } = await db().from('pipeline').insert({
+      product_id: productId, kind: 'partner', name: 'Paused partner', contact: 'paused-partner@example.test', contact_confirmed: true,
+      pitch_subject: 'A partnership', pitch_body: 'Shall we?',
+    }).select('*').single()
+    await db().from('company_controls').upsert({ id: 1, paused_at: new Date().toISOString() })
+    try {
+      const res = await post(sendOutreach, t.id!, shownOutreach(t))
+      expect(res.status).toBe(423)
+      expect(await res.json()).toEqual({ error: PAUSED })
+      const pitch = await post(sendPitch, p!.id, { version: p!.updated_at, to: p!.contact, subject: p!.pitch_subject, body: p!.pitch_body })
+      expect(pitch.status).toBe(423)
+      expect(sent).toHaveLength(0)
+      expect(await outreachRow(t.id!)).toMatchObject({ status: 'approved', sent_at: null, updated_at: t.updated_at })
+      expect((await db().from('pipeline').select('stage, last_contacted_at, updated_at').eq('id', p!.id).single()).data)
+        .toMatchObject({ stage: p!.stage, last_contacted_at: null, updated_at: p!.updated_at })
+    } finally {
+      await resetControls()
+    }
+    // Resumed: the same card sends.
+    expect((await post(sendOutreach, t.id!, shownOutreach(t))).status).toBe(200)
+    expect(sent).toHaveLength(1)
+  })
+
+  it('sends nothing while you’re Away until a date (the banner says nothing is sent)', async () => {
+    stubResend()
+    const t = await target()
+    await db().from('company_controls').upsert({ id: 1, away_until: new Date(Date.now() + 3 * 86400_000).toISOString() })
+    try {
+      const res = await post(sendOutreach, t.id!, shownOutreach(t))
+      expect(res.status).toBe(423)
+      expect((await res.json()).error).toMatch(/Away/)
+      expect(sent).toHaveLength(0)
+      expect(await outreachRow(t.id!)).toMatchObject({ status: 'approved', sent_at: null, updated_at: t.updated_at })
+    } finally {
+      await resetControls()
+    }
+  })
+
   it('keeps a customer draft until its email has gone, then clears it and notes what was sent', async () => {
     const { data: c } = await db().from('customers').insert({
       product_id: productId, name: 'Test customer', email: 'customer@example.test', draft_subject: 'Quick question', draft_body: 'How is it going?',
@@ -253,6 +296,19 @@ describe('Approve', () => {
     expect(micro.updated_at).toMatch(/\.123456/)
     await approveContent(micro.id, micro.updated_at)
     expect(await status(micro.id)).toBe('approved')
+  })
+
+  it('stamps the approval with the app’s clock, so expiry and the clock agree', async () => {
+    const d = await draft()
+    setClockForTests(new Date('2026-11-20T09:30:00.000Z'))
+    try {
+      await approveContent(d.id, d.updated_at)
+    } finally {
+      setClockForTests(null)
+    }
+    const { data } = await db().from('content_items').select('status, approved_at').eq('id', d.id).single()
+    expect(data!.status).toBe('approved')
+    expect(Date.parse(data!.approved_at as string)).toBe(Date.parse('2026-11-20T09:30:00.000Z'))
   })
 
   it('refuses when the piece was rewritten after the page loaded', async () => {

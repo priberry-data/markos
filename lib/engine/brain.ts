@@ -104,6 +104,13 @@ export interface BriefOptions {
   strategy?: boolean
   /** Include a strategy that hasn't been approved yet (only SAGE's own revisions need this). */
   draftStrategy?: boolean
+  /**
+   * Who reads this brief. 'public': a call that searches the web gets only what the product's
+   * own public page would say (no goals, budget, launch date, fundraising, competitors, tries,
+   * pricing or contents read from the repo). 'files': a call that reads the founder's files gets
+   * no web-sourced sections (research, strategy). 'full' (default): tool-less calls.
+   */
+  audience?: 'public' | 'files' | 'full'
 }
 
 /**
@@ -113,6 +120,19 @@ export interface BriefOptions {
 export function renderBrief(brain: Brain, opts: BriefOptions = { research: true, strategy: true }): string {
   const p = brain.product
   const parts: string[] = []
+  const audience = opts.audience ?? 'full'
+  if (audience === 'public') {
+    return ['## PRODUCT (public facts only)',
+      line('Name', p.name),
+      line('Website', p.url),
+      line('What it is (founder)', p.description),
+      line('Category', p.category),
+      line('Stage', p.stage),
+      line('Target audience (founder)', p.target_audience),
+      line('Geography', p.target_geography),
+    ].filter(Boolean).join('\n')
+  }
+  if (audience === 'files') opts = { ...opts, research: false, strategy: false }
 
   parts.push(['## PRODUCT',
     line('Name', p.name),

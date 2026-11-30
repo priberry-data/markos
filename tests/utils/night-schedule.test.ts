@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { applySettings, isOurCronLine, nightSchedule } from '../../scripts/night-schedule.mjs'
+import { applySettings, isOurCronLine, nightSchedule, scheduleAtInstall, winTaskSettings } from '../../scripts/night-schedule.mjs'
 
 // The scheduled night runs without the shell's environment (systemd --user, cron, Task
 // Scheduler), so it carries this install's settings as arguments; a second install gets its own
@@ -69,5 +69,63 @@ describe('the night schedule', () => {
     expect(src).toMatch(/nightSchedule\(/)
     expect(src.indexOf('applySettings(')).toBeGreaterThan(-1)
     expect(src.indexOf('applySettings(')).toBeLessThan(src.indexOf('const SUPPORT = supportDir()'))
+  })
+})
+
+describe('scheduling at install', () => {
+  it('schedules on a person’s computer, skips on CI, and MARKOS_FORCE_SCHEDULE turns it on for CI', () => {
+    expect(scheduleAtInstall({})).toBe(true)
+    expect(scheduleAtInstall({ CI: 'true' })).toBe(false)
+    expect(scheduleAtInstall({ CI: 'true', MARKOS_FORCE_SCHEDULE: '1' })).toBe(true)
+  })
+
+  it('MARKOS_NO_SCHEDULE always wins, even over MARKOS_FORCE_SCHEDULE', () => {
+    expect(scheduleAtInstall({ MARKOS_NO_SCHEDULE: '1' })).toBe(false)
+    expect(scheduleAtInstall({ MARKOS_NO_SCHEDULE: '1', MARKOS_FORCE_SCHEDULE: '1' })).toBe(false)
+    expect(scheduleAtInstall({ CI: 'true', MARKOS_NO_SCHEDULE: '1', MARKOS_FORCE_SCHEDULE: '1' })).toBe(false)
+  })
+
+  it('markos.mjs install and the Mac installer both use that rule', () => {
+    const src = fs.readFileSync(path.join(__dirname, '../../scripts/markos.mjs'), 'utf8')
+    expect(src).toMatch(/scheduleAtInstall\(process\.env\)/)
+    expect(src).not.toMatch(/process\.env\.CI \|\| process\.env\.MARKOS_NO_SCHEDULE/)
+    const mac = fs.readFileSync(path.join(__dirname, '../../scripts/install-mac.sh'), 'utf8')
+    expect(mac).toContain('[ -z "$MARKOS_NO_SCHEDULE" ] && { [ -z "$CI" ] || [ -n "$MARKOS_FORCE_SCHEDULE" ]; }')
+  })
+
+  it('Windows: the task starts at the next hh:00, so an afternoon install never runs a night at once', () => {
+    const ps = winTaskSettings("MarkOS Night Shift 1a2b3c4d", 2)
+    expect(ps).toContain("Get-ScheduledTask -TaskName 'MarkOS Night Shift 1a2b3c4d'")
+    expect(ps).toContain('$n = (Get-Date).Date.AddHours(2); if ($n -le (Get-Date)) { $n = $n.AddDays(1) }')
+    // Before StartWhenAvailable, in one Set-ScheduledTask: today's past slot is never "missed".
+    expect(ps.indexOf("StartBoundary = $n.ToString('s')")).toBeLessThan(ps.indexOf('StartWhenAvailable = $true'))
+    expect(ps.indexOf('StartWhenAvailable')).toBeLessThan(ps.indexOf('Set-ScheduledTask'))
+    expect(winTaskSettings("it's", 2)).toContain("'it''s'")
+    const src = fs.readFileSync(path.join(__dirname, '../../scripts/markos.mjs'), 'utf8')
+    expect(src).toMatch(/winTaskSettings\(name, NIGHT_HOUR\)/)
+    expect(src).not.toMatch(/StartWhenAvailable = \$true/)
+  })
+})
+
+describe('a second Mac install (MARKOS_HOME, MARKOS_PORT) keeps to its own', () => {
+  const read = (f: string) => fs.readFileSync(path.join(__dirname, '../../scripts', f), 'utf8')
+  it('its night shift talks to its own port, and logs in its own folder', () => {
+    const lib = read('lib-start.sh')
+    expect(lib).toContain('PORT="${MARKOS_PORT:-3001}"')
+    expect(lib).toContain('URL="http://localhost:$PORT"')
+    expect(lib).toContain('start -p "$PORT"')
+    // 3001 only as the default.
+    expect(lib.split(/\r?\n/).filter((l) => l.includes('3001') && !l.trimStart().startsWith('#'))).toEqual(['PORT="${MARKOS_PORT:-3001}"', "case \"$PORT\" in *[!0-9]*|'') PORT=3001 ;; esac"])
+    expect(lib).toContain('pgrep -f "user-data-dir=$SUPPORT/Chrome"')
+    expect(read('night-shift.sh')).toContain('LOG="${MARKOS_HOME:+$MARKOS_HOME/logs}"')
+    const job = read('install-night-shift.sh')
+    expect(job).toContain('LOGDIR="${MARKOS_HOME:+$MARKOS_HOME/logs}"')
+    expect(job).not.toContain('<string>$HOME/Library/Logs/MarkOS')
+  })
+
+  it("its backups stay in its own folder, not the usual install's iCloud folder", () => {
+    const src = read('markos.mjs')
+    const body = src.slice(src.indexOf('function backupDir()'), src.indexOf('async function backup()'))
+    expect(body).toMatch(/IS_MAC && !process\.env\.MARKOS_HOME && fs\.existsSync\(icloud\)/)
   })
 })

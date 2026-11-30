@@ -5,6 +5,7 @@ import { db } from '@/lib/db'
 import { editContent, refineItem, rejectItem, restoreVersion } from '@/lib/engine/items'
 import { setFakeHandler } from '@/lib/llm/providers/fake'
 import { postTo, publishDue } from '@/lib/social/publish'
+import { resetControls } from '../company/controls-helpers'
 
 // The publisher posts only what the founder approved, once, when it's due —
 // and puts a failed post back where it can be seen.
@@ -23,9 +24,16 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
+  await resetControls()
   await db().from('products').delete().eq('id', productId)
   await db().from('social_tokens').delete().neq('platform', '')
   if (savedTokens.length) await db().from('social_tokens').insert(savedTokens)
+})
+
+// The founder was here a minute ago, so no Away holds these sends (lib/company/controls.ts).
+beforeEach(async () => {
+  await resetControls()
+  await db().from('founder_events').insert({ kind: 'visit', at: new Date(Date.now() - 60_000).toISOString() })
 })
 
 afterEach(() => vi.unstubAllGlobals())
@@ -308,13 +316,13 @@ describe('only the publisher posts, and only to X or LinkedIn', () => {
     }
   })
 
-  it('no route posts directly: nothing under app/ calls postTo or builds post text', () => {
+  it('no route posts directly: nothing under app/ calls postTo, claims a post or builds post text', () => {
     const hits: string[] = []
     const walk = (dir: string) => {
       for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
         const f = path.join(dir, e.name)
         if (e.isDirectory()) walk(f)
-        else if (/\.tsx?$/.test(e.name) && /\b(postTo|postText)\b/.test(fs.readFileSync(f, 'utf8'))) hits.push(path.relative(path.resolve(__dirname, '../..'), f))
+        else if (/\.tsx?$/.test(e.name) && /\b(postTo|postText|postClaimed|claimPost|claim_post|claim_due_post)\b/.test(fs.readFileSync(f, 'utf8'))) hits.push(path.relative(path.resolve(__dirname, '../..'), f))
       }
     }
     walk(path.resolve(__dirname, '../../app'))

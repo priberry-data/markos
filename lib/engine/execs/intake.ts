@@ -1,11 +1,12 @@
 import { db } from '@/lib/db'
 import { CHARTER } from '../charter'
-import { canReadFiles, generateObject, generateText, searchModelFor, unusableAi } from '@/lib/llm'
+import { canReadFiles, generateObject, generateText, searchModelFor, unusableAi } from '@/lib/company/llm'
 import { IntakeSchema, type Intake } from '../schemas'
 import { applyModelSettings } from './context'
 import { repoDigestBlock } from './repo-digest'
 import { readPublicPage } from './public-page'
 import { CHIEF_OF_STAFF_RULES } from './roster'
+import { readPathsSafe } from '@/lib/company/read-paths'
 
 // Intake: the team learns a product from the product itself — its README,
 // strategy docs, pricing code and brand CSS — instead of a form the founder
@@ -30,7 +31,7 @@ export async function runIntake(productId: string, signal?: AbortSignal): Promis
   const ctx = { agent: 'intake' as const, productId, signal }
 
   let notes = ''
-  const readFiles = canReadFiles('intake')
+  const readFiles = canReadFiles('intake') && (await readPathsSafe(paths)) === 'paths'
   if (paths.length === 0) {
     // No code on this computer: read the public site instead, and say so. An AI that can browse
     // does it; when none is set up, or the one that is can't be used (signed out, no billing),

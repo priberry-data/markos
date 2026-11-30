@@ -1,4 +1,5 @@
--- The last step of every restore, inside its transaction (native-db.mjs restore, restore-data.sh).
+-- One of the last steps of every restore, inside its transaction (native-db.mjs restore,
+-- restore-data.sh), just before markos_after_restore.
 -- A backup can hold approved posts whose send time has passed: without this they would go out
 -- as soon as MarkOS next runs with X or LinkedIn connected, on an approval given before the
 -- backup. They come back as drafts for the founder to check and approve again. edited = true

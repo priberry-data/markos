@@ -1,4 +1,6 @@
 import { db } from '@/lib/db'
+import { getControls, PausedError } from '@/lib/company/controls'
+import { nowMs } from '@/lib/utils/clock'
 
 // An email goes out only with the words the founder was looking at, and only once.
 //
@@ -8,6 +10,9 @@ import { db } from '@/lib/db'
 // claims the row in one conditional UPDATE (that version, and for outreach `sent_at` still empty),
 // so two clicks, or two tabs, can't both send. The email is built from the row the claim returned,
 // and only when its words are the ones the card showed. A failed send puts the row back.
+// While Paused, or Away until a date, nothing is claimed, so nothing goes out (design §9: a hold
+// beats any send). The automatic Away (3 days without a visit) ends when the founder opens
+// MarkOS, so it never blocks the founder's own click.
 
 /** What the card showed when the founder pressed Send. */
 export interface Shown {
@@ -32,6 +37,8 @@ export function sameAsShown(row: { to: string | null; subject: string | null; bo
 }
 
 export const RELOAD = 'Reload the page and send again: MarkOS sends only the message on your screen.'
+export const PAUSED = 'Paused · Resume to send'
+export const AWAY = 'You’re Away · End Away to send'
 export const CHANGED = 'This message changed since the page loaded, or it was just sent, so nothing was sent. Look at it again, then send.'
 
 type SendTable = 'outreach_targets' | 'customers' | 'pipeline'
@@ -51,14 +58,24 @@ export async function stillShown(table: SendTable, id: string, version: string):
 /**
  * Claim a row for sending: `claim` is written only if the row is still at `version` (and, when
  * given, column `stillEmpty` is still null, such as outreach's sent_at). Returns the row as it now
- * is, or null if it had changed.
+ * is, or null if it had changed. Throws PausedError while Paused or Away until a date (see refuseIfPaused).
  */
 export async function claimForSend(table: SendTable, id: string, version: string, claim: Record<string, unknown>, stillEmpty?: string) {
+  // Asked before the claim, so a held send writes nothing and has nothing to undo.
+  const controls = await getControls()
+  if (controls.paused_at) throw new PausedError(PAUSED)
+  if (controls.away_until && Date.parse(controls.away_until) > nowMs()) throw new PausedError(AWAY)
   let q = db().from(table).update(claim).eq('id', id).eq('updated_at', version)
   if (stillEmpty) q = q.is(stillEmpty, null)
   const { data, error } = await q.select('*')
   if (error) throw new Error(error.message)
   return (data?.[0] ?? null) as Record<string, unknown> | null
+}
+
+/** For a route's `claimForSend(...).catch(refuseIfPaused)`: a hold (Pause, dated Away) answers 423, anything else rethrows. */
+export function refuseIfPaused(err: unknown): Response {
+  if (err instanceof PausedError) return Response.json({ error: err.message }, { status: 423 })
+  throw err
 }
 
 /**

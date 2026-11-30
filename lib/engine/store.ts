@@ -1,6 +1,7 @@
 import { db } from '@/lib/db'
 import type { Source } from '@/lib/llm/types'
 import type { AgentKey } from '@/lib/llm/models'
+import { nowIso } from '@/lib/utils/clock'
 
 // Persistence for the engine. Every write checks its error and throws — a step
 // that could not save its output is a failed step, never a silent success.
@@ -96,7 +97,7 @@ async function runProduct(runId: string): Promise<string | null> {
 }
 
 export async function setStep(runId: string, agent: AgentKey, status: StepStatus, extra: { detail?: string | null; outputId?: string | null } = {}) {
-  const now = new Date().toISOString()
+  const now = nowIso()
   const row: Record<string, unknown> = { run_id: runId, product_id: await runProduct(runId), agent, status }
   if (extra.detail !== undefined) row.detail = extra.detail
   if (extra.outputId !== undefined) row.output_id = extra.outputId
@@ -117,14 +118,14 @@ export async function updateRun(runId: string, fields: {
   error?: string | null
   warnings?: string[]
 }) {
-  const update: Record<string, unknown> = { updated_at: new Date().toISOString() }
+  const update: Record<string, unknown> = { updated_at: nowIso() }
   if (fields.status) update.status = fields.status
   if (fields.phase !== undefined) update.phase = fields.phase
   if (fields.progress !== undefined) update.progress_percent = fields.progress
   if (fields.error !== undefined) update.error_message = fields.error
   if (fields.warnings !== undefined) update.warnings = fields.warnings
   if (fields.status && ['completed', 'completed_with_warnings', 'failed', 'cancelled'].includes(fields.status)) {
-    update.completed_at = new Date().toISOString()
+    update.completed_at = nowIso()
   }
   let query = db().from('agent_runs').update(update).eq('id', runId)
   // A cancelled run stays cancelled — nothing may overwrite it with "completed".

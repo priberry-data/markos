@@ -82,6 +82,9 @@ describe('the team room', () => {
     expect(say('sales', 'answer')!.to_seats).toEqual(['cfo'])
     expect(say('cfo', 'handoff')!.to_seats).toEqual(['cpo'])
     expect(say('cpo', 'done')!.content).toMatch(/Listed three/)
+    // The hand-off carries the CFO's authority, not the founder's: it can't hand work on.
+    const { data: handed } = await db().from('tasks').select('origin').eq('id', say('cfo', 'handoff')!.task_id).single()
+    expect(handed!.origin).toBe('cfo')
     // Only the CFO was asked: nobody else jumped in.
     expect(msgs.filter(m => m.kind === 'chat' && m.speaker !== 'founder').map(m => m.speaker)).toEqual(['cfo'])
   })

@@ -22,7 +22,15 @@ npm install --no-audit --no-fund --loglevel=error
 echo "\n3/4  Setting up the database…"
 ./scripts/setup-db.sh "$@"
 echo "\n4/4  Putting MarkOS on your Desktop…"
-./scripts/make-desktop-app.sh
+if [ -n "$MARKOS_NO_SHORTCUT" ]; then echo "Skipped (MARKOS_NO_SHORTCUT)."; else ./scripts/make-desktop-app.sh; fi
+# The night shift is what makes MarkOS work while you sleep: schedule it now (launchd runs a
+# missed night when the Mac wakes). A failure is a warning, never a failed install.
+# Same rule as scheduleAtInstall (night-schedule.mjs): MARKOS_NO_SCHEDULE always skips it; CI
+# skips it unless MARKOS_FORCE_SCHEDULE asks for it.
+if [ -z "$MARKOS_NO_SCHEDULE" ] && { [ -z "$CI" ] || [ -n "$MARKOS_FORCE_SCHEDULE" ]; }; then
+  echo "\nScheduling the night shift…"
+  "$NODE" scripts/markos.mjs night-shift || echo "  ! Couldn't schedule the night shift. Run later: node scripts/markos.mjs night-shift"
+fi
 
 print "\nDone. MarkOS is on your Desktop (the first start builds it, about a minute)."
 print "First stop: Settings → Your AI, then Test AI connection."

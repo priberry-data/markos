@@ -1,10 +1,11 @@
 import { z } from 'zod'
 import { CHARTER } from './charter'
 import { db } from '@/lib/db'
-import { generateObject } from '@/lib/llm'
+import { generateObject } from '@/lib/company/llm'
 import { loadBrain, renderBrief } from './brain'
 import { applyModelSettings } from './execs/context'
 import { findPlaceholder } from './sources'
+import { nowIso } from '@/lib/utils/clock'
 
 // What the founder does with individual pieces of output: edit, approve,
 // reject (with a reason that teaches the team), refine with an instruction,
@@ -38,7 +39,7 @@ export async function editContent(id: string, patch: Record<string, unknown>) {
   if (Object.keys(update).length === 0) throw new Error('Nothing to change')
   await snapshot('content_items', id, 'edited')
   const { error } = await db().from('content_items')
-    .update({ ...update, edited: true, updated_at: new Date().toISOString() }).eq('id', id)
+    .update({ ...update, edited: true, updated_at: nowIso() }).eq('id', id)
   if (error) throw new Error(error.message)
 }
 
@@ -57,7 +58,9 @@ export async function approveContent(id: string, version: string) {
   if (!item) throw new Error('Item not found')
   const gap = findPlaceholder(item.body) ?? findPlaceholder(item.title)
   if (gap) throw new Error(`This piece still contains ${gap}. Edit it first.`)
-  const { data, error } = await db().from('content_items').update({ status: 'approved', updated_at: new Date().toISOString() })
+  // approved_at from the app's clock, not the trigger's now(), so the expiry runs on one clock.
+  const stamp = nowIso()
+  const { data, error } = await db().from('content_items').update({ status: 'approved', approved_at: stamp, updated_at: stamp })
     .eq('id', id).eq('status', 'draft').eq('updated_at', version).select('id')
   if (error) throw new Error(error.message)
   if (!data?.length) throw new Error(APPROVE_CHANGED)
@@ -72,8 +75,8 @@ export async function setContentStatus(id: string, status: 'posted' | 'draft') {
   }
   const { error } = await db().from('content_items').update({
     status,
-    ...(status === 'posted' ? { published_at: new Date().toISOString() } : {}),
-    updated_at: new Date().toISOString(),
+    ...(status === 'posted' ? { published_at: nowIso() } : {}),
+    updated_at: nowIso(),
   }).eq('id', id)
   if (error) throw new Error(error.message)
 }
@@ -84,7 +87,7 @@ export async function editOutreach(id: string, patch: Record<string, unknown>) {
   const update = pick(patch, OUTREACH_FIELDS)
   if (Object.keys(update).length === 0) throw new Error('Nothing to change')
   await snapshot('outreach_targets', id, 'edited')
-  const extra: Record<string, unknown> = { updated_at: new Date().toISOString() }
+  const extra: Record<string, unknown> = { updated_at: nowIso() }
   // Typing or confirming an address is what makes it sendable.
   if (typeof update.handle_or_email === 'string') extra.contact_confirmed = update.handle_or_email.includes('@')
   const { error } = await db().from('outreach_targets').update({ ...update, ...extra }).eq('id', id)
@@ -101,7 +104,7 @@ export async function confirmContact(id: string) {
 export async function setOutreachStatus(id: string, status: string) {
   const allowed = ['identified', 'approved', 'contacted', 'replied', 'in_talks', 'closed', 'not_a_fit']
   if (!allowed.includes(status)) throw new Error('Unknown status')
-  const { error } = await db().from('outreach_targets').update({ status, updated_at: new Date().toISOString() }).eq('id', id)
+  const { error } = await db().from('outreach_targets').update({ status, updated_at: nowIso() }).eq('id', id)
   if (error) throw new Error(error.message)
 }
 
@@ -115,7 +118,7 @@ export async function rejectItem(table: ItemTable, id: string, reason?: string) 
   const { data: item } = await db().from(table).select('product_id').eq('id', id).single()
   if (!item) throw new Error('Item not found')
   const { error } = await db().from(table)
-    .update({ status: 'rejected', rejected_reason: reason?.trim() || null, updated_at: new Date().toISOString() })
+    .update({ status: 'rejected', rejected_reason: reason?.trim() || null, updated_at: nowIso() })
     .eq('id', id)
   if (error) throw new Error(error.message)
 
@@ -159,7 +162,7 @@ async function saveUnapproved(table: ItemTable, item: Record<string, unknown>, u
   const toDraft = table === 'content_items' && item.status === 'approved'
   let refused = item.status === 'posting' ? GOING_OUT : ''
   if (!refused) {
-    let write = db().from(table).update({ ...update, ...(toDraft ? { status: 'draft' } : {}), updated_at: new Date().toISOString() }).eq('id', item.id as string)
+    let write = db().from(table).update({ ...update, ...(toDraft ? { status: 'draft' } : {}), updated_at: nowIso() }).eq('id', item.id as string)
     write = typeof item.status === 'string' ? write.eq('status', item.status) : write.is('status', null)
     const { data, error } = await write.select('id')
     if (error) refused = error.message

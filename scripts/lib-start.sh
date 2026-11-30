@@ -8,7 +8,10 @@ export DOCKER_HOST="unix://$HOME/.colima/default/docker.sock"
 # MARKOS_HOME moves MarkOS's files (as in scripts/paths.mjs); the default is the usual Mac folder.
 SUPPORT="${MARKOS_HOME:-$HOME/Library/Application Support/MarkOS}"
 
-URL="http://localhost:3001"          # keep localhost: social OAuth redirects depend on it
+# MARKOS_PORT: a second install's own port (markos.mjs and the night shift's plist carry it).
+PORT="${MARKOS_PORT:-3001}"
+case "$PORT" in *[!0-9]*|'') PORT=3001 ;; esac
+URL="http://localhost:$PORT"          # keep localhost: social OAuth redirects depend on it
 # A native arm64 Node in ~/.local/node-arm64 wins (Homebrew's can be x86 under Rosetta). Then the
 # Node the installer used: install-mac.sh saves it, since nvm, fnm and volta keep theirs outside
 # the PATH above. Else the first node on PATH. Its folder goes on the end of PATH, for anything
@@ -18,6 +21,9 @@ NODE="$HOME/.local/node-arm64/bin/node"
 [ -x "$NODE" ] || NODE="$(command -v node || true)"
 if [ -n "$NODE" ]; then export PATH="$PATH:$(dirname "$NODE")"; fi
 NEXT="$REPO/node_modules/next/dist/bin/next"
+# Next.js sends anonymous usage telemetry unless this is set (scripts/next-env.mjs does the same
+# for markos.mjs). Exported, so every build and start below gets it.
+export NEXT_TELEMETRY_DISABLED=1
 mkdir -p "$LOG"
 
 # The local token: API changes from outside the MarkOS window (the night shift,
@@ -43,7 +49,7 @@ note() { osascript -e "display notification \"$1\" with title \"MarkOS\"" >/dev/
 fail() {
   echo "FAILED: $1"
   if [ -z "$MARKOS_QUIET" ]; then
-    osascript -e "display dialog \"$1\" & return & return & \"Details are in ~/Library/Logs/MarkOS\" with title \"MarkOS\" buttons {\"OK\"} default button 1 with icon stop" >/dev/null 2>&1 || true
+    osascript -e "display dialog \"$1\" & return & return & \"Details are in $LOG\" with title \"MarkOS\" buttons {\"OK\"} default button 1 with icon stop" >/dev/null 2>&1 || true
   else
     note "$1"
   fi
@@ -128,7 +134,7 @@ own_keys() {
 migrate() { supabase migration up --local >> "$LOG/supabase.log" 2>&1; }
 app_up()  { curl -sf --max-time 5 "$URL/api/health" >/dev/null 2>&1 || { sleep 2; curl -sf --max-time 8 "$URL/api/health" >/dev/null 2>&1; }; }
 # Something is listening on MarkOS's port (it may just be too busy to answer quickly).
-port_taken() { lsof -tiTCP:3001 -sTCP:LISTEN >/dev/null 2>&1; }
+port_taken() { lsof -tiTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; }
 # Any HTTP answer from the Supabase gateway means the stack is serving.
 API_PORT="$(awk '/^\[api\]/{a=1;next} /^\[/{a=0} a && /^port *=/{print $3; exit}' "$REPO/supabase/config.toml" 2>/dev/null)"
 db_up()   { [[ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 "http://127.0.0.1:${API_PORT:-54321}/rest/v1/")" =~ ^(200|401|404)$ ]]; }
@@ -150,12 +156,12 @@ ensure_server() {
     # (A server too old to report its build counts as stale.)
     if [ -n "$onDisk" ] && [ "$served" != "$onDisk" ] && [ "$(running)" = "0" ]; then
       echo "server is on an old build ($served, disk has $onDisk): restarting"
-      local old="$(lsof -tiTCP:3001 -sTCP:LISTEN)"
+      local old="$(lsof -tiTCP:"$PORT" -sTCP:LISTEN)"
       kill "$old" 2>/dev/null || true
       # Wait until the port is really free (open windows can slow the shutdown);
       # starting too early fails with the port in use.
-      for i in $(seq 1 30); do lsof -tiTCP:3001 -sTCP:LISTEN >/dev/null 2>&1 || break; sleep 1; done
-      lsof -tiTCP:3001 -sTCP:LISTEN >/dev/null 2>&1 && kill -9 "$old" 2>/dev/null && sleep 1
+      for i in $(seq 1 30); do lsof -tiTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1 || break; sleep 1; done
+      lsof -tiTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1 && kill -9 "$old" 2>/dev/null && sleep 1
     else
       return 0
     fi
@@ -198,7 +204,7 @@ ensure_server() {
   # 4. Server
   # 127.0.0.1 only: nothing else on the network can reach MarkOS ("localhost" in
   # URL still resolves here, so the social OAuth redirects keep working).
-  nohup "$NODE" "$NEXT" start -p 3001 -H 127.0.0.1 >> "$LOG/server.log" 2>&1 &
+  nohup "$NODE" "$NEXT" start -p "$PORT" -H 127.0.0.1 >> "$LOG/server.log" 2>&1 &
   echo $! > "$LOG/server.pid"
   STARTED=1
   wait_for app_up 120 || fail "The MarkOS server didn't start."
@@ -209,7 +215,7 @@ ensure_server() {
 stop_server_if_idle() {
   [ -n "$STARTED" ] || return 0
   while [ "$(running)" != "0" ] && [ -n "$(running)" ]; do sleep 20; done
-  if pgrep -f "user-data-dir=$HOME/Library/Application Support/MarkOS/Chrome" >/dev/null 2>&1; then
+  if pgrep -f "user-data-dir=$SUPPORT/Chrome" >/dev/null 2>&1; then
     echo "MarkOS window is open; leaving the server running"
     return 0
   fi

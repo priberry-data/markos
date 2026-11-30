@@ -11,6 +11,7 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
     .select('id')
     .eq('product_id', productId)
     .in('status', ['running', 'awaiting_approval'])
+    .not('run_type', 'like', 'seat%')
     .order('started_at', { ascending: false })
     .limit(1)
     .maybeSingle()

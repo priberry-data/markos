@@ -108,7 +108,9 @@ describe('the Docker restore (restore-data.sh)', () => {
   })
   it('clears the seeded settings row and holds approved posts inside that transaction', () => {
     expect(src).not.toMatch(/psql[^\n]*-c\s+"delete from profiles/)
-    const block = src.slice(src.indexOf('{', src.indexOf('supabase db reset')), src.indexOf('--single-transaction'))
+    const start = src.indexOf('load() {')
+    expect(start).toBeGreaterThan(-1)
+    const block = src.slice(start, src.indexOf('--single-transaction', start))
     expect(block).toMatch(/delete from public\.profiles/)
     expect(block).toMatch(/restore-hold\.sql/)
   })

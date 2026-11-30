@@ -49,11 +49,12 @@ jobs:
         env:
           MARKOS_FORCE_MODEL: fake:fake
         run: node scripts/markos.mjs night
-      - name: night shift schedule (install, then remove)
-        if: runner.os != 'macOS'
-        run: |
-          node scripts/markos.mjs night-shift
-          node scripts/markos.mjs night-shift remove
+      - name: night shift scheduled at install (launchd, systemd or cron, Task Scheduler), then removed
+        # Install skips scheduling on CI; this runs install's night-shift step with
+        # MARKOS_FORCE_SCHEDULE=1 in its own temp MARKOS_HOME, unused ports and a job name of its
+        # own, checks the marker and the OS job, and removes both (also on failure).
+        timeout-minutes: 5
+        run: node scripts/check-night-schedule.mjs
       - name: shortcut exists
         shell: bash
         run: ls -la "$MARKOS_SHORTCUT_DIR"
@@ -62,6 +63,17 @@ jobs:
       - name: tests
         timeout-minutes: 15
         run: npm test
+      - name: uninstall removes the app and the shortcut, keeps the data; a second run finds nothing
+        # Last, because the tests use the database programs it removes. The test database runs on
+        # them too, so stop it first (a running Postgres keeps them, on Windows it locks them).
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          MARKOS_NATIVE_DIR=test-db/.native MARKOS_PG_PORT=56332 MARKOS_REST_PORT=56331 node scripts/native-db.mjs stop || true
+          node scripts/markos.mjs uninstall --yes
+          node -e "const fs=require('fs'),p=require('path'),h=process.env.MARKOS_HOME,d=process.env.MARKOS_SHORTCUT_DIR,bad=[];if(fs.existsSync(p.join(h,'runtime')))bad.push('the runtime is still there');for(const f of ['native/data/PG_VERSION','native/superuser-password','jwt-secret','local-token'])if(!fs.existsSync(p.join(h,f)))bad.push(f+' is gone');const left=fs.existsSync(d)?fs.readdirSync(d).filter(f=>/markos/i.test(f)):[];if(left.length)bad.push('shortcut left: '+left.join(', '));if(bad.length){console.error(bad.join('\n'));process.exit(1)}console.log('app gone, data kept')"
+          node scripts/markos.mjs uninstall --yes | tee "$RUNNER_TEMP/uninstall-again.log"
+          grep "Nothing of MarkOS left to remove" "$RUNNER_TEMP/uninstall-again.log"
       - name: logs on failure
         if: failure()
         shell: bash

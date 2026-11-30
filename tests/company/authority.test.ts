@@ -1,0 +1,55 @@
+import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { join, relative, resolve } from 'node:path'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { db } from '@/lib/db'
+import { createTasks, originOf } from '@/lib/engine/execs/tasks'
+
+// Founder authority comes only from the founder's click: a directive they typed.
+let productId = ''
+let directiveId = ''
+
+beforeAll(async () => {
+  const { data, error } = await db().from('products').insert({ name: 'TEST: authority', url: 'https://authority.example.test' }).select('id').single()
+  if (error) throw error
+  productId = data.id
+  const { data: d, error: e2 } = await db().from('directives').insert({ text: 'TEST: authority directive' }).select('id').single()
+  if (e2) throw e2
+  directiveId = d.id
+})
+
+afterAll(async () => {
+  await db().from('tasks').delete().eq('product_id', productId)
+  await db().from('directives').delete().eq('id', directiveId)
+  await db().from('products').delete().eq('id', productId)
+})
+
+describe('founder authority only from clicks', () => {
+  it('no source file stamps a task as the founder’s', () => {
+    const repo = resolve(__dirname, '../..')
+    const hits: string[] = []
+    const walk = (d: string) => readdirSync(d).forEach(f => {
+      const p = join(d, f)
+      if (statSync(p).isDirectory()) return walk(p)
+      if (/\.tsx?$/.test(f) && /createTasks\([^)]*origin:\s*'founder'/.test(readFileSync(p, 'utf8'))) hits.push(relative(repo, p))
+    })
+    walk(join(repo, 'lib')); walk(join(repo, 'app'))
+    expect(hits).toEqual([])
+  })
+
+  it('a task needs an origin, and only a directive makes it the founder’s', () => {
+    expect(originOf({ directiveId: 'x' })).toBe('founder')
+    expect(originOf({ origin: 'cto' })).toBe('cto')
+    expect(() => originOf({})).toThrow()
+    expect(() => originOf({ origin: 'founder' })).toThrow()
+  })
+
+  it('the database refuses a founder task with no directive, and has no default', async () => {
+    const forged = await db().from('tasks').insert({ exec: 'cto', product_id: productId, task: 'TEST: forged', origin: 'founder' })
+    expect(forged.error).toBeTruthy()
+    const missing = await db().from('tasks').insert({ exec: 'cto', product_id: productId, task: 'TEST: no origin' })
+    expect(missing.error).toBeTruthy()
+    const [id] = await createTasks([{ exec: 'cto', productId, task: 'TEST: typed by the founder', directiveId }])
+    const { data } = await db().from('tasks').select('origin').eq('id', id).single()
+    expect(data!.origin).toBe('founder')
+  })
+})

@@ -49,7 +49,7 @@ export function SettingsClient({ profile, providers, ai, agents, models, product
     <div className="space-y-6">
       <section className={card}>
         <p className="font-semibold text-mk-text mb-1">Your AI</p>
-        <p className="text-xs text-mk-muted mb-4">Which AI runs your team. Use your Claude plan, any API key, or a free model on your own computer. Nothing leaves this computer except the calls to the AI you pick.</p>
+        <p className="text-xs text-mk-muted mb-4">Which AI runs your team. Use your Claude plan, any API key, or a free model on your own computer. Your prompts go to the AI you pick (a model on this computer keeps them here). What else leaves this computer is listed under Privacy below.</p>
         <YourAi status={ai} />
       </section>
 

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { findPlaceholder } from '@/lib/engine/sources'
+import { nowIso } from '@/lib/utils/clock'
 
 /**
  * Approve all the drafts the founder was looking at: `items` lists each card's id and version
@@ -20,10 +21,10 @@ export async function POST(req: Request) {
   if (readError) return NextResponse.json({ error: readError.message }, { status: 500 })
   let approved = 0
   let skipped = 0
-  const now = new Date().toISOString()
+  const now = nowIso()
   for (const d of drafts ?? []) {
     if (findPlaceholder(d.body) || findPlaceholder(d.title)) { skipped++; continue }
-    const { data, error } = await db().from('content_items').update({ status: 'approved', updated_at: now })
+    const { data, error } = await db().from('content_items').update({ status: 'approved', approved_at: now, updated_at: now })
       .eq('id', d.id).eq('product_id', productId).eq('status', 'draft').eq('updated_at', shown.get(d.id)!).select('id')
     if (error) return NextResponse.json({ error: error.message, approved }, { status: 500 })
     approved += data?.length ?? 0

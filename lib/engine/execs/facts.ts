@@ -3,6 +3,8 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { db } from '@/lib/db'
+import { now as clockNow, nowMs } from '@/lib/utils/clock'
+import { spendLabel, summariseSpend } from '@/lib/company/spend'
 
 // Facts the execs reason over, gathered by code — never by a model. A model
 // that is told "these are the facts" and must cite them can't invent a commit
@@ -79,7 +81,7 @@ export async function businessFacts(productId: string | null, since: Date): Prom
   let contentQ = supabase.from('content_items').select('status, platform, scheduled_at')
   let outreachQ = supabase.from('outreach_targets').select('status, sent_at')
   let pipelineQ = supabase.from('pipeline').select('stage, kind')
-  let spendQ = supabase.from('llm_calls').select('cost_usd, created_at')
+  let spendQ = supabase.from('llm_calls').select('provider, model, cost_usd, status, created_at')
   let tasksQ = supabase.from('tasks').select('exec, status, task, created_at')
   if (productId) {
     metricsQ = metricsQ.eq('product_id', productId)
@@ -94,7 +96,7 @@ export async function businessFacts(productId: string | null, since: Date): Prom
     contentQ.in('status', ['draft', 'approved', 'posted']),
     outreachQ,
     pipelineQ,
-    spendQ.gte('created_at', new Date(Date.now() - 30 * 86400_000).toISOString()),
+    spendQ.gte('created_at', new Date(nowMs() - 30 * 86400_000).toISOString()),
     tasksQ.gte('created_at', sinceIso),
   ])
 
@@ -103,10 +105,10 @@ export async function businessFacts(productId: string | null, since: Date): Prom
     for (const r of rows ?? []) m.set(key(r), (m.get(key(r)) ?? 0) + 1)
     return [...m.entries()].map(([k, v]) => `${k} ${v}`).join(', ') || 'none'
   }
-  const upcoming = (content.data ?? []).filter(c => c.scheduled_at && new Date(c.scheduled_at) > new Date()).length
+  const upcoming = (content.data ?? []).filter(c => c.scheduled_at && new Date(c.scheduled_at) > clockNow()).length
   const posted = (content.data ?? []).filter(c => c.status === 'posted').length
   const sent = (outreach.data ?? []).filter(o => o.sent_at).length
-  const spent = (spend.data ?? []).reduce((s, r) => s + Number(r.cost_usd ?? 0), 0)
+  const spent = summariseSpend(spend.data)
 
   return [
     `Founder-entered numbers (latest first): ${(metrics.data ?? []).length
@@ -115,7 +117,7 @@ export async function businessFacts(productId: string | null, since: Date): Prom
     `Content: ${count(content.data, r => r.status as string)}; ${upcoming} scheduled ahead; ${posted} marked posted`,
     `Outreach: ${count(outreach.data, r => r.status as string)}; ${sent} emails actually sent`,
     `Sales pipeline: ${count(pipeline.data, r => r.stage as string)}`,
-    `AI usage last 30 days (API-equivalent value, not billed on the Claude plan): $${spent.toFixed(2)}`,
+    `AI usage last 30 days (API-equivalent value, not billed on the Claude plan): ${spendLabel(spent)}`,
     `Tasks since the last report: ${count(tasks.data, r => `${r.exec}:${r.status}`)}`,
   ].join('\n')
 }

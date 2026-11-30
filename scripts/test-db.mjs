@@ -9,7 +9,7 @@ import path from 'node:path'
 
 const REPO = path.resolve(import.meta.dirname, '..')
 const dir = path.join(REPO, 'test-db', '.native')
-const env = { ...process.env, MARKOS_NATIVE_DIR: dir, MARKOS_PG_PORT: '56332', MARKOS_REST_PORT: '56331', MARKOS_SECRET_FILE: path.join(dir, 'jwt-secret') }
+const env = { ...process.env, MARKOS_NATIVE_DIR: dir, MARKOS_PG_PORT: process.env.MARKOS_TEST_PG_PORT || '56332', MARKOS_REST_PORT: process.env.MARKOS_TEST_REST_PORT || '56331', MARKOS_SECRET_FILE: path.join(dir, 'jwt-secret') }
 const db = (cmd, stdout = 2) => {
   const r = spawnSync(process.execPath, [path.join(REPO, 'scripts', 'native-db.mjs'), cmd], { env, stdio: ['ignore', stdout === 1 ? 'inherit' : process.stderr, 'inherit'] })
   if (r.status !== 0 && cmd !== 'stop') process.exit(r.status ?? 1)

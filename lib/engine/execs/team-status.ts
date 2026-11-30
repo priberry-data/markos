@@ -1,5 +1,6 @@
 import { db } from '@/lib/db'
 import type { ExecReport } from '../schemas'
+import { now as clockNow, nowIso } from '@/lib/utils/clock'
 
 // What each member of the team is doing right now — for their card on Home
 // and their own page. Everything here is read from real records.
@@ -19,13 +20,13 @@ export interface SeatStatus {
 
 export async function teamStatus(): Promise<Record<SeatKey, SeatStatus>> {
   const supabase = db()
-  const today = new Date(); today.setHours(0, 0, 0, 0)
+  const today = clockNow(); today.setHours(0, 0, 0, 0)
   const [{ data: open }, { data: done }, { data: reports }, { data: night }, { data: meetings }] = await Promise.all([
     supabase.from('tasks').select('exec, task, status, started_at').in('status', ['queued', 'running']).neq('exec', 'founder'),
     supabase.from('tasks').select('exec').eq('status', 'done').gte('finished_at', today.toISOString()),
     supabase.from('exec_reports').select('exec, report, created_at').order('created_at', { ascending: false }).limit(200),
     supabase.from('nights').select('status, brief, log, started_at').order('started_at', { ascending: false }).limit(1).maybeSingle(),
-    supabase.from('meetings').select('id').eq('status', 'scheduled').gte('scheduled_at', new Date().toISOString()),
+    supabase.from('meetings').select('id').eq('status', 'scheduled').gte('scheduled_at', nowIso()),
   ])
   const out = {} as Record<SeatKey, SeatStatus>
   for (const seat of SEATS) {

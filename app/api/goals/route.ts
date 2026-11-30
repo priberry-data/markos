@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { proposeGoals } from '@/lib/engine/execs/goals'
 import { describeFailure } from '@/lib/engine/orchestrator'
+import { nowIso } from '@/lib/utils/clock'
 
 /**
  * action: "propose" — the Chief of Staff drafts goals from the docs;
@@ -13,7 +14,7 @@ export async function POST(req: NextRequest) {
   try {
     if (body.action === 'propose') return NextResponse.json({ drafted: await proposeGoals(req.signal) })
     if (body.action === 'confirm') {
-      const { error } = await db().from('goals').update({ status: 'active', updated_at: new Date().toISOString() }).eq('status', 'proposed')
+      const { error } = await db().from('goals').update({ status: 'active', updated_at: nowIso() }).eq('status', 'proposed')
       if (error) throw new Error(error.message)
       return NextResponse.json({ ok: true })
     }

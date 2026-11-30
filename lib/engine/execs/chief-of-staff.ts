@@ -1,7 +1,8 @@
 import { db } from '@/lib/db'
 import { CHARTER } from '../charter'
-import { generateObject } from '@/lib/llm'
+import { generateObject } from '@/lib/company/llm'
 import { startJob } from '@/lib/utils/jobs'
+import { assertNotPaused } from '@/lib/company/controls'
 import { describeFailure } from '../orchestrator'
 import { pendingCounts } from '../status'
 import { DirectiveSchema, MorningBriefSchema, RoutePreviewSchema, EXEC_KEYS, type Directive, type ExecKey, type MorningBrief } from '../schemas'
@@ -11,6 +12,7 @@ import { CHIEF_OF_STAFF_RULES, EXECS } from './roster'
 import { skillsPrompt } from './skills'
 import { createTasks, dispatchTask } from './tasks'
 import { post } from './team-room'
+import { now, nowIso, nowMs } from '@/lib/utils/clock'
 
 // The Chief of Staff reads every instruction the founder writes — in any
 // language, Hinglish included — splits it into pieces of work, and sends each
@@ -35,6 +37,8 @@ ${CHIEF_OF_STAFF_RULES}`
 export async function submitDirective(text: string, targetExec?: ExecKey | null): Promise<string> {
   const clean = text.trim().slice(0, 4000)
   if (!clean) throw new Error('Write an instruction first')
+  // Refused before the row is written: a Paused instruction never sits at "routing".
+  await assertNotPaused()
   const { data, error } = await db().from('directives')
     .insert({ text: clean, target_exec: targetExec ?? null, status: 'routing' }).select('id').single()
   if (error) throw new Error(`Could not save the instruction: ${error.message}`)
@@ -54,7 +58,7 @@ export async function routeDirective(id: string, signal?: AbortSignal): Promise<
       system: ROUTER,
       prompt: `PRODUCTS:\n${renderPortfolio(products)}
 
-${d.target_exec ? `The founder wrote this directly to ${EXECS[d.target_exec as ExecKey].title}: route it to ${d.target_exec} unless part of it clearly belongs to someone else.\n` : ''}INSTRUCTION FROM THE FOUNDER (today is ${new Date().toISOString().slice(0, 10)}):
+${d.target_exec ? `The founder wrote this directly to ${EXECS[d.target_exec as ExecKey].title}: route it to ${d.target_exec} unless part of it clearly belongs to someone else.\n` : ''}INSTRUCTION FROM THE FOUNDER (today is ${nowIso().slice(0, 10)}):
 """${d.text}"""`,
       schema: DirectiveSchema,
       purpose: 'route',
@@ -92,6 +96,8 @@ ${d.target_exec ? `The founder wrote this directly to ${EXECS[d.target_exec as E
 
 /** Move a task to another exec (the founder dragged the chip). Re-runs it if it hadn't finished. */
 export async function rerouteTask(taskId: string, exec: ExecKey) {
+  // Refused before anything changes: the task keeps its result while Paused.
+  await assertNotPaused()
   const { data: task } = await db().from('tasks').select('status').eq('id', taskId).single()
   if (!task) throw new Error('Task not found')
   const { error } = await db().from('tasks').update({
@@ -108,10 +114,10 @@ export async function writeBrief(nightId: string, signal?: AbortSignal): Promise
   await applyModelSettings()
   const products = await portfolio()
   const name = new Map(products.map(p => [p.id, p.name]))
-  const dayEnd = new Date(); dayEnd.setHours(23, 59, 59, 999)
+  const dayEnd = now(); dayEnd.setHours(23, 59, 59, 999)
   const [{ data: meetings }, { data: founderTodos }] = await Promise.all([
     supabase.from('meetings').select('title, scheduled_at, duration_min').eq('status', 'scheduled')
-      .gte('scheduled_at', new Date().toISOString()).lte('scheduled_at', new Date(dayEnd.getTime() + 86400_000).toISOString()).order('scheduled_at'),
+      .gte('scheduled_at', nowIso()).lte('scheduled_at', new Date(dayEnd.getTime() + 86400_000).toISOString()).order('scheduled_at'),
     supabase.from('tasks').select('task, due').eq('exec', 'founder').eq('status', 'queued').order('due'),
   ])
   const { renderGoals } = await import('./goals')
@@ -123,7 +129,7 @@ export async function writeBrief(nightId: string, signal?: AbortSignal): Promise
     supabase.from('exec_reports').select('exec, product_id, report').eq('night_id', nightId),
     supabase.from('nights').select('log, paused_reason, started_at').eq('id', nightId).single(),
     supabase.from('tasks').select('exec, product_id, task, status, result_summary, error_message')
-      .gte('created_at', new Date(Date.now() - 36 * 3600_000).toISOString()),
+      .gte('created_at', new Date(nowMs() - 36 * 3600_000).toISOString()),
   ])
   const waiting = await Promise.all(products.map(async p => `- ${p.name}: ${JSON.stringify(await pendingCounts(p.id))}`))
   // The scoreboard: the whole portfolio, then each product, counted by code.
@@ -161,7 +167,7 @@ CONTRADICTIONS IN THE PRODUCTS' OWN FILES (only the founder can settle these —
 ${goalsText || 'THE COMPANY HAS NO GOALS YET — say so, and point the founder to confirm the drafted ones.'}
 (Measure the night against these goals: what moved each one, what didn't.)
 
-THE FOUNDER'S OWN TO-DOS:\n${(founderTodos ?? []).map(t => `- ${t.task}${t.due ? ` (due ${t.due}${String(t.due) < new Date().toISOString().slice(0, 10) ? ', OVERDUE' : ''})` : ''}`).join('\n') || '- none'}
+THE FOUNDER'S OWN TO-DOS:\n${(founderTodos ?? []).map(t => `- ${t.task}${t.due ? ` (due ${t.due}${String(t.due) < nowIso().slice(0, 10) ? ', OVERDUE' : ''})` : ''}`).join('\n') || '- none'}
 
 TASKS IN THE LAST DAY:\n${(tasks ?? []).map(t => `- ${t.exec} · ${t.product_id ? name.get(t.product_id) : 'portfolio'} · ${t.status}: ${t.task}${t.result_summary ? ` → ${t.result_summary}` : ''}${t.error_message ? ` (${t.error_message})` : ''}`).join('\n') || '- none'}
 

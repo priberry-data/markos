@@ -1,5 +1,7 @@
 import { db } from '@/lib/db'
 import { post } from './team-room'
+import { shown } from '@/lib/company/marks'
+import { nowIso, nowMs } from '@/lib/utils/clock'
 
 // QA's live checks, done by code: fetch each product's key pages and record
 // what actually came back. A failing page becomes an issue on its own; a page
@@ -13,10 +15,10 @@ const SLOW_MS = 3000
 export interface Check { url: string; status: number | null; ms: number; ok: boolean; problem: string | null }
 
 async function check(url: string): Promise<Check> {
-  const started = Date.now()
+  const started = nowMs()
   try {
     const res = await fetch(url, { headers: { 'user-agent': UA, accept: 'text/html' }, redirect: 'follow', signal: AbortSignal.timeout(15_000) })
-    const ms = Date.now() - started
+    const ms = nowMs() - started
     const text = (await res.text()).slice(0, 200_000)
     // Bot protection (Cloudflare challenge) is not a broken page — it's a page we couldn't see.
     if ((res.status === 403 || res.status === 503) && (res.headers.get('cf-mitigated') || /cloudflare|just a moment/i.test(text))) {
@@ -30,7 +32,7 @@ async function check(url: string): Promise<Check> {
     return { url, status: res.status, ms, ok: true, problem: null }
   } catch (err) {
     const name = (err as Error).name
-    return { url, status: null, ms: Date.now() - started, ok: false, problem: name === 'TimeoutError' ? 'no response in 15s' : `unreachable: ${(err as Error).message.slice(0, 80)}` }
+    return { url, status: null, ms: nowMs() - started, ok: false, problem: name === 'TimeoutError' ? 'no response in 15s' : `unreachable: ${(err as Error).message.slice(0, 80)}` }
   }
 }
 
@@ -119,12 +121,12 @@ export async function runChecks(productId: string): Promise<Check[]> {
       if (!existing) await post({ speaker: 'qa', kind: 'issue', to: ['cto'], productId, content: `${title} — ${c.problem}` })
       const { error: issueError } = await supabase.from('issues').upsert({
         product_id: productId, title, severity: c.url === home ? 'critical' : 'high',
-        evidence: `${c.problem} (checked ${new Date().toISOString().slice(0, 16).replace('T', ' ')})`,
-        area: 'live site', origin: 'monitor', status: 'open', updated_at: new Date().toISOString(),
+        evidence: `${c.problem} (checked ${nowIso().slice(0, 16).replace('T', ' ')})`,
+        area: 'live site', origin: 'monitor', status: 'open', updated_at: nowIso(),
       }, { onConflict: 'product_id,title' })
       if (issueError) throw new Error(`Could not file the issue: ${issueError.message}`)
     } else {
-      await supabase.from('issues').update({ status: 'fixed', updated_at: new Date().toISOString() })
+      await supabase.from('issues').update({ status: 'fixed', updated_at: nowIso() })
         .eq('product_id', productId).eq('title', title).eq('status', 'open').eq('origin', 'monitor')
     }
   }
@@ -136,13 +138,13 @@ export async function qaFacts(productId: string): Promise<string> {
   const [{ data: checks }, { data: issues }] = await Promise.all([
     supabase.from('qa_checks').select('url, status, ms, ok, problem, checked_at').eq('product_id', productId)
       .order('checked_at', { ascending: false }).limit(16),
-    supabase.from('issues').select('title, severity, status, origin, evidence').eq('product_id', productId)
+    supabase.from('issues').select('title, severity, status, origin, evidence, tainted').eq('product_id', productId)
       .eq('status', 'open').order('created_at').limit(30),
   ])
   const latest = new Map<string, NonNullable<typeof checks>[number]>()
   for (const c of checks ?? []) if (!latest.has(c.url as string)) latest.set(c.url as string, c)
   return [
     `Live checks (latest per page):\n${[...latest.values()].map(c => `- ${c.ok ? 'OK' : 'FAIL'} ${c.url} — ${c.status ?? 'no response'}, ${c.ms}ms${c.problem ? `, ${c.problem}` : ''}`).join('\n') || '- no checks yet'}`,
-    `Open issues:\n${(issues ?? []).map(i => `- [${i.severity}] ${i.title} (${i.origin})`).join('\n') || '- none'}`,
+    `Open issues:\n${(issues ?? []).map(i => `- [${i.severity}] ${shown(i.title as string, i.tainted as boolean)} (${i.origin})`).join('\n') || '- none'}`,
   ].join('\n\n')
 }

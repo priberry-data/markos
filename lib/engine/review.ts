@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { CHARTER } from './charter'
 import { db } from '@/lib/db'
-import { generateObject, type CallContext } from '@/lib/llm'
+import { generateObject, type CallContext } from '@/lib/company/llm'
 import { AGENTS, type AgentKey } from '@/lib/llm/models'
 import type { Source } from '@/lib/llm/types'
 import { adBudget, currencyFor, renderBrief, type Brain } from './brain'

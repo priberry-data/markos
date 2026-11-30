@@ -1,13 +1,16 @@
 import { db } from '@/lib/db'
 import type { AgentKey } from '@/lib/llm/models'
+import { summariseSpend } from '@/lib/company/spend'
 
 export interface AgentStatus {
   lastRunAt: string | null
   version: number | null
   running: boolean
   lastStep: { status: string; detail: string | null } | null
-  /** What this agent's most recent output cost, in USD (estimate). */
+  /** What this agent's most recent output cost, in USD (estimate), counting priced calls only. */
   lastCostUsd: number | null
+  /** Calls in that output whose price MarkOS can't compute (shown as "price unknown"). */
+  lastCostUnknownCalls: number
 }
 
 /** Everything a page header needs to say about one agent. */
@@ -22,9 +25,12 @@ export async function agentStatus(productId: string, agent: AgentKey): Promise<A
   ])
 
   let lastCostUsd: number | null = null
+  let lastCostUnknownCalls = 0
   if (output?.run_id) {
-    const { data: calls } = await supabase.from('llm_calls').select('cost_usd').eq('run_id', output.run_id).eq('agent', agent)
-    lastCostUsd = (calls ?? []).reduce((s, c) => s + Number(c.cost_usd ?? 0), 0)
+    const { data: calls } = await supabase.from('llm_calls').select('provider, model, cost_usd, status').eq('run_id', output.run_id).eq('agent', agent)
+    const spend = summariseSpend(calls)
+    lastCostUsd = spend.usd
+    lastCostUnknownCalls = spend.unknownCalls
   }
 
   return {
@@ -33,6 +39,7 @@ export async function agentStatus(productId: string, agent: AgentKey): Promise<A
     running: step?.status === 'running' || step?.status === 'queued',
     lastStep: step ? { status: step.status, detail: step.detail } : null,
     lastCostUsd,
+    lastCostUnknownCalls,
   }
 }
 

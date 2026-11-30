@@ -46,6 +46,35 @@ export function nightSchedule(o) {
 }
 
 /**
+ * The PowerShell that finishes the Windows task schtasks made: run a missed night when the
+ * computer is next on, on battery too, and start from the next hh:00. schtasks /SC DAILY with no
+ * /SD starts today; once today's hh:00 has passed, StartWhenAvailable would count it as missed
+ * and run a night minutes after install. (schtasks /SD takes a date in the computer's own
+ * format, so the start is set here, in the locale-free 's' format.)
+ * @param {string} name @param {number} hour
+ */
+export function winTaskSettings(name, hour) {
+  const q = name.replace(/'/g, "''")
+  return `$t = Get-ScheduledTask -TaskName '${q}'; ` +
+    `$n = (Get-Date).Date.AddHours(${Number(hour)}); if ($n -le (Get-Date)) { $n = $n.AddDays(1) }; ` +
+    `$t.Triggers[0].StartBoundary = $n.ToString('s'); ` +
+    '$t.Settings.StartWhenAvailable = $true; $t.Settings.DisallowStartIfOnBatteries = $false; $t.Settings.StopIfGoingOnBatteries = $false; ' +
+    'Set-ScheduledTask -InputObject $t | Out-Null'
+}
+
+/**
+ * Whether install schedules the night shift. MARKOS_NO_SCHEDULE always wins. On CI it is off,
+ * unless MARKOS_FORCE_SCHEDULE=1 asks for it (the CI check that scheduling at install works,
+ * scripts/check-night-schedule.mjs, which uses a throwaway MARKOS_HOME and its own job name).
+ * @param {Record<string, string | undefined>} env
+ */
+export function scheduleAtInstall(env) {
+  if (env.MARKOS_NO_SCHEDULE) return false
+  if (env.CI && !env.MARKOS_FORCE_SCHEDULE) return false
+  return true
+}
+
+/**
  * Whether a crontab line is the one with this exact tag (not another install's longer tag).
  * @param {string} line @param {string} tag
  */

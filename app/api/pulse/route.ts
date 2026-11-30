@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto'
 import { NextResponse } from 'next/server'
 import { db } from '@/lib/db'
+import { marketingRuns } from '@/lib/engine/runs'
+import { nowIso } from '@/lib/utils/clock'
 
 // What changed, for the browser to poll. It replaces a realtime database connection in the
 // browser: lighter pages (no database client shipped), and the database never has to be
@@ -15,7 +17,7 @@ export async function GET(req: Request) {
   const url = new URL(req.url)
   const since = url.searchParams.get('since')
   const productId = url.searchParams.get('productId')
-  const now = new Date().toISOString()
+  const now = nowIso()
   const out: { now: string; notifications?: unknown[]; runs?: string } = { now }
 
   if (since && !Number.isNaN(Date.parse(since))) {
@@ -28,7 +30,7 @@ export async function GET(req: Request) {
 
   if (productId && /^[0-9a-f-]{36}$/i.test(productId)) {
     const [runs, steps, stepCount] = await Promise.all([
-      db().from('agent_runs').select('id, status').eq('product_id', productId).order('started_at', { ascending: false }).limit(10),
+      marketingRuns(db().from('agent_runs').select('id, status').eq('product_id', productId)).order('started_at', { ascending: false }).limit(10),
       db().from('run_steps').select('id, status').eq('product_id', productId).order('started_at', { ascending: false, nullsFirst: true }).limit(40),
       db().from('run_steps').select('id', { count: 'exact', head: true }).eq('product_id', productId),
     ])

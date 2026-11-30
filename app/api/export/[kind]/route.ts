@@ -1,5 +1,6 @@
 import { db } from '@/lib/db'
 import { ResearchSchema, StrategySchema, SearchSchema, PRSchema } from '@/lib/engine/schemas'
+import { now } from '@/lib/utils/clock'
 
 // Downloads: CSV for tables, Markdown for documents, and "all" as one
 // Markdown file with everything the team has produced for the product.
@@ -67,7 +68,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ kind: st
       supabase.from('agent_outputs').select('agent_name, content_json').eq('product_id', productId).eq('status', 'current'),
     ])
     const out = (a: string) => outputs?.find(o => o.agent_name === a)?.content_json
-    const parts = [`# ${product.name} — marketing\n\nExported ${new Date().toLocaleString()}`]
+    const parts = [`# ${product.name} — marketing\n\nExported ${now().toLocaleString()}`]
     const s = brain?.strategy ? StrategySchema.safeParse(brain.strategy) : null
     if (s?.success) {
       const x = s.data

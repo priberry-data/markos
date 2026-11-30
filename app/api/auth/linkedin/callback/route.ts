@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
+import { nowMs } from '@/lib/utils/clock'
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url)
@@ -44,7 +45,7 @@ export async function GET(req: NextRequest) {
   const supabase = db()
 
   const expiresAt = tokens.expires_in
-    ? new Date(Date.now() + tokens.expires_in * 1000).toISOString()
+    ? new Date(nowMs() + tokens.expires_in * 1000).toISOString()
     : null
 
   await supabase.from('social_tokens').upsert({

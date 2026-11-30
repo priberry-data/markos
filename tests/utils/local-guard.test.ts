@@ -5,6 +5,7 @@ import { checkLocalRequest, readLocalToken, type LocalRequest } from '@/lib/util
 
 // No database and no server: the guard is a pure decision on the request's headers.
 const TOKEN = 'a'.repeat(64)
+const NONCE = 'b'.repeat(64)
 const req = (over: Partial<LocalRequest>): LocalRequest => ({
   method: 'POST',
   host: 'localhost:3001',
@@ -19,9 +20,28 @@ describe('local guard', () => {
     delete process.env.MARKOS_LOCAL_TOKEN
   })
 
-  it('lets the MarkOS window change things (same-origin requests)', () => {
-    expect(checkLocalRequest(req({ origin: 'http://localhost:3001', secFetchSite: 'same-origin' }), TOKEN).ok).toBe(true)
-    expect(checkLocalRequest(req({ host: '127.0.0.1:3001', origin: 'http://127.0.0.1:3001' }), TOKEN).ok).toBe(true)
+  it('lets the MarkOS window change things (same-origin requests with this boot\'s nonce)', () => {
+    expect(checkLocalRequest(req({ origin: 'http://localhost:3001', secFetchSite: 'same-origin', nonce: NONCE }), TOKEN, NONCE).ok).toBe(true)
+    expect(checkLocalRequest(req({ host: '127.0.0.1:3001', origin: 'http://127.0.0.1:3001', nonce: NONCE }), TOKEN, NONCE).ok).toBe(true)
+  })
+
+  it('a forged Origin alone cannot approve anything', () => {
+    const forged = req({ origin: 'http://localhost:3001', secFetchSite: 'same-origin', path: '/api/items/content/1' })
+    expect(checkLocalRequest(forged, TOKEN, NONCE).ok).toBe(false)
+    // An old nonce from before a restart is refused and marked stale, so the window can retry.
+    const old = checkLocalRequest({ ...forged, nonce: 'c'.repeat(64) }, TOKEN, NONCE)
+    expect(old.ok).toBe(false)
+    expect(!old.ok && old.code).toBe('stale')
+    // Wrong length, and no nonce configured, never pass.
+    expect(checkLocalRequest({ ...forged, nonce: 'b' }, TOKEN, NONCE).ok).toBe(false)
+    expect(checkLocalRequest({ ...forged, nonce: NONCE }, TOKEN, null).ok).toBe(false)
+  })
+
+  it('the local token opens only the night shift', () => {
+    expect(checkLocalRequest(req({ token: TOKEN, path: '/api/night' }), TOKEN, NONCE).ok).toBe(true)
+    expect(checkLocalRequest(req({ token: TOKEN, path: '/api/items/content/1' }), TOKEN, NONCE).ok).toBe(false)
+    expect(checkLocalRequest(req({ token: TOKEN, path: '/api/social/post' }), TOKEN, NONCE).ok).toBe(false)
+    expect(checkLocalRequest(req({ origin: 'http://localhost:3001', token: TOKEN, path: '/api/outreach/1/send' }), TOKEN, NONCE).ok).toBe(false)
   })
 
   it('refuses changes posted from another website', () => {
@@ -44,9 +64,9 @@ describe('local guard', () => {
   it('needs the local token for changes from scripts (no Origin)', () => {
     expect(checkLocalRequest(req({}), TOKEN).ok).toBe(false)
     expect(checkLocalRequest(req({ token: 'wrong' }), TOKEN).ok).toBe(false)
-    expect(checkLocalRequest(req({ token: TOKEN }), TOKEN).ok).toBe(true)
+    expect(checkLocalRequest(req({ token: TOKEN, path: '/api/night' }), TOKEN).ok).toBe(true)
     // No token configured means no script access at all, never open access.
-    expect(checkLocalRequest(req({ token: TOKEN }), null).ok).toBe(false)
+    expect(checkLocalRequest(req({ token: TOKEN, path: '/api/night' }), null).ok).toBe(false)
   })
 
   it('leaves local reads open', () => {

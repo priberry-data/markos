@@ -1,4 +1,4 @@
-import { researchThenShape, type CallContext } from '@/lib/llm'
+import { researchThenShape, type CallContext } from '@/lib/company/llm'
 import { CHARTER } from '../charter'
 import { renderBrief, type Brain } from '../brain'
 import { SearchSchema, type Search } from '../schemas'
@@ -25,12 +25,13 @@ Rules:
 
 export async function runSearch(ctx: CallContext, brain: Brain, opts: { runId: string | null }) {
   const brief = renderBrief(brain)
+  const publicBrief = renderBrief(brain, { audience: 'public' })
 
   const { data, sources } = await researchThenShape(ctx, {
     system: SYSTEM,
     researchTokens: 6000,
     shapeTokens: 9000,
-    researchPrompt: `${brief}
+    researchPrompt: `${publicBrief}
 
 ## YOUR TASK
 Use Google Search to research search demand for ${brain.product.name}'s market${brain.product.target_geography ? ` in ${brain.product.target_geography}` : ''}:
@@ -40,7 +41,9 @@ Use Google Search to research search demand for ${brain.product.name}'s market${
 4. Any keyword tools or articles that state search volumes for these phrases — quote the number and where it came from.
 5. How AI assistants and answer engines currently describe this category and which sources they tend to cite.
 Write detailed notes. Say plainly where you found no data.`,
-    shapeInstructions: `Turn the search research into a search & AI visibility plan for "${brain.product.name}".
+    shapeInstructions: `${brief}
+
+Turn the search research into a search & AI visibility plan for "${brain.product.name}".
 - keyword_clusters: group real phrases from the notes by theme and intent. "volume" ONLY if the notes quote one (keep the notes' wording, e.g. "1K–10K/month"); otherwise null. difficulty only if the notes support it, else null.
 - questions: the real questions people ask, each with a short outline of a genuinely useful answer.
 - articles: 4–6 articles this product should publish, each targeting a real phrase from the clusters.

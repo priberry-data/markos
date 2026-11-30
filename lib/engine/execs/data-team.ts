@@ -1,9 +1,10 @@
 import { db } from '@/lib/db'
-import { generateObject } from '@/lib/llm'
+import { generateObject } from '@/lib/company/llm'
 import { DataFindingsSchema, DataPlanSchema, type DataFindings } from '../schemas'
 import { applyModelSettings } from './context'
 import { dataEnvVar, dataUrlFor, describeSchema, renderRows, runReadOnly, type QueryResult } from './data'
 import { systemFor } from './roster'
+import { nowIso } from '@/lib/utils/clock'
 
 // The Data team at work: plan queries from the product's real schema, run
 // them read-only, repair the ones that failed (once), then analyse. Any number
@@ -40,7 +41,7 @@ export async function analyseWithData(productId: string, question: string, signa
 
   const plan = async (extra = '') => (await generateObject(ctx, {
     system: systemFor('data'),
-    prompt: `Product: ${product.name}\n\nSCHEMA (the only tables and columns that exist):\n${schema}\n\nQUESTION:\n${question}\n${extra}\nWrite the queries that answer it. Today is ${new Date().toISOString().slice(0, 10)}. Prefer counts and grouped summaries over raw rows.`,
+    prompt: `Product: ${product.name}\n\nSCHEMA (the only tables and columns that exist):\n${schema}\n\nQUESTION:\n${question}\n${extra}\nWrite the queries that answer it. Today is ${nowIso().slice(0, 10)}. Prefer counts and grouped summaries over raw rows.`,
     schema: DataPlanSchema,
     purpose: 'data plan',
   })).data.queries.slice(0, 6)

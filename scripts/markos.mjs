@@ -3,7 +3,8 @@
 // Uses the Docker-free database (scripts/native-db.mjs). The Mac's Desktop app and night shift
 // keep their own scripts (make-desktop-app.sh, night-shift.sh); this file calls them on a Mac.
 //
-//   node scripts/markos.mjs install              database, keys, first build, Desktop shortcut
+//   node scripts/markos.mjs install              database, keys, first build, night shift, Desktop shortcut
+//   node scripts/markos.mjs install --schedule-only   only the install's night-shift step (CI checks it)
 //   node scripts/markos.mjs open                 start everything and open the MarkOS window
 //   node scripts/markos.mjs start | stop         the server and database, without a window
 //   node scripts/markos.mjs night                run the night shift now (what the schedule runs)
@@ -12,6 +13,8 @@
 //   node scripts/markos.mjs restore <file>       replaces all data with a backup's
 //   node scripts/markos.mjs shortcut             (re)make the Desktop shortcut
 //   node scripts/markos.mjs doctor               check this computer, change nothing
+//   node scripts/markos.mjs uninstall [--delete-data] [--dry-run] [--yes]
+//                                                take MarkOS off this computer, keeping your data (uninstall.mjs)
 import { spawn, spawnSync } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
@@ -20,7 +23,10 @@ import os from 'node:os'
 import path from 'node:path'
 import readline from 'node:readline/promises'
 import { logDir, osName, supportDir } from './paths.mjs'
-import { applySettings, isOurCronLine, nightSchedule } from './night-schedule.mjs'
+import { applySettings, isOurCronLine, nightSchedule, scheduleAtInstall, winTaskSettings } from './night-schedule.mjs'
+import { nextEnv } from './next-env.mjs'
+import { uninstall as runUninstall } from './uninstall.mjs'
+import { cwdOf, programsUnder } from './proc-info.mjs'
 
 // A scheduled night carries this install's settings (--set NAME=value, see night-schedule.mjs):
 // applied before any folder or port is worked out.
@@ -43,7 +49,8 @@ const say = (msg) => console.log(msg)
 const die = (msg) => { console.error(`MarkOS: ${msg}`); process.exit(1) }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const mkdir = (d) => fs.mkdirSync(d, { recursive: true, mode: 0o700 })
-mkdir(LOG)
+// Not for uninstall: it would put back the folder an uninstall --delete-data just removed.
+if (ARGS[0] !== 'uninstall') mkdir(LOG)
 
 function db(cmd, ...args) {
   const r = spawnSync(NODE, [path.join(REPO, 'scripts', 'native-db.mjs'), cmd, ...args], { cwd: REPO, stdio: 'inherit' })
@@ -108,7 +115,7 @@ function build() {
   if (built && (stamp === null || (fs.existsSync(stampFile) && fs.readFileSync(stampFile, 'utf8').trim() === stamp))) return
   say('Building MarkOS (about a minute, only after changes)…')
   const out = fs.openSync(path.join(LOG, 'build.log'), 'a')
-  const r = spawnSync(NODE, [NEXT, 'build'], { cwd: REPO, stdio: ['ignore', out, out], windowsHide: true })
+  const r = spawnSync(NODE, [NEXT, 'build'], { cwd: REPO, env: nextEnv(), stdio: ['ignore', out, out], windowsHide: true })
   if (r.status !== 0) die(`the build failed. Details: ${path.join(LOG, 'build.log')}`)
   if (stamp) fs.writeFileSync(stampFile, stamp + '\n')
 }
@@ -137,7 +144,7 @@ async function start() {
   build()
   const out = fs.openSync(path.join(LOG, 'server.log'), 'a')
   // 127.0.0.1 only: nothing else on the network can reach MarkOS.
-  const child = spawn(NODE, [NEXT, 'start', '-p', String(PORT), '-H', '127.0.0.1'], { cwd: REPO, detached: true, windowsHide: true, stdio: ['ignore', out, out] })
+  const child = spawn(NODE, [NEXT, 'start', '-p', String(PORT), '-H', '127.0.0.1'], { cwd: REPO, env: nextEnv(), detached: true, windowsHide: true, stdio: ['ignore', out, out] })
   fs.writeFileSync(SERVER_PID, String(child.pid))
   child.unref()
   if (!(await waitFor(async () => Boolean(await health()), 120))) die(`the server didn't start. Details: ${path.join(LOG, 'server.log')}`)
@@ -222,9 +229,10 @@ async function night() {
 
 function backupDir() {
   if (process.env.MARKOS_BACKUP_DIR) return process.env.MARKOS_BACKUP_DIR
-  // On a Mac, iCloud Drive (so backups survive the computer) when it's there.
+  // On a Mac, iCloud Drive (so backups survive the computer) when it's there. Not for a second
+  // install or a test (MARKOS_HOME): it would write into, and prune, the usual install's backups.
   const icloud = path.join(os.homedir(), 'Library', 'Mobile Documents', 'com~apple~CloudDocs')
-  if (IS_MAC && fs.existsSync(icloud)) return path.join(icloud, 'MarkOS Backups')
+  if (IS_MAC && !process.env.MARKOS_HOME && fs.existsSync(icloud)) return path.join(icloud, 'MarkOS Backups')
   return path.join(SUPPORT, 'backups')
 }
 
@@ -255,33 +263,47 @@ async function restore(file) {
 const NIGHT_HOUR = Number(process.env.MARKOS_NIGHT_HOUR ?? 2)
 const SELF = path.join(REPO, 'scripts', 'markos.mjs')
 
-function nightShift(action) {
+// Schedules (or removes) the nightly run. Returns what happened instead of exiting, so install
+// can carry on with a warning; the "night-shift" command below turns it into an exit code.
+// Writes night-schedule.json in the support folder: the app's failed-night banner reads it to
+// tell "the night didn't run" from "no night was ever scheduled".
+const SCHEDULE_MARKER = path.join(SUPPORT, 'night-schedule.json')
+function writeScheduleMarker(how) {
+  try { fs.writeFileSync(SCHEDULE_MARKER, JSON.stringify({ hour: NIGHT_HOUR, how, at: new Date().toISOString() }) + '\n') } catch { /* the banner falls back to "not scheduled" */ }
+}
+
+function scheduleNight(action) {
   const remove = action === 'remove'
+  const done = (how, note) => {
+    if (remove) fs.rmSync(SCHEDULE_MARKER, { force: true })
+    else writeScheduleMarker(how)
+    return { ok: true, how, note }
+  }
   // Settings and names: night-schedule.mjs. defaultSupport is the folder a scheduler's bare
-  // environment would give (no MARKOS_HOME, no XDG_DATA_HOME): anything else is carried.
+  // environment would give (no MARKOS_HOME, no XDG_DATA_HOME); when this install's differs,
+  // the schedule carries it.
   const s = nightSchedule({
     node: NODE, self: SELF, log: path.join(LOG, 'night-shift.log'), hour: NIGHT_HOUR, support: SUPPORT,
     defaultSupport: supportDir({}, process.platform, os.homedir()), env: process.env,
   })
   if (IS_MAC) {
-    // launchd starts the job without this shell's environment, so the plist carries this
-    // install's folder and ports, under its own label.
+    // launchd runs a missed night when the Mac next wakes. launchd starts the job without this
+    // shell's environment, so the plist carries this install's folder and ports, under its own label.
     const env = { ...process.env, ...s.launchdEnv, MARKOS_NIGHT_LABEL: s.launchdLabel, MARKOS_NIGHT_ENV_KEYS: Object.keys(s.launchdEnv).join(' ') }
     const r = spawnSync('zsh', [path.join(REPO, 'scripts', 'install-night-shift.sh'), ...(remove ? ['remove'] : [])], { stdio: 'inherit', env })
-    process.exit(r.status ?? 1)
+    return r.status === 0 ? done('launchd', '') : { ok: false, how: 'launchd', note: "couldn't schedule the night shift with launchd" }
   }
   if (IS_WIN) {
     const name = s.task
     spawnSync('schtasks', ['/Delete', '/TN', name, '/F'], { stdio: 'ignore' })
-    if (remove) return say('Night shift removed.')
+    if (remove) return done('schtasks', 'Night shift removed.')
     const hh = String(NIGHT_HOUR).padStart(2, '0')
     const r = spawnSync('schtasks', ['/Create', '/F', '/SC', 'DAILY', '/ST', `${hh}:00`, '/TN', name, '/TR', s.command], { encoding: 'utf8' })
-    if (r.status !== 0) die(`couldn't schedule the night shift: ${(r.stderr || r.stdout).trim()}`)
-    // Run a missed shift when the computer is next on, and on battery too (schtasks can't set these).
-    spawnSync('powershell', ['-NoProfile', '-Command',
-      `$t = Get-ScheduledTask -TaskName '${name}'; $t.Settings.StartWhenAvailable = $true; $t.Settings.DisallowStartIfOnBatteries = $false; $t.Settings.StopIfGoingOnBatteries = $false; Set-ScheduledTask -InputObject $t | Out-Null`],
-      { stdio: 'ignore', windowsHide: true })
-    return say(`Night shift scheduled for ${hh}:00 every day (Task Scheduler: "${name}").`)
+    if (r.status !== 0) return { ok: false, how: 'schtasks', note: `couldn't schedule the night shift: ${(r.stderr || r.stdout || '').trim()}` }
+    // Run a missed shift when the computer is next on, and on battery too (schtasks can't set
+    // these), starting from the next hh:00, so today's slot, already past, isn't a missed one.
+    spawnSync('powershell', ['-NoProfile', '-Command', winTaskSettings(name, NIGHT_HOUR)], { stdio: 'ignore', windowsHide: true })
+    return done('schtasks', `Night shift scheduled for ${hh}:00 every day (Task Scheduler: "${name}").`)
   }
   // Linux: a systemd user timer (catches up after sleep), else cron.
   const unitDir = path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'systemd', 'user')
@@ -290,22 +312,33 @@ function nightShift(action) {
     spawnSync('systemctl', ['--user', 'disable', '--now', `${s.unit}.timer`], { stdio: 'ignore' })
     if (remove) {
       for (const f of [`${s.unit}.service`, `${s.unit}.timer`]) fs.rmSync(path.join(unitDir, f), { force: true })
-      return say('Night shift removed.')
+      spawnSync('systemctl', ['--user', 'daemon-reload'], { stdio: 'ignore' })
+      return done('systemd', 'Night shift removed.')
     }
     mkdir(unitDir)
     fs.writeFileSync(path.join(unitDir, `${s.unit}.service`), s.service)
     fs.writeFileSync(path.join(unitDir, `${s.unit}.timer`), s.timer)
     spawnSync('systemctl', ['--user', 'daemon-reload'], { stdio: 'ignore' })
     const r = spawnSync('systemctl', ['--user', 'enable', '--now', `${s.unit}.timer`], { encoding: 'utf8' })
-    if (r.status !== 0) die(`couldn't schedule the night shift: ${r.stderr.trim()}`)
-    return say(`Night shift scheduled for ${NIGHT_HOUR}:00 every day (systemd user timer ${s.unit}.timer).`)
+    if (r.status !== 0) return { ok: false, how: 'systemd', note: `couldn't schedule the night shift: ${(r.stderr || '').trim()}` }
+    // A user timer stops when the user logs out, unless lingering is on.
+    const linger = spawnSync('loginctl', ['show-user', os.userInfo().username, '--property=Linger'], { encoding: 'utf8' }).stdout ?? ''
+    const note = linger.includes('Linger=yes') ? '' : ' It runs while you are logged in; to run it when you are logged out too: loginctl enable-linger'
+    return done('systemd', `Night shift scheduled for ${NIGHT_HOUR}:00 every day (systemd user timer ${s.unit}.timer).${note}`)
   }
   const current = spawnSync('crontab', ['-l'], { encoding: 'utf8' }).stdout ?? ''
   const kept = current.split('\n').filter((l) => l && !isOurCronLine(l, s.cronTag))
   if (!remove) kept.push(s.cronLine)
   const r = spawnSync('crontab', ['-'], { input: kept.join('\n') + '\n', encoding: 'utf8' })
-  if (r.status !== 0) die(`couldn't update cron: ${r.stderr.trim()}`)
-  say(remove ? 'Night shift removed.' : `Night shift scheduled for ${NIGHT_HOUR}:00 every day (cron).`)
+  if (r.status !== 0) return { ok: false, how: 'cron', note: `couldn't update cron: ${(r.stderr || '').trim()}` }
+  return done('cron', remove ? 'Night shift removed.' : `Night shift scheduled for ${NIGHT_HOUR}:00 every day (cron). Cron skips a night when the computer is asleep at that hour.`)
+}
+
+function nightShift(action) {
+  const r = scheduleNight(action)
+  if (!r.ok) die(r.note)
+  if (r.note) say(r.note)
+  if (IS_MAC) process.exit(0)
 }
 
 // ---- Desktop shortcut ----------------------------------------------------------------------
@@ -424,7 +457,27 @@ function doctor() {
   return end(false)
 }
 
-async function install() {
+// The install's night-shift step. Skipped with MARKOS_NO_SCHEDULE, and on CI unless
+// MARKOS_FORCE_SCHEDULE asks for it (scheduleAtInstall in night-schedule.mjs). A failure is a
+// warning, never a failed install. Returns the result, or null when skipped.
+function installSchedule() {
+  if (!scheduleAtInstall(process.env)) {
+    say('\nNight shift: not scheduled here (CI or MARKOS_NO_SCHEDULE). Run: node scripts/markos.mjs night-shift')
+    return null
+  }
+  say('\nScheduling the night shift…')
+  const r = scheduleNight()
+  say(r.ok ? `  ${r.note || 'Scheduled.'}` : `  ! ${r.note}. Run later: node scripts/markos.mjs night-shift`)
+  return r
+}
+
+async function install(arg) {
+  if (arg === '--schedule-only') {
+    // Only the step above, with nothing else of an install (no database, no keys in .env.local,
+    // no build, no shortcut): scripts/check-night-schedule.mjs runs it in a throwaway MARKOS_HOME.
+    const r = installSchedule()
+    process.exit(r && !r.ok ? 1 : 0)
+  }
   say(`1/4  Checking this ${OS}…`)
   if (doctor() === 'blocked') die('fix the items above, then run this again.')
   say('\n2/4  Setting up the database (no Docker)…')
@@ -434,6 +487,8 @@ async function install() {
   localToken()
   say('\n3/4  Building MarkOS…')
   build()
+  // The night shift is what makes MarkOS work while you sleep: schedule it now, not later.
+  installSchedule()
   say('\n4/4  Putting MarkOS on your Desktop…')
   if (process.env.MARKOS_NO_SHORTCUT) say('Skipped (MARKOS_NO_SHORTCUT).')
   else shortcut()
@@ -452,13 +507,40 @@ async function install() {
   if (!claudeFound() && !otherAiSetUp() && !ollamaFound()) say('No AI set up yet: MarkOS runs, but pick an AI in Settings → Your AI so the team can work (see above).')
 }
 
+// ---- uninstall -------------------------------------------------------------------------------
+// The work is in uninstall.mjs; this hands it the real system (tests hand it fakes).
+async function uninstall(args) {
+  const ask = async (question) => {
+    const rl = readline.createInterface({ input: process.stdin, output: process.stdout })
+    try {
+      // No input to read (stdin closed): an empty answer, which cancels.
+      return await new Promise((resolve) => { rl.once('close', () => resolve('')); rl.question(question).then(resolve, () => resolve('')) })
+    } finally { rl.close() }
+  }
+  const r = await runUninstall({
+    platform: process.platform, env: process.env, args,
+    repo: REPO, self: SELF, node: NODE, next: NEXT,
+    support: SUPPORT, defaultSupport: supportDir({}, process.platform, os.homedir()), log: LOG, home: os.homedir(),
+    uid: process.getuid?.() ?? 0,
+    launchAgents: path.join(os.homedir(), 'Library', 'LaunchAgents'),
+    unitDir: path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'systemd', 'user'),
+    appsDir: path.join(process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share'), 'applications'),
+    desktop: desktopDir, backupDir: backupDir(), dockerInstall: dockerInstall(),
+    run: (c, a, o = {}) => spawnSync(c, a, { encoding: 'utf8', windowsHide: true, stdio: [o.input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'], ...o }),
+    alive, kill: (pid) => process.kill(pid), sleep, health, ask, say,
+    cwdOf: (pid) => cwdOf(pid), programsUnder: (dir) => programsUnder(dir),
+  })
+  process.exit(r.code)
+}
+
 const [cmd, arg] = ARGS
 const commands = {
-  install, open, stop, night, backup, shortcut,
+  install: () => install(arg), open, stop, night, backup, shortcut,
   start: async () => { await start(); say(`MarkOS is running at ${URL}`) },
   'night-shift': () => nightShift(arg),
   restore: () => restore(arg),
   doctor: () => { if (doctor() !== 'ok') process.exit(1) },
+  uninstall: () => uninstall(ARGS.slice(1)),
 }
 if (!commands[cmd]) die(`usage: node scripts/markos.mjs ${Object.keys(commands).join(' | ')}`)
 await commands[cmd]()

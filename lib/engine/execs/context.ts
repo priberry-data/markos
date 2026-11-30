@@ -8,6 +8,8 @@ import { normalizeUrl } from '../sources'
 import { knownSources } from '../store'
 import type { ExecKey } from '../schemas'
 import { isSecretFile } from './repo-digest'
+import { shown } from '@/lib/company/marks'
+import { nowIso } from '@/lib/utils/clock'
 
 export type PortfolioProduct = Pick<ProductRow, 'id' | 'name' | 'url' | 'description'> & {
   repo_paths: string[]
@@ -33,14 +35,29 @@ export function renderPortfolio(products: PortfolioProduct[]): string {
   }).join('\n')
 }
 
+/**
+ * Only what anyone could learn from the product's public page: its name, address
+ * and the founder's one-line description. No goals, calendar, plans, budgets or
+ * research. Used for calls that carry outside text or can search the web.
+ */
+export async function publicContext(productId: string | null): Promise<{ text: string; readPaths: string[]; known: Source[] }> {
+  const products = await portfolio()
+  const list = productId ? products.filter(p => p.id === productId) : products
+  return {
+    text: `## THE PRODUCT${list.length > 1 ? 'S' : ''} (public facts only)\n${list.map(p => `- ${p.name}${p.url ? ` (${p.url})` : ''}: ${p.description ?? 'no description yet'}`).join('\n') || '- none'}`,
+    readPaths: [],
+    known: [],
+  }
+}
+
 /** The context an exec works from: one product's brief, or the whole portfolio. */
-export async function workContext(productId: string | null): Promise<{ text: string; readPaths: string[]; known: Source[] }> {
+export async function workContext(productId: string | null, opts: { brief?: 'files' | 'full' } = {}): Promise<{ text: string; readPaths: string[]; known: Source[] }> {
   const products = await portfolio()
   const { renderGoals } = await import('./goals')
   const goals = await renderGoals(productId)
   // The founder's real calendar — so nobody refers to a meeting that was moved or cancelled.
   const { data: meetings } = await db().from('meetings').select('title, scheduled_at, duration_min').eq('status', 'scheduled')
-    .gte('scheduled_at', new Date().toISOString()).order('scheduled_at').limit(5)
+    .gte('scheduled_at', nowIso()).order('scheduled_at').limit(5)
   const calendar = `## THE FOUNDER'S CALENDAR (current — only these meetings exist)\n${(meetings ?? []).map(m => `- ${new Date(m.scheduled_at as string).toLocaleString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}: ${m.title} (${m.duration_min} min)`).join('\n') || '- no meetings booked'}`
   if (!productId) {
     return {
@@ -52,7 +69,7 @@ export async function workContext(productId: string | null): Promise<{ text: str
   const [brain, known] = await Promise.all([loadBrain(productId), knownSources(productId)])
   const self = products.find(p => p.id === productId)
   return {
-    text: `${goals ? `${goals}\n\n` : ''}${calendar}\n\n${renderBrief(brain)}\n\n## THE REST OF THE PORTFOLIO\n${renderPortfolio(products.filter(p => p.id !== productId))}`,
+    text: `${goals ? `${goals}\n\n` : ''}${calendar}\n\n${renderBrief(brain, { research: true, strategy: true, audience: opts.brief ?? 'full' })}\n\n## THE REST OF THE PORTFOLIO\n${renderPortfolio(products.filter(p => p.id !== productId))}`,
     readPaths: self?.repo_paths ?? [],
     known,
   }
@@ -95,12 +112,12 @@ export function citationOk(value: string | null, known: Source[], readPaths: str
 
 /** What an exec finished since its last report, so reports carry real continuity. */
 export async function recentWork(exec: ExecKey, productId: string | null, since: Date): Promise<string> {
-  let q = db().from('tasks').select('task, status, result_summary, error_message')
+  let q = db().from('tasks').select('task, status, result_summary, error_message, tainted')
     .eq('exec', exec).gte('created_at', since.toISOString()).order('created_at').limit(20)
   q = productId ? q.eq('product_id', productId) : q.is('product_id', null)
   const { data } = await q
   if (!data?.length) return 'No tasks since the last report.'
-  return data.map(t => `- [${t.status}] ${t.task}${t.result_summary ? ` → ${t.result_summary}` : ''}${t.error_message ? ` (failed: ${t.error_message})` : ''}`).join('\n')
+  return data.map(t => t.tainted ? `- [${t.status}] ${shown('', true)}` : `- [${t.status}] ${t.task}${t.result_summary ? ` → ${t.result_summary}` : ''}${t.error_message ? ` (failed: ${t.error_message})` : ''}`).join('\n')
 }
 
 export async function lastReport(exec: ExecKey, productId: string | null): Promise<{ headline: string; at: Date } | null> {
