@@ -165,11 +165,12 @@ footer p{margin:6px 0}
 <section>
   <h2>What you need</h2>
   <ul class="honest">
-    <li>A Mac (Apple silicon or Intel), a Windows 10 or 11 PC (x64), or a Linux machine (x64 or arm64). Every change is installed and tested from scratch on Windows, Linux and an Intel Mac by the repo's CI, and on an Apple-silicon Mac by hand.</li>
+    <li>A Mac (Apple silicon or Intel), a Windows 10 or 11 PC (x64), or a Linux machine (x64 or arm64). Every change is installed and tested from scratch on Windows, Linux and an Intel Mac by the repo's CI, and on an Apple-silicon Mac by a CI run every week and before each release.</li>
     <li>Node 22 or newer.</li>
     <li>An AI, whichever you like. You pick it when MarkOS opens: your Claude plan through Claude Code, an API key (Gemini, OpenRouter, OpenAI, Groq, DeepSeek, Mistral and others), or a free model on your own computer with <a href="https://ollama.com">Ollama</a> or <a href="https://lmstudio.ai">LM Studio</a>. Web search needs Claude Code, OpenRouter, the Anthropic API, or a Gemini key with billing on.</li>
     <li>CI runs MarkOS against a real local model on every change. The hosted APIs need keys, so they're checked against stubs, not live.</li>
     <li>That's all. Adding meetings to your calendar app works on a Mac only; on Windows and Linux they stay in MarkOS's own calendar.</li>
+    <li>Want it gone? <code>node scripts/markos.mjs uninstall</code> takes MarkOS off your computer and keeps your data; add <code>--dry-run</code> to see the list first.</li>
     <li>MarkOS is new and has been used day to day on a Mac. If a step fails on your machine, <a href="https://github.com/priberry-data/markos/issues">open an issue</a> and we'll fix it.</li>
   </ul>
 </section>
