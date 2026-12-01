@@ -1,4 +1,5 @@
 import { db } from '@/lib/db'
+import { NO_SEARCH_DETAIL } from '../agents/research'
 import { openDecisions, type DecisionRow } from '@/lib/company/decisions'
 import { gapFix, gapIdOf, gapOptions, gapsByIds, type GapRow } from '@/lib/company/gaps'
 import { settingsHref } from '@/lib/ui/settings'
@@ -68,7 +69,7 @@ export async function inboxItems(): Promise<InboxItem[]> {
   const [{ data: products }, decisions, { data: brains }, { data: drafts }, { data: outreach }, { data: pitches }, { data: custs }, { data: todos }, { data: bugs }] = await Promise.all([
     supabase.from('products').select('id, name, intake_status').eq('status', 'active').order('created_at'),
     openDecisions(),
-    supabase.from('product_brains').select('product_id, strategy_status'),
+    supabase.from('product_brains').select('product_id, strategy_status, unconfirmed:research->unconfirmed'),
     supabase.from('content_items').select('product_id').eq('status', 'draft'),
     supabase.from('outreach_targets').select('product_id').eq('status', 'identified'),
     supabase.from('pipeline').select('product_id').eq('stage', 'identified').not('pitch_body', 'is', null),
@@ -132,7 +133,9 @@ export async function inboxItems(): Promise<InboxItem[]> {
   for (const p of ps) {
     const prod = byId.get(p.id as string)!
     if (p.intake_status === 'draft') items.push({ key: `profile-${p.id}`, kind: 'profile', title: 'Confirm what the team read about this product', detail: 'Its profile is a draft until you confirm it', product: prod, count: 1, href: hrefFor('products') })
-    if ((brains ?? []).some(b => b.product_id === p.id && b.strategy_status === 'draft')) items.push({ key: `strategy-${p.id}`, kind: 'strategy', title: 'Approve the marketing strategy', detail: 'Nothing gets written until you approve it', product: prod, count: 1, href: hrefFor('strategy') })
+    const draft = (brains ?? []).find(b => b.product_id === p.id && b.strategy_status === 'draft')
+    // Made without a web search (Slice 4a-6): the card says so.
+    if (draft) items.push({ key: `strategy-${p.id}`, kind: 'strategy', title: 'Approve the marketing strategy', detail: draft.unconfirmed === true ? `Nothing gets written until you approve it. ${NO_SEARCH_DETAIL}.` : 'Nothing gets written until you approve it', product: prod, count: 1, href: hrefFor('strategy') })
     const n = {
       posts: count(drafts, p.id as string), outreach: count(outreach, p.id as string), pitches: count(pitches, p.id as string),
       customer_emails: count(custs, p.id as string), bug: count(bugs, p.id as string),

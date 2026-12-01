@@ -1,11 +1,14 @@
 import { db } from '@/lib/db'
-import { canReadFiles, generateObject, generateText, searchModelFor, unusableAi, type CallContext } from '@/lib/company/llm'
+import { InvalidOutputError, canReadFiles, currentFallback, effectiveModel, generateObject, generateText, searchModelFor, unusableAi, type CallContext } from '@/lib/company/llm'
+import { LocalOnlyRefused, onThisComputer } from '@/lib/company/local'
+import { madeOnLine } from '@/lib/company/fallback'
 import { ProviderError, type Source } from '@/lib/llm/types'
 import { startJob } from '@/lib/utils/jobs'
 import { describeFailure } from '../orchestrator'
 import { findPlaceholder, verifySources } from '../sources'
 import { recordSources } from '../store'
-import { RETIRED_SEAT_KEYS, RETIRED_SEAT_TEXT, TaskResultSchema, type ExecKey, type TaskResult } from '../schemas'
+import { RETIRED_SEAT_KEYS, RETIRED_SEAT_TEXT, TaskResultSchema, TaskResultSmallSchema, type ExecKey, type TaskResult } from '../schemas'
+import { SIMPLE_ANSWERS, answersSimply, fromSmallTask, unusableTask } from '@/lib/company/ai-test'
 import { applyModelSettings, publicContext, workContext } from './context'
 import { execFacts } from './exec-facts'
 import { repoDigestBlock } from './repo-digest'
@@ -13,6 +16,7 @@ import { analyse, renderAnalytics } from './analytics'
 import { EXECS, systemFor } from './roster'
 import { readPathsSafe } from '@/lib/company/read-paths'
 import { CapReached, spendScope, withItem, withSpend } from '@/lib/company/call'
+import { tierAttempts, tierOf } from '@/lib/company/tiers'
 import { nowIso, nowMs } from '@/lib/utils/clock'
 import { OPEN_STATUSES, SupersededError, WIP_LIMIT, canDelegate, closeSeatRun, finishItem, openLoad, reviewItem, setStatus, startItem } from '@/lib/company/work'
 import { recordGap } from '@/lib/company/gaps'
@@ -207,9 +211,10 @@ export async function executeTask(id: string, signal?: AbortSignal, opts: { budg
     // anything it made (drafts, pipeline rows, hand-offs) is kept.
     const review = async () => { if (!(await reviewItem(id))) throw new SupersededError() }
     const run = () => withItem({ taskId: id, seat: task.exec, runId }, () => doTask(task, signal, { review }))
-    const out = opts.budgetUsd === undefined
-      ? await run()
-      : await withSpend(spendScope({ scope: 'run', capUsd: opts.budgetUsd }), run)
+    // Effort tiers (Slice 4a-7): the part's own cap on AI calls, from the tier the router wrote,
+    // lower on a model on this computer. The night's caps still hold around it.
+    const maxAttempts = tierAttempts(tierOf(task), onThisComputer(effectiveModel(task.exec, {})))
+    const out = await withSpend(spendScope({ scope: 'run', capUsd: opts.budgetUsd, maxAttempts }), run)
     const final = await finishItem(id, runId, {
       result: out.result, sources: out.sources, cannotDo: out.result.cannot_do ?? null, outcome: out.outcome, web: out.web,
     })
@@ -244,17 +249,35 @@ export async function executeTask(id: string, signal?: AbortSignal, opts: { budg
     const message = describeFailure(err).message
     // Stopped by the plan's usage limit, or by the night's cap: back in the queue, to run after
     // the reset or on the next night. Neither is the task's fault.
-    const paused = (err instanceof ProviderError && err.kind === 'usage_limit') || (err instanceof CapReached && err.scope === 'night')
+    // In the night's fallback (Slice 4a-4), work that needs the web or your files waits for the plan.
+    // A paid key refused by a $0 billed cap: your own ask waits in the queue; work the team or a
+    // repeat made is cancelled with the reason, so it can't pile up night after night (round 3).
+    const refused = zeroBilled(err)
+    // Work handed on from your own ask waits with it (round 4): the origin that counts is the root's.
+    // A root that can't be read waits too, never cancelled (round 5); a deleted root counts as none.
+    let origin = task.origin
+    if (refused && task.root_id) {
+      const { data: root, error: rootError } = await db().from('tasks').select('origin').eq('id', task.root_id).maybeSingle()
+      origin = rootError ? 'founder' : (root?.origin as string | null | undefined) ?? task.origin
+    }
+    const paused = waitsInQueue(err, origin)
     const live = ['running', 'in_review'] as const
     if (signal?.aborted) {
       await setStatus(id, live, 'cancelled', { by: 'cancel', patch: { error_message: message, finished_at: nowIso() } })
     } else if (paused && await setStatus(id, 'running', 'queued', { by: 'requeue', patch: { error_message: message, started_at: null, finished_at: null } })) {
       // back in the queue
+    } else if (refused) {
+      await setStatus(id, live, 'cancelled', { by: 'cancel', patch: { error_message: message, finished_at: nowIso() } })
+      // A repeat's leftover cancelled at $0 gives back its claim (round 5).
+      if (task.origin === 'routine' && task.directive_id) {
+        const { releaseRunOf } = await import('@/lib/company/routines')
+        await releaseRunOf(task.directive_id)
+      }
     } else {
       await setStatus(id, live, 'failed', { by: 'item', patch: { error_message: message, finished_at: nowIso() } })
     }
-    await closeSeatRun(runId, signal?.aborted ? 'cancelled' : 'failed', message)
-    if (!paused && !signal?.aborted) {
+    await closeSeatRun(runId, signal?.aborted || refused ? 'cancelled' : 'failed', message)
+    if (!paused && !refused && !signal?.aborted) {
       await recordNote({ seat: task.exec, about: 'failed', taskId: id, tainted: !!task.tainted, text: `Couldn’t finish “${task.task}”: ${message}` })
     }
     // Let the night shift see a usage-limit stop and pause, rather than burn through the queue.
@@ -263,6 +286,23 @@ export async function executeTask(id: string, signal?: AbortSignal, opts: { budg
     // The ask this belongs to gets its outcome once every part of it has finished.
     await settleAsk(task).catch(e => console.error('[markos] could not write the ask outcome:', (e as Error).message))
   }
+}
+
+/** A paid key refused by a $0 billed cap: the only call-scope dollar refusal (lib/company/call.ts). */
+export function zeroBilled(err: unknown): boolean {
+  return err instanceof CapReached && err.scope === 'call' && err.cap === 'dollars'
+}
+
+/**
+ * A task stopped by something that isn't its fault goes back in the queue instead of failing: the
+ * plan's usage limit, the night's cap, or, in the night's fallback, work that needs the web or your
+ * files. A paid key refused by a $0 billed cap re-queues only your own ask (origin founder); other
+ * refused work is cancelled (round 3 of review 4a).
+ */
+export function waitsInQueue(err: unknown, origin?: string | null): boolean {
+  return (err instanceof ProviderError && err.kind === 'usage_limit') || (err instanceof CapReached && err.scope === 'night')
+    || (zeroBilled(err) && origin === 'founder')
+    || (err instanceof LocalOnlyRefused && currentFallback() !== null)
 }
 
 /** Writes the ask's outcome when this was the last open part of it (lib/company/router.ts). */
@@ -350,8 +390,10 @@ ${web ? 'Search the web for what this task needs. ' : ''}${paths.length ? `You m
       purpose: 'task research',
     })
   }
+  // A quick part (Slice 4a-7) is one deliver call: no web search and no file reading first.
+  const quick = tierOf(task) === 'quick'
   // Only search when some AI that's set up can really search; never let one guess.
-  let web = !tainted && profile.web && searchModelFor(task.exec) !== null
+  let web = !quick && !tainted && profile.web && searchModelFor(task.exec) !== null
   // Why the search didn't run, when every AI that could do it turned out unusable (signed
   // out, no billing): the task goes on without the web and says so, instead of failing or
   // stopping the night. A plan's usage limit isn't this: it pauses the task until the reset.
@@ -366,7 +408,7 @@ ${web ? 'Search the web for what this task needs. ' : ''}${paths.length ? `You m
     : null
   // Claude Code opens the files itself; any other AI gets a digest MarkOS reads.
   // Claude Code opens files itself only where no secret file would slip past its deny rules.
-  const readFiles = canReadFiles(task.exec) && (await readPathsSafe(readPaths)) === 'paths'
+  const readFiles = !quick && canReadFiles(task.exec) && (await readPathsSafe(readPaths)) === 'paths'
   for (const g of [searched, readFiles ? await gather(false, readPaths) : null]) {
     if (!g) continue
     notes = notes ? `${notes}\n\n${g.text}` : g.text
@@ -375,7 +417,7 @@ ${web ? 'Search the web for what this task needs. ' : ''}${paths.length ? `You m
   }
   // Kept apart from the notes: the notes are the agent's own work; these are not.
   const codeBlock = !readFiles && readPaths.length ? await repoDigestBlock(readPaths) : ''
-  const noSearch = profile.web && !web && !tainted
+  const noSearch = profile.web && !web && !tainted && !quick
 
   // The same facts and analytics a report gets, counted by code.
   const since = new Date(nowMs() - 14 * 86400_000)
@@ -390,9 +432,10 @@ ${web ? 'Search the web for what this task needs. ' : ''}${paths.length ? `You m
   // 2. Deliver in the fixed shape.
   const known = [...sources, ...ctx.known]
   const sourceList = sources.length ? sources.map((s, i) => `[${i + 1}] ${s.title} — ${s.url}`).join('\n') : '(none)'
-  const { data } = await generateObject(call, {
-    system: systemFor(task.exec),
-    prompt: `${ctx.text}
+  const tier = notes ? 'shape' as const : 'main' as const
+  // Small-model mode (Slice 4a-3, D25): one artifact or one "can't do", no hand-offs.
+  const small = answersSimply(task.exec, { tier })
+  const prompt = `${ctx.text}
 
 ${factsBlock}
 
@@ -404,11 +447,22 @@ ${notes ? `## YOUR WORKING NOTES — your own research for this task, done a mom
 ${codeBlock ? `\n${codeBlock}\n` : ''}${noSearch ? `\nNO WEB SEARCH: ${searchFailed ? `the web search couldn’t run (${searchFailed})` : 'the AI this team runs on can’t search the web, and no AI that can is set up'}. Nothing here comes from the web: don’t state web facts or give URLs; list what needs checking in open_questions.\n` : ''}
 Deliver the result, writing as yourself${notes ? ': the notes are your own work, so never say you lack a tool or that "someone else" did the research' : ''}. If something genuinely needs access nobody on the team has (running code, production data, third-party dashboards), say so once and put it in open_questions for the founder.
 cannot_do: null unless you could not do the task at all. Then give the reason: write_code (it needs code written or run), needs_access (access the team lacks), no_data (the data isn't there), policy (the team should not do it) or other, and one plain line why. Still put any useful work in deliverable, such as the written fix.
-content_drafts only if the task asks for posts or emails; pipeline_adds only for sales, partner or recruiting work.${task.origin !== 'founder' ? '\nThis task was handed to you by another exec: do not hand it on again (handoffs must be empty).' : ''}`,
-    schema: TaskResultSchema,
-    purpose: 'task',
-    tier: notes ? 'shape' : 'main',
-  })
+content_drafts only if the task asks for posts or emails; pipeline_adds only for sales, partner or recruiting work.${task.origin !== 'founder' ? '\nThis task was handed to you by another exec: do not hand it on again (handoffs must be empty).' : ''}`
+  let data: TaskResult
+  if (small) {
+    try {
+      const r = await generateObject(call, { system: systemFor(task.exec), prompt: `${prompt}\n\nAnswer with summary, deliverable and cannot_do only.`, schema: TaskResultSmallSchema, purpose: 'task', tier })
+      data = fromSmallTask(r.data)
+    } catch (err) {
+      // Two unusable answers (the first and its repair): Couldn't do it, the model's fault, never
+      // the seat's (FINAL §5). The call event already says fault 'model'.
+      // A quick part's cap (1 call, 4a-7) refusing the repair counts the same.
+      if (!(err instanceof InvalidOutputError) && !(err instanceof CapReached && err.scope === 'run' && err.cap === 'attempts')) throw err
+      data = unusableTask()
+    }
+  } else {
+    data = (await generateObject(call, { system: systemFor(task.exec), prompt, schema: TaskResultSchema, purpose: 'task', tier })).data
+  }
   // The deliver call is back: the clean-up below is the item's review step (in_review).
   await hooks.review()
 
@@ -435,7 +489,8 @@ content_drafts only if the task asks for posts or emails; pipeline_adds only for
   // written to its outcome as refused (queueHandoffs gives the reason for a marked parent).
   const asked = tainted ? verified.handoffs.slice(0, 3) : []
   const refused = await persist(task, result, sources, searched !== null, asked)
-  const outcome = [tainted && task.exec === 'data' ? TAINTED_DATA_NOTE : null, refusedText(refused)].filter(Boolean).join('\n') || null
+  const fallback = currentFallback()
+  const outcome = [tainted && task.exec === 'data' ? TAINTED_DATA_NOTE : null, refusedText(refused), small ? SIMPLE_ANSWERS : null, fallback ? madeOnLine(fallback) : null].filter(Boolean).join('\n') || null
   // The web mark is what really happened: a grounded gather ran.
   return { result, sources, web: searched !== null, outcome, questions: tainted ? [] : verified.open_questions }
 }

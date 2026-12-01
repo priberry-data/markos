@@ -13,7 +13,8 @@ interface ScrapeResult {
  *      MARKOS_JINA_READER=1, after Firecrawl is missing or fails. Off by default, so the
  *      URL is not handed to a service the founder didn't choose.
  *      MARKOS_DISABLE_JINA_FALLBACK=1 (the old switch) still turns it off, even with the opt-in.
- *   3. Otherwise this computer fetches the page itself, the way QA's nightly page checks
+ *   3. Otherwise, and always while Keep everything on this computer is on (lib/company/privacy.ts),
+ *      this computer fetches the page itself, the way QA's nightly page checks
  *      already do (lib/engine/execs/qa.ts), and keeps its text.
  */
 export function jinaReaderAllowed(env: Record<string, string | undefined> = process.env): boolean {
@@ -27,6 +28,10 @@ export function pageReader(env: Record<string, string | undefined> = process.env
 }
 
 export async function scrapeUrl(url: string): Promise<ScrapeResult> {
+  // Keep everything on this computer: no page reader on another company's servers, only this
+  // computer's own fetch (Slice 4a-1).
+  const { keepEverythingLocal } = await import('@/lib/company/privacy')
+  if (keepEverythingLocal()) return scrapeDirectly(url)
   const apiKey = process.env.FIRECRAWL_API_KEY
   if (apiKey) {
     const viaFirecrawl = await scrapeWithFirecrawl(url, apiKey).catch(() => null)

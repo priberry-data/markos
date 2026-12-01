@@ -18,7 +18,9 @@ describe('agent schemas', () => {
       'DataFindingsSchema', 'DataPlanSchema', 'DistributionSchema', 'ExecReportSchema', 'GoalsDraftSchema', 'IntakeSchema', 'InvestorSchema',
       'MorningBriefSchema', 'PRSchema', 'ProspectsSchema', 'RecordAnswerSchema',
       'ResearchSchema', 'ReviewNotesSchema', 'RouterSchema', 'SearchSchema', 'StrategySchema', 'TaskResultSchema', 'WeeklyReviewSchema',
-    ])
+      // Small-model mode (Slice 4a-3).
+      'ExecReportSmallSchema', 'MorningBriefSmallSchema', 'TaskResultSmallSchema',
+    ].sort())
   })
 
   it.each(schemas)('%s converts to a provider-safe JSON Schema', (_name, schema) => {

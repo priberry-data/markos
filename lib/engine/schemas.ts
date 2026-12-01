@@ -55,7 +55,8 @@ export const ResearchSchema = z.object({
   positioning_gaps: z.array(z.string()).describe('Openings competitors leave that this product could own'),
   unknowns: z.array(z.string()).describe('Things the research could not confirm — never guess these'),
 })
-export type Research = z.infer<typeof ResearchSchema>
+/** unconfirmed: made without a web search (Slice 4a-6); every claim reads "not confirmed from a source". Set by code, never by the model. */
+export type Research = z.infer<typeof ResearchSchema> & { unconfirmed?: boolean }
 
 // ── SAGE · Strategy ─────────────────────────────────────────────────────────
 
@@ -397,6 +398,19 @@ export const TaskResultSchema = z.object({
 })
 export type TaskResult = z.infer<typeof TaskResultSchema>
 
+// ── Small-model mode (Slice 4a-3, D25) ────────────────────────────────────────
+// For a model whose full-size Test said its answers aren't reliable, or one the founder asked for
+// simple answers from: each call asks for one artifact or one "can't do", and code fills every
+// other field empty (lib/company/ai-test.ts). No hand-offs, no own moves, no pipeline adds, and
+// the brief asks for no decisions.
+
+export const TaskResultSmallSchema = z.object({
+  summary: z.string().describe('Two or three sentences: what you did and the answer'),
+  deliverable: z.string().describe('The work itself, in Markdown'),
+  cannot_do: TaskResultSchema.shape.cannot_do,
+})
+export type TaskResultSmall = z.infer<typeof TaskResultSmallSchema>
+
 // ── Sales · nightly prospecting ─────────────────────────────────────────────
 
 export const ProspectsSchema = z.object({
@@ -468,6 +482,20 @@ export const MorningBriefSchema = z.object({
   today_focus: z.array(z.string()).describe('At most three things the founder should personally do today'),
 })
 export type MorningBrief = z.infer<typeof MorningBriefSchema>
+
+export const ExecReportSmallSchema = z.object({
+  headline: z.string().describe('One sentence: the single most important thing from this exec today'),
+  summary: z.string().describe('Two or three sentences on what was done or found'),
+  findings: z.array(z.string()).describe('At most 5 short findings, each from FACTS'),
+})
+export type ExecReportSmall = z.infer<typeof ExecReportSmallSchema>
+
+export const MorningBriefSmallSchema = z.object({
+  headline: z.string().describe('The one line the founder should read if they read nothing else'),
+  overnight: z.array(z.string()).describe('What happened overnight, one line each'),
+  today_focus: z.array(z.string()).describe('At most three things the founder should personally do today'),
+})
+export type MorningBriefSmall = z.infer<typeof MorningBriefSmallSchema>
 
 // ═══ The Customer team ══════════════════════════════════════════════════════
 

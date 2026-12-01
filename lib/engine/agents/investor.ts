@@ -1,6 +1,6 @@
 import { researchThenShape, type CallContext } from '@/lib/company/llm'
 import { CHARTER } from '../charter'
-import { renderBrief, type Brain } from '../brain'
+import { renderBrief, webSafeResearch, type Brain } from '../brain'
 import { InvestorSchema } from '../schemas'
 import { recordSources, saveOutput } from '../store'
 import { verifySources } from '../sources'
@@ -24,7 +24,7 @@ export async function runInvestor(ctx: CallContext, brain: Brain, opts: { runId:
     researchPrompt: `${renderBrief(brain, { audience: 'public' })}
 
 ## YOUR TASK
-Use Google Search to find investors (angels, micro-VCs, funds, accelerators) who have recently invested in ${brain.research?.market.category ?? brain.product.category ?? 'this category'} at the ${brain.product.stage ?? 'early'} stage${brain.product.target_geography ? ` in ${brain.product.target_geography}` : ''}. For each, note what they invested in and the page you found it on.`,
+Use Google Search to find investors (angels, micro-VCs, funds, accelerators) who have recently invested in ${webSafeResearch(brain)?.market.category ?? brain.product.category ?? 'this category'} at the ${brain.product.stage ?? 'early'} stage${brain.product.target_geography ? ` in ${brain.product.target_geography}` : ''}. For each, note what they invested in and the page you found it on.`,
     shapeInstructions: `${renderBrief(brain)}
 
 Write a fundraising brief for "${brain.product.name}": a narrative grounded in what's true today, up to 12 investor targets from the notes (each with the source URL copied from SOURCES), and a pitch deck outline.`,

@@ -58,12 +58,13 @@ export function Empty({ icon: Icon, title, children }: { icon: LucideIcon; title
 }
 
 /** A citation: a real, clickable page — or an honest "unverified". */
-export function Cite({ url, className }: { url: string | null | undefined; className?: string }) {
+/** unconfirmed: the work was made without a web search (Slice 4a-6). */
+export function Cite({ url, className, unconfirmed = false }: { url: string | null | undefined; className?: string; unconfirmed?: boolean }) {
   if (!url) {
     return (
       <span title="No web source backs this — treat it as the agent's inference"
         className={cn('inline-flex items-center gap-1 text-[10px] uppercase tracking-wide text-mk-warn/80 ml-2', className)}>
-        <AlertCircle className="w-3 h-3" /> unverified
+        <AlertCircle className="w-3 h-3" /> {unconfirmed ? 'not confirmed from a source' : 'unverified'}
       </span>
     )
   }

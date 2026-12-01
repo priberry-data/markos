@@ -152,12 +152,25 @@ footer p{margin:6px 0}
   <p class="example">The Claude Code tests check which tools and deny rules MarkOS asks Claude Code for on every call; Claude Code's permission system enforces them.</p>
 </section>
 
+<section id="nights">
+  <h2>Nights you can predict, on any AI</h2>
+  <ul>
+    <li><b>One switch, Keep everything on this computer:</b> MarkOS then uses only an AI running on this computer, with no web search, no cloud AI, no outside page reader and no morning email. Still going out: emails and posts you choose to send, this computer's own visits to your site, databases you connected, and dictation in Chrome. Backups stay on this computer too (on a Mac, not in iCloud Drive, unless you set MARKOS_BACKUP_DIR). It turns on by itself when every seat runs on this computer, and then stays on until you turn it off.</li>
+    <li><b>When your Claude plan runs out at night, MarkOS can carry on with a free model on your computer until 7am:</b> an Ollama model that passed the full-size Test. It's off until you turn it on, it never moves your work to a paid key, and work that needs the web or your files waits for your plan.</li>
+    <li><b>Repeat an ask you typed every night, every week or every month.</b> Press Repeat this on a finished ask that went to one person, with no pasted or customer text. Repeats run in the night shift, inside the same limits, and never act on your behalf.</li>
+    <li><b>Before the night starts, see what it will do:</b> about how many AI calls, when it stops, and who pays. Marketing passes, Data runs and customer drafts that don't fit move to the next night, and a repeat waits for its next turn; your own asks are never held back.</li>
+    <li><b>A $5 nightly cap on paid AI keys, unless you change it.</b> It counts the calls whose price MarkOS knows (the night's 40-call cap covers the rest), and your Claude plan doesn't count toward it. At $0, no paid key is used that night; your own asks wait for one, and other work that would need one is skipped or cancelled.</li>
+    <li><b>When your AI stops answering at night, the night stops and you get one message saying why</b>; no one on the team is blamed for it.</li>
+    <li><b>Ready for a small model on your computer.</b> Run the full-size Test in Settings; if the model's answers aren't reliable, MarkOS asks it for simpler ones.</li>
+  </ul>
+</section>
+
 <section>
   <h2>Light, local, yours</h2>
   <div class="facts">
     <div class="card"><b>~390 MB</b><span>for the whole app, measured on a Mac with every page loaded</span></div>
     <div class="card"><b>127.0.0.1</b><span>the only address it listens on</span></div>
-    <div class="card"><b>Backed up</b><span>after each scheduled night shift, to iCloud Drive on a Mac when it's on, otherwise MarkOS's data folder; last 30 kept</span></div>
+    <div class="card"><b>Backed up</b><span>after each scheduled night shift, to MarkOS's data folder, or iCloud Drive on a Mac when it's on and Keep everything on this computer is off (MARKOS_BACKUP_DIR picks another); last 30 kept</span></div>
     <div class="card"><b>$0</b><span>per call on your Claude plan, or with a free model on your computer (Ollama, LM Studio)</span></div>
   </div>
 </section>

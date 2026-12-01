@@ -17,6 +17,16 @@ an API key from Gemini, OpenAI, OpenRouter, Groq, DeepSeek, Mistral and others, 
 on your own computer with Ollama or LM Studio. See [Choosing your AI](#choosing-your-ai), and
 [Privacy](#privacy-what-leaves-your-computer) for everything that does leave your computer.
 
+**Nights you can predict, on any AI:**
+
+- **One switch, Keep everything on this computer:** MarkOS then uses only an AI running on this computer, with no web search, no cloud AI, no outside page reader and no morning email. Still going out: emails and posts you choose to send, this computer's own visits to your site, databases you connected, and dictation in Chrome. Backups stay on this computer too (on a Mac, not in iCloud Drive, unless you set MARKOS_BACKUP_DIR). It turns on by itself when every seat runs on this computer, and then stays on until you turn it off.
+- **When your Claude plan runs out at night, MarkOS can carry on with a free model on your computer until 7am:** an Ollama model that passed the full-size Test. It's off until you turn it on, it never moves your work to a paid key, and work that needs the web or your files waits for your plan.
+- **Repeat an ask you typed every night, every week or every month.** Press Repeat this on a finished ask that went to one person, with no pasted or customer text. Repeats run in the night shift, inside the same limits, and never act on your behalf.
+- **Before the night starts, see what it will do:** about how many AI calls, when it stops, and who pays. Marketing passes, Data runs and customer drafts that don't fit move to the next night, and a repeat waits for its next turn; your own asks are never held back.
+- **A $5 nightly cap on paid AI keys, unless you change it.** It counts the calls whose price MarkOS knows (the night's 40-call cap covers the rest), and your Claude plan doesn't count toward it. At $0, no paid key is used that night; your own asks wait for one, and other work that would need one is skipped or cancelled.
+- **When your AI stops answering at night, the night stops and you get one message saying why**; no one on the team is blamed for it.
+- **Ready for a small model on your computer.** Run the full-size Test in Settings; if the model's answers aren't reliable, MarkOS asks it for simpler ones.
+
 ## What it is
 
 An open-source AI executive team for founders. MarkOS's agents can search the web and read
@@ -224,6 +234,8 @@ enough for MarkOS's long prompts (its OpenAI endpoint can't set that, and Ollama
 window, 4k tokens on most laptops, would cut them off). Ollama is told to refuse a prompt rather
 than cut it short; on a model with a small window, the answer gets what the prompt leaves. Small models (under about 7B) often get the fixed formats wrong; MarkOS checks
 every answer, asks once for a fix, and otherwise fails clearly rather than saving half an answer.
+The full-size Test in Settings sends one seat-sized job about a made-up product; a model that fails
+it, or needs a second try, is asked for simpler answers.
 
 **Cost.** MarkOS counts what Gemini, Anthropic API and OpenRouter calls cost, and local models
 cost nothing. For other API keys it can't see prices, so the per-run and nightly caps can't stop
@@ -312,8 +324,9 @@ on your computer. These are the things that do go out, and how to change each:
   (`MARKOS_DISABLE_JINA_FALLBACK=1`, the old switch, still turns it off.) Settings → Privacy shows
   which are on.
 - **Backups on a Mac go to iCloud Drive** (*MarkOS Backups*) when iCloud Drive is on, so they
-  survive the computer. To keep them on the Mac, set `MARKOS_BACKUP_DIR` to a local folder in
-  `~/.zshenv` (see [Your data](#your-data)). On Windows and Linux they stay in the data folder.
+  survive the computer. To keep them on the Mac, turn on Keep everything on this computer
+  (Settings), or set `MARKOS_BACKUP_DIR` to a local folder in `~/.zshenv` (see
+  [Your data](#your-data)). On Windows and Linux they stay in the data folder.
 - **Dictation.** The mic uses your browser's speech recognition. Chrome sends the audio to Google
   to turn it into text (other browsers may send it to their maker). Typing sends nothing.
 - **Only after you say so:** emails and pitches go out through Resend when you click Send; posts
@@ -326,7 +339,8 @@ on your computer. These are the things that do go out, and how to change each:
   have waited more than a day for you, each listed once (an item can come again after you
   restore an older backup). Text from a customer and anything
   shaped like a key are replaced by "Open MarkOS to read this". Nothing is sent while Paused or after Run now, and
-  `MARKOS_KEEP_LOCAL=1` in `.env.local` turns it off entirely.
+  `MARKOS_KEEP_LOCAL=1` in `.env.local`, or Keep everything on this computer (Settings), turns it
+  off.
 - **Databases you connect** (Settings → Data connections): MarkOS runs read-only queries against
   them, wherever they are hosted.
 - **Installing and building.** `npm install` downloads packages from npm (the database too). The
@@ -434,7 +448,8 @@ REX research ──► SAGE strategy ──► you approve / edit / ask for a re
 ## What the tests check
 
 - **Sourced or labelled.** A citation is kept only if the web search actually returned
-  that page; anything else shows as *unverified*. A contact email is kept only if it
+  that page; anything else shows as *unverified*, and work done without a web search shows
+  *not confirmed from a source*. A contact email is kept only if it
   appeared in a page the search read.
 - **Valid output.** Every agent's output is defined once as a zod schema
   (`lib/engine/schemas.ts`), enforced on the model's reply, validated, and repaired once

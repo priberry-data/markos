@@ -4,7 +4,9 @@ import { AGENTS, type AgentKey } from '@/lib/llm/models'
 import { loadModelOverrides } from '@/lib/company/seats'
 import { cancelJob, startJob } from '@/lib/utils/jobs'
 import { adBudget, loadBrain, type Brain } from './brain'
-import { runResearch } from './agents/research'
+import { NO_SEARCH_DETAIL, runResearch, runResearchNoSearch } from './agents/research'
+import { searchModelFor } from '@/lib/company/llm'
+import { keepEverythingLocal } from '@/lib/company/privacy'
 import { runStrategy } from './agents/strategy'
 import { runContent } from './agents/content'
 import { runSearch } from './agents/search'
@@ -115,8 +117,11 @@ async function planningPhase(runId: string, productId: string, signal: AbortSign
     let brain = await loadBrain(productId)
 
     // REX — research
+    // Without a web search (Keep everything on this computer, or no AI that can search is set
+    // up), REX works from what this computer has, and says so (FINAL A7, Slice 4a-6).
+    const noSearch = keepEverythingLocal() || searchModelFor('research') === null
     const research = await step(runId, 'research', async () => {
-      const result = await runResearch(ctx('research'), brain)
+      const result = noSearch ? await runResearchNoSearch(ctx('research'), brain) : await runResearch(ctx('research'), brain)
       const saved = await saveOutput({
         runId, productId, agent: 'research', outputType: 'research_dossier',
         content: result.research, sources: result.sources,
@@ -129,7 +134,7 @@ async function planningPhase(runId: string, productId: string, signal: AbortSign
         updated_at: nowIso(),
       })
       if (error) throw new Error(`Could not save research: ${error.message}`)
-      const notes = [
+      const notes = noSearch ? [NO_SEARCH_DETAIL, result.siteRead ? null : 'your website could not be read'].filter(Boolean).join(' · ') : [
         `${result.sources.length} sources`,
         result.siteRead ? null : 'your website could not be read',
         result.removedCitations ? `${result.removedCitations} unsupported citations removed` : null,

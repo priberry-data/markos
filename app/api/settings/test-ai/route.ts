@@ -2,7 +2,10 @@ import { NextResponse } from 'next/server'
 import { NO_SEARCH, generateText, searchModelFor } from '@/lib/company/llm'
 import { CapReached } from '@/lib/company/call'
 import { compatConnection } from '@/lib/llm/connection'
-import { AGENT_KEYS, modelFor, shapeModelFor } from '@/lib/llm/models'
+import { AGENT_KEYS, modelFor, parseRef, refToString, shapeModelFor } from '@/lib/llm/models'
+import { confirmHere, fallbackAllowed } from '@/lib/company/local'
+import { fullSizeTest, smallModel } from '@/lib/company/ai-test'
+import { workingAgents } from '@/lib/company/privacy'
 import { loadModelOverrides } from '@/lib/company/seats'
 import { claudeAuthStatus } from '@/lib/llm/providers/claude-code'
 import { claudeInstallHint } from '@/lib/llm/install-hint'
@@ -25,9 +28,22 @@ import { nowMs } from '@/lib/utils/clock'
  * every AI call, this one included; pressing Pause mid-test stops it too).
  */
 const TEST_DEADLINE_MS = 150_000
-export async function POST() {
+export async function POST(req?: Request) {
   // The team default, the marketing agents and every seat's own model (lib/company/seats.ts).
   await loadModelOverrides()
+  const body = req ? (await req.json().catch(() => ({}))) as { action?: unknown; model?: unknown } : {}
+  if (body.action === 'full') {
+    // One model on this computer, for the night's fallback (Slice 4a-4): only Ollama here.
+    if (body.model !== undefined) {
+      const ref = parseRef(body.model)
+      if (!ref || !fallbackAllowed(ref)) return NextResponse.json({ ok: false, error: 'Only an Ollama model on this computer can be tested here.' }, { status: 400 })
+      // Asked where it really runs first (review 4a, S3): never a cloud model under another name.
+      const why = await confirmHere(ref)
+      if (why) return NextResponse.json({ ok: false, error: `${why}.` }, { status: 400 })
+      return fullSizeTests([ref])
+    }
+    return fullSizeTests()
+  }
 
   const searcher = searchModelFor('research')
   const refs: ModelRef[] = [...AGENT_KEYS.flatMap(k => [modelFor(k), shapeModelFor(k)]), ...(searcher ? [searcher] : [])]
@@ -103,5 +119,28 @@ export async function POST() {
       return NextResponse.json({ ok: false, paused: true, error: 'MarkOS is Paused, so no AI call runs, this test included. Press Resume, then test again.' })
     }
     return NextResponse.json({ ok: false, error: describeFailure(err).message }, { status: 400 })
+  }
+}
+
+/**
+ * The full-size Test (Slice 4a-3): one real-sized job, about a made-up product, to each distinct
+ * model the team uses. Like every call it is refused while Paused. Results are saved on this
+ * computer (ai-policy.json); a model that fails it, or needs a second try, is asked for simple answers.
+ */
+async function fullSizeTests(only?: ModelRef[]) {
+  const seen = new Map<string, ModelRef>()
+  for (const r of only ?? workingAgents().map(k => modelFor(k))) seen.set(refToString(r), r)
+  const results: Array<{ model: string; label: string; seconds: number; ok: boolean; firstTry: boolean; simple: boolean; error?: string }> = []
+  try {
+    for (const ref of seen.values()) {
+      const r = await fullSizeTest(ref)
+      results.push({ model: refToString(ref), label: modelLabel(ref), seconds: r.seconds, ok: r.ok, firstTry: r.firstTry, simple: smallModel(ref), ...(r.error ? { error: r.error } : {}) })
+    }
+    return NextResponse.json({ ok: results.every(r => r.ok), results })
+  } catch (err) {
+    if (err instanceof CapReached && err.cap === 'paused') {
+      return NextResponse.json({ ok: false, paused: true, error: 'MarkOS is Paused, so no AI call runs, this test included. Press Resume, then test again.' })
+    }
+    return NextResponse.json({ ok: false, error: describeFailure(err).message, results }, { status: 400 })
   }
 }

@@ -5,7 +5,8 @@ import { ClarifyActions, GapActions, GapDraft, QuestionActions } from '@/compone
 import { sentPriceText } from '@/lib/company/price-text'
 import { decisionKey } from '@/lib/engine/execs/inbox'
 import type { TaskResult } from '@/lib/engine/schemas'
-import { askedAt, eventTime, isPastedWork, resendFill, type Thread, type ThreadAsk } from '@/lib/ui/asks'
+import { askedAt, canRepeat, eventTime, isPastedWork, resendFill, type Thread, type ThreadAsk } from '@/lib/ui/asks'
+import { RepeatThis } from './repeat-this'
 import { seatName } from '@/lib/ui/seats'
 
 // One thread, read top to bottom like a chat: each ask you sent in it (with the call band the
@@ -21,6 +22,8 @@ export const FROM_A_CUSTOMER = 'From a customer'
 export const RESULT_WORDS = 150
 
 const button = 'inline-flex items-center rounded-lg border border-mk-control-line bg-mk-card px-3 py-1.5 text-sm text-mk-text hover:bg-mk-line/60 focus-visible:outline-2 focus-visible:outline-mk-accent'
+/** "Repeat · Mon 14 Dec": a run of one of your repeats (lib/company/routines.ts runWords). */
+const repeatWords = (at: string) => `Repeat · ${new Date(at).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}`
 const short = (s: string | null, n = RESULT_WORDS) => {
   if (!s) return s
   const w = s.split(/\s+/).filter(Boolean)
@@ -60,7 +63,7 @@ function AskTurn({ a, products }: { a: ThreadAsk; products: Map<string, string> 
           <p className="min-w-0 flex-1 whitespace-pre-wrap font-medium text-mk-text [overflow-wrap:anywhere]">{a.text}</p>
           <StatusWordChip word={a.state.word} />
         </div>
-        <p className="text-sm text-mk-muted">You asked{to ? ` ${to}` : ''} · {askedAt(a.created_at)}{price ? ` · ${price}` : ''}</p>
+        <p className="text-sm text-mk-muted">{a.origin === 'routine' ? `${repeatWords(a.created_at)}${to ? ` · ${to}` : ''}` : `You asked${to ? ` ${to}` : ''} · ${askedAt(a.created_at)}${price ? ` · ${price}` : ''}`}</p>
         {a.tainted && (
           <p className="text-sm text-mk-body">{isPastedWork(a) ? PASTED_WORK : `${FROM_A_CUSTOMER}: it ran without your files, the web or private numbers.`}</p>
         )}
@@ -136,6 +139,9 @@ function AskTurn({ a, products }: { a: ThreadAsk; products: Map<string, string> 
           </ol>
         </details>
       )}
+
+      {a.repeat && <p className="px-1 text-sm text-mk-muted">Repeats: {a.repeat.words}. Change it in Settings, Repeats.</p>}
+      {canRepeat(a) && <RepeatThis directiveId={a.id} className={button} />}
 
       {a.state.word === "Couldn't do it" && (
         <FillAskBar {...resendFill(a, a.target_exec && seatName(a.target_exec) ? a.target_exec : null)} className={button}>Send it again</FillAskBar>

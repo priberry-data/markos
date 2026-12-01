@@ -1,0 +1,43 @@
+# The full-size Test against the hosted AIs (Slice 4a-3): one real-sized job, about a made-up
+# product, to the Anthropic API and to Gemini, with the maintainer's own test keys. It checks that
+# each still returns the task shape. Pass or fail is in this job's log only and is never quoted
+# publicly. It runs by hand or weekly, on the main repository only: never on a fork, so no fork
+# ever sees the keys. Without the keys it skips and says so.
+name: provider check
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 6 * * 1'
+permissions:
+  contents: read
+jobs:
+  full-size-test:
+    if: github.repository == 'priberry-data/markos'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      MARKOS_PROVIDER_CHECK: '1'
+      ANTHROPIC_API_KEY: ${{ secrets.MARKOS_CHECK_ANTHROPIC_KEY }}
+      GEMINI_API_KEY: ${{ secrets.MARKOS_CHECK_GEMINI_KEY }}
+    steps:
+      - name: the keys are set
+        id: keys
+        run: |
+          if [ -z "$ANTHROPIC_API_KEY" ] && [ -z "$GEMINI_API_KEY" ]; then
+            echo "No maintainer test keys are set (MARKOS_CHECK_ANTHROPIC_KEY, MARKOS_CHECK_GEMINI_KEY), so the provider check is skipped."
+            echo "run=no" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=yes" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.keys.outputs.run == 'yes'
+      - uses: actions/setup-node@v4
+        if: steps.keys.outputs.run == 'yes'
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+        if: steps.keys.outputs.run == 'yes'
+      - name: the full-size Test on each hosted AI
+        if: steps.keys.outputs.run == 'yes'
+        run: npx vitest run tests/llm/provider-check.test.ts --reporter=default

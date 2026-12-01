@@ -548,3 +548,87 @@ describe('Slice 3a-4: an older backup\'s Needs you', () => {
     }
   })
 })
+
+describe.skipIf(!usable)('Slice 4a: backups and restores with the night fallback and your repeats (native)', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'markos-4a-restore-'))
+  const full = path.join(tmp, 'full.sql.gz')
+  let active = ''
+  let paused = ''
+  let night = ''
+  let billedBefore: string | null = null
+  beforeAll(async () => {
+    const [a] = await sql`insert into routines (name, ask, seat, cadence, created_at) values ('TEST: restore 4a active', 'Check numbers', 'cpo', 'daily', now()) returning id`
+    active = a.id
+    const [p] = await sql`insert into routines (name, ask, seat, cadence, created_at, paused_at) values ('TEST: restore 4a paused', 'Check numbers', 'cpo', 'daily', now(), now()) returning id`
+    paused = p.id
+    await sql`insert into routine_runs (routine_id, period, at) values (${active}, '2026-12-01', now())`
+    const [n] = await sql`insert into nights (trigger, status, started_at, fallback) values ('manual', 'completed', now(), ${sql.json({ at: '2026-12-01T03:00:00Z', model: 'ollama:qwen2.5:0.5b', reset_at: null })}) returning id`
+    night = n.id
+    // A value that isn't the default, so a backup without the column visibly loses it (review 4a).
+    const [b] = await sql`select night_billed_usd from profiles where id = 1`
+    billedBefore = b.night_billed_usd
+    await sql`update profiles set night_billed_usd = 2.5 where id = 1`
+    const r = nativeDb('dump', full)
+    if (r.status !== 0) throw new Error(`dump failed: ${r.stderr}`)
+  })
+  afterAll(async () => {
+    nativeDb('restore', full)
+    fs.rmSync(tmp, { recursive: true, force: true })
+    await sql`delete from routines where id in ${sql([active, paused])}`
+    await sql`delete from nights where id = ${night}`
+    await sql`update profiles set night_billed_usd = ${billedBefore} where id = 1`
+  })
+
+  it('an active repeat comes back held until you resume it (F9); a paused one stays paused; its runs and the night’s fallback come back', async () => {
+    const r = nativeDb('restore', full)
+    expect(r.status, r.stderr).toBe(0)
+    const rows = await sql`select id, held_reason, paused_at from routines where id in ${sql([active, paused])} order by name`
+    expect(rows.map(x => [x.id, x.held_reason, x.paused_at !== null])).toEqual([[active, 'restored', false], [paused, null, true]])
+    // Read through the night's own path, from the database (review 4a): nothing is due tonight.
+    const { dueTonight, nightDateOf, runnableQueued } = await import('@/lib/company/routines')
+    expect((await dueTonight(nightDateOf(new Date()))).map(x => x.id)).not.toContain(active)
+    // And a repeat's task the backup holds in the queue doesn't run while it is held (S2).
+    const [d] = await sql`insert into directives (text, status, origin) values ('TEST: restore 4a run', 'routed', 'routine') returning id`
+    await sql`update routine_runs set directive_id = ${d.id} where routine_id = ${active}`
+    expect(await runnableQueued([{ id: 't', origin: 'routine', directive_id: d.id }])).toEqual([])
+    await sql`update routine_runs set directive_id = null where routine_id = ${active}`
+    await sql`delete from directives where id = ${d.id}`
+    // The billed cap came back with the rest.
+    expect(Number((await sql`select night_billed_usd from profiles where id = 1`)[0].night_billed_usd)).toBe(2.5)
+    expect((await sql`select count(*)::int as n from routine_runs where routine_id = ${active}`)[0].n).toBe(1)
+    const [n] = await sql`select fallback from nights where id = ${night}`
+    expect(n.fallback).toMatchObject({ model: 'ollama:qwen2.5:0.5b' })
+  })
+
+  it('a backup from before 4a (no repeats tables, no nights.fallback, no profiles.night_billed_usd) restores with no repeats, a null fallback and the $5 billed cap', async () => {
+    const text = zlib.gunzipSync(fs.readFileSync(full)).toString('utf8')
+    expect(text).toContain('COPY public."routines" (')
+    const old = path.join(tmp, 'before-4a.sql.gz')
+    const before = withoutColumn(withoutColumn(without(text, ['routine_runs', 'routines']), 'nights', 'fallback'), 'profiles', 'night_billed_usd')
+    // The strip really happened: the profiles block has no such column any more (review 4a).
+    const head = (t: string) => t.slice(t.indexOf('COPY public."profiles" ('), t.indexOf('\n', t.indexOf('COPY public."profiles" (')))
+    expect(head(text)).toContain('night_billed_usd')
+    expect(head(before)).not.toContain('night_billed_usd')
+    fs.writeFileSync(old, zlib.gzipSync(before))
+    const r = nativeDb('restore', old)
+    expect(r.status, r.stderr).toBe(0)
+    expect((await sql`select count(*)::int as n from routines`)[0].n).toBe(0)
+    const [n] = await sql`select fallback from nights where id = ${night}`
+    expect(n.fallback).toBeNull()
+    // Null reads as $5 (lib/engine/execs/night.ts NIGHT_BILLED_USD; Settings shows the same).
+    const [p] = await sql`select night_billed_usd from profiles where id = 1`
+    expect(p.night_billed_usd).toBeNull()
+    const { settingsView } = await import('@/lib/ui/settings-view')
+    expect((await settingsView()).spend.billedUsd).toBe(5)
+    // And the tables take new rows.
+    const [x] = await sql`insert into routines (name, ask, seat, cadence, created_at) values ('TEST: restore 4a new', 'x', 'cpo', 'daily', now()) returning id`
+    await sql`delete from routines where id = ${x.id}`
+  })
+
+  it('neither restore script reads or writes ai-policy.json (the fallback switch and Keep everything on this computer)', () => {
+    for (const f of ['scripts/restore-data.sh', 'scripts/native-db.mjs', 'scripts/restore-hold.sql']) {
+      const p = path.join(repo, f)
+      if (fs.existsSync(p)) expect(fs.readFileSync(p, 'utf8'), f).not.toContain('ai-policy')
+    }
+  })
+})

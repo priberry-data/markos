@@ -21,7 +21,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
     supabase.from('products').select('id').eq('status', 'active'),
     needsYou(),
     holdState().then(toView),
-    supabase.from('nights').select('id, status, started_at, finished_at, error_message, paused_reason')
+    supabase.from('nights').select('id, status, started_at, finished_at, error_message, paused_reason, log')
       .order('started_at', { ascending: false }).limit(1).maybeSingle(),
     applyModelSettings(),
   ])

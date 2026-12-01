@@ -3,6 +3,7 @@ import { db } from '@/lib/db'
 import { getActiveProduct } from '@/lib/products/active'
 import { ResearchSchema } from '@/lib/engine/schemas'
 import { verifySources } from '@/lib/engine/sources'
+import { NOT_CONFIRMED, NO_SEARCH_DETAIL } from '@/lib/engine/agents/research'
 import { BookOpen, ExternalLink, AlertCircle, Users, Swords, MessageCircleQuestion, Target, HelpCircle } from 'lucide-react'
 import { RunWatcher } from '@/components/engine/run-watcher'
 import { StartLaunchButton } from '@/components/engine/start-launch-button'
@@ -11,12 +12,12 @@ export const dynamic = 'force-dynamic'
 
 const card = 'bg-mk-card border border-mk-line rounded-2xl p-5'
 
-/** A citation: a real, clickable page — or an honest "unverified". */
-function Cite({ url }: { url: string | null }) {
+/** A citation: a real, clickable page — or an honest "unverified" ("not confirmed from a source" without a web search). */
+function Cite({ url, unconfirmed = false }: { url: string | null; unconfirmed?: boolean }) {
   if (!url) {
     return (
       <span title="No web source backs this — treat it as the agent's inference" className="inline-flex items-center gap-1 text-[10px] uppercase tracking-wide text-mk-warn/80 ml-2">
-        <AlertCircle className="w-3 h-3" /> unverified
+        <AlertCircle className="w-3 h-3" /> {unconfirmed ? NOT_CONFIRMED : 'unverified'}
       </span>
     )
   }
@@ -54,6 +55,8 @@ export default async function ResearchPage({ params }: { params: Promise<{ seat:
   const parsed = brain?.research ? ResearchSchema.safeParse(brain.research) : null
   // Defence in depth: even stored data may only link to pages we actually
   // retrieved. Anything else renders as unverified.
+  // Made without a web search (Slice 4a-6): every claim reads "not confirmed from a source".
+  const unconfirmed = (brain?.research as { unconfirmed?: unknown } | null)?.unconfirmed === true
   const r = parsed?.success
     ? verifySources(parsed.data, [...(sources ?? []).map(s => ({ url: s.url, title: s.title ?? '' })), { url: product.url as string, title: '' }]).data
     : null
@@ -77,10 +80,17 @@ export default async function ResearchPage({ params }: { params: Promise<{ seat:
       <RunWatcher productId={product.id} />
       <div>
         <h1 className="text-2xl font-bold text-mk-text flex items-center gap-3"><BookOpen className="w-6 h-6 text-mk-accent" /> Research</h1>
-        <p className="text-sm text-mk-muted mt-1">
-          What REX found on the live web about {product.name}. Every claim links to its source; anything marked
-          <span className="text-mk-warn"> unverified</span> is the agent’s inference, not a found fact.
-        </p>
+        {unconfirmed ? (
+          <p className="text-sm text-mk-muted mt-1">
+            {NO_SEARCH_DETAIL}. REX worked from your website, your answers and your code for {product.name}, so every claim is marked
+            <span className="text-mk-warn"> {NOT_CONFIRMED}</span>.
+          </p>
+        ) : (
+          <p className="text-sm text-mk-muted mt-1">
+            What REX found on the live web about {product.name}. Every claim links to its source; anything marked
+            <span className="text-mk-warn"> unverified</span> is the agent’s inference, not a found fact.
+          </p>
+        )}
       </div>
 
       <Section icon={Target} title="The product">
@@ -104,7 +114,7 @@ export default async function ResearchPage({ params }: { params: Promise<{ seat:
               <div className="flex flex-wrap items-baseline gap-x-2">
                 <p className="font-medium text-mk-text">{c.name}</p>
                 {c.pricing && <span className="text-xs text-mk-ok">{c.pricing}</span>}
-                <Cite url={c.source} />
+                <Cite unconfirmed={unconfirmed} url={c.source} />
               </div>
               <p className="text-sm text-mk-body mt-1">{c.positioning}</p>
               <div className="grid sm:grid-cols-2 gap-3 mt-2 text-xs">
@@ -125,7 +135,7 @@ export default async function ResearchPage({ params }: { params: Promise<{ seat:
       <Section icon={Users} title="Your audience">
         <p className="text-xs text-mk-muted uppercase tracking-wider mb-2">What they struggle with</p>
         <ul className="space-y-1.5">
-          {r.audience.pain_points.map((p, i) => <li key={i} className="text-sm text-mk-body">• {p.point}<Cite url={p.source} /></li>)}
+          {r.audience.pain_points.map((p, i) => <li key={i} className="text-sm text-mk-body">• {p.point}<Cite unconfirmed={unconfirmed} url={p.source} /></li>)}
         </ul>
         {r.audience.language_they_use.length > 0 && (
           <>
@@ -142,7 +152,7 @@ export default async function ResearchPage({ params }: { params: Promise<{ seat:
               <p className="text-sm text-mk-text">
                 {w.url ? <a href={w.url} target="_blank" rel="noopener noreferrer" className="hover:underline">{w.name}</a> : w.name}
                 <span className="text-xs text-mk-muted"> · {w.platform}</span>
-                <Cite url={w.source} />
+                <Cite unconfirmed={unconfirmed} url={w.source} />
               </p>
               <p className="text-xs text-mk-muted mt-1">{w.why}</p>
             </div>
@@ -153,13 +163,13 @@ export default async function ResearchPage({ params }: { params: Promise<{ seat:
       <div className="grid md:grid-cols-2 gap-5">
         <Section icon={MessageCircleQuestion} title="Questions people ask">
           <ul className="space-y-1.5">
-            {r.questions_people_ask.map((q, i) => <li key={i} className="text-sm text-mk-body">• {q.question}<Cite url={q.source} /></li>)}
+            {r.questions_people_ask.map((q, i) => <li key={i} className="text-sm text-mk-body">• {q.question}<Cite unconfirmed={unconfirmed} url={q.source} /></li>)}
           </ul>
         </Section>
         <Section icon={Target} title={`Market · ${r.market.category}`}>
           <p className="text-sm text-mk-body">{r.market.summary}</p>
           <ul className="space-y-1.5 mt-3">
-            {r.market.trends.map((t, i) => <li key={i} className="text-sm text-mk-body">• {t.point}<Cite url={t.source} /></li>)}
+            {r.market.trends.map((t, i) => <li key={i} className="text-sm text-mk-body">• {t.point}<Cite unconfirmed={unconfirmed} url={t.source} /></li>)}
           </ul>
         </Section>
       </div>

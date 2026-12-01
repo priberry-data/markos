@@ -23,7 +23,7 @@ export const CALL_COLS = 'provider, model, cost_usd, status, created_at'
 export function tagCalls(rows: Array<Omit<CallRow, 'local' | 'unknown'>> | null | undefined): CallRow[] {
   return (rows ?? []).map(r => ({
     ...r,
-    local: isLocalModel({ provider: r.provider as never }),
+    local: isLocalModel({ provider: r.provider as never, model: r.model }),
     unknown: priceUnknown({ provider: r.provider, model: r.model, cost_usd: r.cost_usd, status: r.status }),
   }))
 }

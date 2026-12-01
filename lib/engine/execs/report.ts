@@ -1,6 +1,7 @@
 import { db } from '@/lib/db'
 import { canReadFiles, generateObject, type CallContext } from '@/lib/company/llm'
-import { ExecReportSchema, type ExecKey, type ExecReport } from '../schemas'
+import { ExecReportSchema, ExecReportSmallSchema, type ExecKey, type ExecReport } from '../schemas'
+import { answersSimply, fromSmallReport } from '@/lib/company/ai-test'
 import { applyModelSettings, citationOk, lastReport, recentWork, workContext } from './context'
 import { execFacts } from './exec-facts'
 import { repoDigestBlock } from './repo-digest'
@@ -42,9 +43,9 @@ export async function writeReport(args: {
   ])
 
   const call: CallContext = { agent: exec, productId, signal: args.signal, runId: args.runId ?? null, budgetUsd: args.budgetUsd }
-  const { data } = await generateObject(call, {
-    system: systemFor(exec),
-    prompt: `Write today's report${productId ? '' : ' for the whole portfolio'}.
+  // Small-model mode (Slice 4a-3, D25): headline, summary and findings; code fills the rest.
+  const small = answersSimply(exec)
+  const reportPrompt = `Write today's report${productId ? '' : ' for the whole portfolio'}.
 
 ${ctx.text}
 
@@ -63,11 +64,10 @@ ${previous?.headline || '(this is your first report)'}
 ${readPaths.length ? (readFiles ? `\nYou may read files under: ${readPaths.join(', ')}. Read only what you need.` : `\n${digest}`) : ''}
 Run your skill's daily routine. Analyse first (insights, each with its evidence), then decide: what should the company do next in your area? Use your decision rules and pick from your plays where they fit the evidence.
 Moves you can do yourself right now (research, drafts, analysis, plans) are mode "doing_it" with the exact task — the team will do them tonight. Anything public, costly or hard to undo is "needs_your_ok". Don't wait to be asked.
-If nothing happened, say that in one line rather than padding.`,
-    schema: ExecReportSchema,
-    purpose: 'report',
-    readPaths: readFiles ? readPaths : [],
-  })
+If nothing happened, say that in one line rather than padding.`
+  const data = small
+    ? fromSmallReport((await generateObject(call, { system: systemFor(exec), prompt: `${reportPrompt}\n\nAnswer with headline, summary and up to 5 findings only.`, schema: ExecReportSmallSchema, purpose: 'report', readPaths: readFiles ? readPaths : [] })).data)
+    : (await generateObject(call, { system: systemFor(exec), prompt: reportPrompt, schema: ExecReportSchema, purpose: 'report', readPaths: readFiles ? readPaths : [] })).data
 
   const report = sanitizeReport(data, ctx.known, readPaths)
   const { data: row, error } = await db().from('exec_reports')

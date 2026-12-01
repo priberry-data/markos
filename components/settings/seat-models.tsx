@@ -15,7 +15,7 @@ export function SeatModels({ seats, models }: { seats: SeatModel[]; models: Mode
       <ul className={cls.list}>
         {seats.map(s => (
           <li key={s.key} className={cls.row}>
-            <label htmlFor={`${base}-${s.key}`} className="text-mk-text">{s.name} <span className="text-sm text-mk-muted">· {s.title}</span></label>
+            <label htmlFor={`${base}-${s.key}`} className="text-mk-text">{s.name} <span className="text-sm text-mk-muted">· {s.title}{s.place ? ` · ${s.place}` : ''}</span></label>
             <select id={`${base}-${s.key}`} value={choices[s.key]} onChange={e => setChoices({ ...choices, [s.key]: e.target.value })}
               className="max-w-full rounded-lg border border-mk-control-line bg-mk-bg px-3 py-1.5 text-sm text-mk-text focus-visible:outline-2 focus-visible:outline-mk-accent">
               {models.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}

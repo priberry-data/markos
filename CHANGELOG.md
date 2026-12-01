@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased: nights you can predict, on any AI
+
+- **One switch, Keep everything on this computer:** MarkOS then uses only an AI running on this computer, with no web search, no cloud AI, no outside page reader and no morning email. Still going out: emails and posts you choose to send, this computer's own visits to your site, databases you connected, and dictation in Chrome. Backups stay on this computer too (on a Mac, not in iCloud Drive, unless you set MARKOS_BACKUP_DIR). It turns on by itself when every seat runs on this computer, and then stays on until you turn it off.
+- **When your Claude plan runs out at night, MarkOS can carry on with a free model on your computer until 7am:** an Ollama model that passed the full-size Test. It's off until you turn it on, it never moves your work to a paid key, and work that needs the web or your files waits for your plan.
+- **Repeat an ask you typed every night, every week or every month.** Press Repeat this on a finished ask that went to one person, with no pasted or customer text. Repeats run in the night shift, inside the same limits, and never act on your behalf.
+- **Before the night starts, see what it will do:** about how many AI calls, when it stops, and who pays. Marketing passes, Data runs and customer drafts that don't fit move to the next night, and a repeat waits for its next turn; your own asks are never held back.
+- **A $5 nightly cap on paid AI keys, unless you change it.** It counts the calls whose price MarkOS knows (the night's 40-call cap covers the rest), and your Claude plan doesn't count toward it. At $0, no paid key is used that night; your own asks wait for one, and other work that would need one is skipped or cancelled.
+- **When your AI stops answering at night, the night stops and you get one message saying why**; no one on the team is blamed for it.
+- **Ready for a small model on your computer.** Run the full-size Test in Settings; if the model's answers aren't reliable, MarkOS asks it for simpler ones.
+- **MARKOS_KEEP_LOCAL=1 now turns on Keep everything on this computer:** only an AI on this computer is used. Before, it only turned off the morning email.
+
 ## Unreleased: a calmer app, one place to look
 
 - **Ask in plain words.** Your Chief of Staff passes it to the person who owns it, asks one

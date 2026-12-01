@@ -9,6 +9,11 @@ import type { ControlsView } from '@/lib/company/controls'
 import { Appearance } from './appearance'
 import { Connections } from './connections'
 import { HouseRules } from './house-rules'
+import { KeepLocal } from './keep-local'
+import { FullTest } from './full-test'
+import { Fallback } from './fallback'
+import { Repeats } from './repeats'
+import { SimpleAnswers } from './simple-answers'
 import { MorningEmail } from './morning-email'
 import { Privacy } from './privacy'
 import { SeatModels } from './seat-models'
@@ -54,7 +59,7 @@ export function SettingsScreen({ view, tz }: { view: SettingsView; tz: string })
 
       <nav aria-label="Sections of Settings">
         <ul className="flex flex-wrap gap-x-4 gap-y-2">
-          {SETTINGS_SECTIONS.map(s => (
+          {SETTINGS_SECTIONS.filter(s => s.id !== 'repeats' || view.repeats?.length).map(s => (
             <li key={s.id}><a href={`#${s.id}`} className={cls.link}>{s.label}</a></li>
           ))}
         </ul>
@@ -62,6 +67,15 @@ export function SettingsScreen({ view, tz }: { view: SettingsView; tz: string })
 
       <Section id="your-ai" lead="Which AI runs your team: your Claude plan, any API key, or a free model on this computer. Test checks that it answers.">
         <YourAi status={view.ai} />
+        {view.places && (view.places.team || view.places.search) && (
+          <ul className="space-y-1">
+            {view.places.team && <li className={cls.note}>Your team’s AI runs {view.places.team}.</li>}
+            {view.places.search && <li className={cls.note}>Web: {view.places.search}.</li>}
+          </ul>
+        )}
+        {view.tests && <FullTest models={view.tests} />}
+        {view.privacy.keepLocal && <KeepLocal k={view.privacy.keepLocal} />}
+        {view.fallback && <Fallback f={view.fallback} />}
       </Section>
 
       <Section id="night-shift">
@@ -87,13 +101,19 @@ export function SettingsScreen({ view, tz }: { view: SettingsView; tz: string })
         )}
       </Section>
 
+      {view.repeats && view.repeats.length > 0 && (
+        <Section id="repeats" lead="Asks you chose to repeat. They run in the night shift, inside the same limits, and never act on your behalf.">
+          <Repeats repeats={view.repeats} tz={tz} />
+        </Section>
+      )}
+
       <Section id="connections" lead="Where MarkOS may post, send and read. Nothing is posted or sent to anyone else without your click.">
         <Connections c={view.connections} />
         <MorningEmail m={view.morningEmail} />
       </Section>
 
-      <Section id="spend" lead="Two caps on what AI work may cost.">
-        <SpendCaps runBudgetUsd={view.spend.runBudgetUsd} nightBudgetUsd={view.spend.nightBudgetUsd} />
+      <Section id="spend" lead="Caps on what AI work may cost. Billed AI counts only AI keys that bill per call.">
+        <SpendCaps runBudgetUsd={view.spend.runBudgetUsd} nightBudgetUsd={view.spend.nightBudgetUsd} billedUsd={view.spend.billedUsd} />
         <p className={cls.note}>
           On Claude Code nothing is billed per call: the caps count what the same work would cost on the API, so they limit how much of your plan is used. Models on this computer cost nothing.
           MarkOS knows the price of Gemini, the Anthropic API and OpenRouter. For other API keys it can’t see prices, so set a spending limit with that provider too.
@@ -126,7 +146,7 @@ export function SettingsScreen({ view, tz }: { view: SettingsView; tz: string })
       </Section>
 
       <Section id="privacy" lead="What leaves this computer.">
-        <Privacy reader={view.privacy.reader} mac={view.privacy.mac} />
+        <Privacy reader={view.privacy.reader} mac={view.privacy.mac} keepLocal={view.privacy.keepLocal} />
       </Section>
 
       <Section id="product">
@@ -169,6 +189,13 @@ export function SettingsScreen({ view, tz }: { view: SettingsView; tz: string })
               <p className={cls.note}>Each seat follows your team’s AI unless you pick one here. Web searches run on an AI that can search (see Your AI).</p>
               <SeatModels seats={adv.seats} models={adv.models} />
             </div>
+            {view.tests && view.tests.length > 0 && (
+              <div className="space-y-2">
+                <h3 className="font-medium text-mk-text">Simple answers</h3>
+                <p className={cls.note}>A model asked for simple answers does one piece of work per call and can’t hand work on; the brief it writes has no decisions. MarkOS turns this on by itself for a model that fails the full-size test or needs a second try.</p>
+                <SimpleAnswers models={view.tests} />
+              </div>
+            )}
             {adv.rulesFor && (
               <div className="space-y-2">
                 <h3 className="font-medium text-mk-text">House rules for {adv.rulesFor.name}</h3>

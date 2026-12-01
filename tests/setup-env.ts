@@ -39,7 +39,11 @@ for (const k of Object.keys(process.env)) if (k.startsWith('DATA_URL_')) delete 
 process.env.MARKOS_CALENDAR = 'off'
 
 // Tests never read or write the founder's own MarkOS folder (keys in ai.json, the local token).
-if (!process.env.MARKOS_HOME) process.env.MARKOS_HOME = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'markos-test-home-')))
+// Each test file gets its own empty one, even when MARKOS_HOME is already set: CI sets it for the
+// app it installs, and test files run in parallel, so a shared folder let one file's saved
+// ai-policy.json (Keep everything on this computer, saved once it works out as on) switch it on
+// for every other file (round 2 of review 4a). The app's own folder is left alone.
+process.env.MARKOS_HOME = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'markos-test-home-')))
 
 // Every AI call in the test process goes to the fake provider.
 process.env.MARKOS_FORCE_MODEL = 'fake:fake'

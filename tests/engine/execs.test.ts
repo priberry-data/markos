@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process'
+import { planNames } from '@/lib/company/planner'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -281,7 +282,8 @@ describe('the night shift', () => {
     expect(await roomCount()).toBe(roomBefore)
     // No Myra step, no meeting, and the leftover task never ran.
     expect((night.log as Array<{ step: string; seat?: string }>).filter(l => /Myra|calendar|meeting/i.test(l.step) || l.seat === 'ea')).toEqual([])
-    expect(night.plan as string[]).not.toContain('Your calendar (Myra)')
+    expect(planNames(night.plan)).not.toContain('Your calendar (Myra)')
+    expect(planNames(night.plan)).toContain('Morning brief')
     expect((await db().from('tasks').select('status').eq('id', leftover).single()).data!.status).toBe('cannot_do')
     // No COO step or report, and its leftover task never ran (3b-5).
     expect((night.log as Array<{ step: string; seat?: string }>).filter(l => /COO|operations/i.test(l.step) || l.seat === 'coo')).toEqual([])

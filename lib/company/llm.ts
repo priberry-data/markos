@@ -1,21 +1,157 @@
 // The only way the company calls an AI: lib/llm's functions, each run under
 // the caps in ./call. A test (tests/company/call.test.ts) fails if any file
 // outside lib/llm and lib/company imports these from '@/lib/llm' directly.
+//
+// Slice 4a-1: before any call starts, the gateway checks what this computer allows. With Keep
+// everything on this computer on (./privacy.ts) it refuses a web search, a file read, every
+// research-then-shape and any model that isn't on this computer, with LocalOnlyRefused. The
+// refusal comes before lib/llm is reached, so lib/llm can't lend a search to another AI either.
+// searchModelFor and canReadFiles below answer "none" under the switch, so work that would have
+// searched or read files carries on without them instead of failing on the refusal.
 import * as llm from '@/lib/llm'
 import type { CallContext } from '@/lib/llm'
-import { guarded } from './call'
+import { modelFor, shapeModelFor, type AgentKey } from '@/lib/llm/models'
+import type { ModelRef } from '@/lib/llm/types'
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { billedHold, billedOff, billedRef, deadlineForRef, guarded } from './call'
+import { LocalOnlyRefused, fallbackAllowed, onThisComputer } from './local'
+import { keepEverythingLocal } from './privacy'
 
 export * from '@/lib/llm'
 
+type CallKind = 'text' | 'object' | 'research'
+
+// ---- the night's fallback (Slice 4a-4, F1) ------------------------------------------------
+// When the Claude plan runs out at night and the founder turned the fallback on, every call made
+// inside withFallback goes to one model on this computer. On globalThis, like the stores in
+// ./call.ts: the night (which opens the scope) and the wrappers (which read it) must share one.
+const fallbackShared = globalThis as { __markosFallback?: AsyncLocalStorage<ModelRef> }
+const fallbackScope = (fallbackShared.__markosFallback ??= new AsyncLocalStorage<ModelRef>())
+
+/** Runs fn with every AI call in it sent to `ref`, a model on this computer. */
+export function withFallback<T>(ref: ModelRef, fn: () => Promise<T>): Promise<T> {
+  return fallbackScope.run(ref, fn)
+}
+
+/** The fallback model the current code runs under, if any. */
+export function currentFallback(): ModelRef | null {
+  return fallbackScope.getStore() ?? null
+}
+
+/**
+ * Inside the fallback, in this order: the model is checked again (an OLLAMA_HOST changed in the
+ * night can't widen it); the web, files and research-then-shape are refused before any model is
+ * set (lib/llm would otherwise lend a search, or skip the model it's given); then the model is
+ * set over whatever the seat, the shape tier or the caller chose, so nothing reaches a billed key;
+ * and the call gets the local model's own time limit.
+ */
+function inFallback<A extends CallArgs>(args: A, kind: CallKind, opts: { deadlineMs?: number }): { args: A; opts: { deadlineMs?: number } } {
+  const ref = fallbackScope.getStore()
+  if (!ref) return { args, opts }
+  if (!fallbackAllowed(ref)) throw new LocalOnlyRefused('cloud', 'Your computer’s model isn’t on this computer any more')
+  if (kind === 'research' || args.grounded) throw new LocalOnlyRefused('web', 'Needs the web: waits for your plan')
+  if (args.readPaths?.length) throw new LocalOnlyRefused('files', 'Needs your files: waits for your plan')
+  return { args: { ...args, model: ref }, opts: { ...opts, deadlineMs: opts.deadlineMs ?? deadlineForRef(ref) } }
+}
+
+interface CallArgs { grounded?: boolean; readPaths?: string[]; model?: ModelRef; tier?: 'main' | 'shape' }
+
+// Tests only (round 3): a seat priced as if on another model, while every call still goes to the
+// fake AI the tests force. Lets a test put one seat on a paid key (`fake:billed`) and see the $0
+// cap refuse its work. Empty outside tests, so seatModel is modelFor.
+const seatShared = globalThis as { __markosTestSeatModels?: Partial<Record<string, ModelRef>> }
+export function setSeatModelsForTests(map: Partial<Record<string, ModelRef>> | null): void {
+  if (!process.env.VITEST) throw new Error('setSeatModelsForTests is for tests only')
+  seatShared.__markosTestSeatModels = map ?? undefined
+}
+
+/** The model a seat's calls are priced and allowed by: modelFor, or a test's stand-in. */
+export function seatModel(agent: AgentKey): ModelRef {
+  return seatShared.__markosTestSeatModels?.[agent] ?? modelFor(agent)
+}
+
+/** The model a call will reach, before lib/llm picks it (the same order lib/llm uses). */
+export function targetModel(agent: AgentKey, args: CallArgs): ModelRef {
+  const stand = seatShared.__markosTestSeatModels?.[agent]
+  return args.model ?? stand ?? (args.tier === 'shape' ? shapeModelFor(agent) : modelFor(agent))
+}
+
+/** The model a call will really reach: the night's fallback model when one is set (4a-4), else targetModel. */
+export function effectiveModel(agent: AgentKey, args: CallArgs): ModelRef {
+  return fallbackScope.getStore() ?? targetModel(agent, args)
+}
+
+/**
+ * Every model a call can reach (S5): a web search with no model of its own goes to the first AI
+ * that can search, and lib/llm moves down that list when one can't be used at all, so each of
+ * them is reachable; otherwise the one model effectiveModel names.
+ */
+export function reachableModels(agent: AgentKey, args: CallArgs, kind: CallKind): ModelRef[] {
+  const fallback = fallbackScope.getStore()
+  if (fallback) return [fallback]
+  if (kind === 'research' || (args.grounded && !args.model)) {
+    const list = llm.searchCandidates(agent)
+    return list.length ? list : [targetModel(agent, args)]
+  }
+  return [targetModel(agent, args)]
+}
+
+/** Throws LocalOnlyRefused when this computer's settings don't allow the call. */
+export function assertAllowed(ctx: CallContext, args: CallArgs, kind: CallKind): void {
+  if (!keepEverythingLocal()) return
+  if (kind === 'research' || args.grounded) throw new LocalOnlyRefused('web')
+  if (args.readPaths?.length) throw new LocalOnlyRefused('files')
+  if (!onThisComputer(targetModel(ctx.agent, args))) throw new LocalOnlyRefused('cloud')
+}
+
+/** The first AI that would do this agent's web searches, or null: always null while everything stays on this computer. */
+export function searchModelFor(agent: AgentKey): ModelRef | null {
+  if (keepEverythingLocal()) return null
+  return llm.searchModelFor(agent)
+}
+
+/** Can this agent's model open files itself? Never while everything stays on this computer. */
+export function canReadFiles(agent: AgentKey): boolean {
+  if (keepEverythingLocal()) return false
+  return llm.canReadFiles(agent)
+}
+
+// Async, so a refusal is a rejected promise like any other failure, never a synchronous throw.
+
 /** opts.deadlineMs: a shorter time limit than the provider's own (Settings → Test AI connection). */
-export function generateText(ctx: CallContext, args: Parameters<typeof llm.generateText>[1], opts: { deadlineMs?: number } = {}) {
-  return guarded(ctx, c => llm.generateText(c, args), opts)
+/**
+ * At $0 billed a night, a web search with no model of its own goes to the first AI on the list
+ * that doesn't bill per call, instead of being refused because a paid key is also on the list
+ * (review 4a). When every AI that can search bills, the call is refused as before.
+ */
+export function unbilledSearch<A extends { grounded?: boolean; model?: ModelRef }>(agent: AgentKey, args: A): A {
+  if (!args.grounded || args.model || fallbackScope.getStore() || !billedOff()) return args
+  const free = pinUnbilled(llm.searchCandidates(agent))
+  return free ? { ...args, model: free } : args
 }
 
-export function generateObject<T>(ctx: CallContext, args: Parameters<typeof llm.generateObject<T>>[1]) {
-  return guarded(ctx, c => llm.generateObject<T>(c, args))
+/** The first AI on a search list that doesn't bill per call, when a billed one is on it; else null. */
+export function pinUnbilled(list: ModelRef[]): ModelRef | null {
+  if (!list.some(billedRef)) return null
+  return list.find(m => !billedRef(m)) ?? null
 }
 
-export function researchThenShape<T>(ctx: CallContext, args: Parameters<typeof llm.researchThenShape<T>>[1]) {
-  return guarded(ctx, c => llm.researchThenShape<T>(c, args))
+export async function generateText(ctx: CallContext, args: Parameters<typeof llm.generateText>[1], opts: { deadlineMs?: number } = {}) {
+  const f = inFallback(unbilledSearch(ctx.agent, args), 'text', opts)
+  assertAllowed(ctx, f.args, 'text')
+  return guarded(ctx, c => llm.generateText(c, f.args), { ...f.opts, billed: billedHold([reachableModels(ctx.agent, f.args, 'text')]) })
+}
+
+export async function generateObject<T>(ctx: CallContext, args: Parameters<typeof llm.generateObject<T>>[1], opts: { deadlineMs?: number } = {}) {
+  const f = inFallback(args, 'object', opts)
+  assertAllowed(ctx, f.args, 'object')
+  return guarded(ctx, c => llm.generateObject<T>(c, f.args), { ...f.opts, billed: billedHold([reachableModels(ctx.agent, f.args, 'object')]) })
+}
+
+export async function researchThenShape<T>(ctx: CallContext, args: Parameters<typeof llm.researchThenShape<T>>[1]) {
+  inFallback({}, 'research', {})
+  assertAllowed(ctx, {}, 'research')
+  // Two stages: the web search (any AI that can search), then the shape half on the shape tier.
+  const billed = billedHold([reachableModels(ctx.agent, {}, 'research'), [targetModel(ctx.agent, { tier: 'shape' })]])
+  return guarded(ctx, c => llm.researchThenShape<T>(c, args), { billed })
 }

@@ -6,7 +6,9 @@
 //   - a customer conversation pasted on the Customer team's page (app/api/customers/notes): every
 //     task made from it is marked as a customer's words (tests/company/taint.test.ts);
 //   - a click in Needs you: a marked card takes no one-click answer (tests/company/gap-cards.test.ts);
-//   - hand-offs and moves carry their parent's marks; the night's own tasks are written by code.
+//   - hand-offs and moves carry their parent's marks; the night's own tasks are written by code;
+//   - a repeat (Slice 4a-5, lib/company/routines.ts): made only from an unmarked ask you typed, so
+//     each run's task carries your own words (tests/company/routines.test.ts refusals).
 import { describe, expect, it } from 'vitest'
 import { read, rel, sourceFiles } from '../ui/source'
 
@@ -30,6 +32,7 @@ describe('the ways text becomes work', () => {
       'lib/company/decisions.ts: addFounderTodo',
       'lib/company/decisions.ts: submitAsk',
       'lib/company/router.ts: createTasks',
+      'lib/company/routines.ts: createTasks',
       'lib/engine/execs/chief-of-staff.ts: submitAsk',
       'lib/engine/execs/customers.ts: createTasks',
       'lib/engine/execs/night.ts: createTasks',

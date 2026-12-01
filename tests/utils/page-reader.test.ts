@@ -96,3 +96,20 @@ describe('the page reader', () => {
     expect(t.content).toBe('a\nb <c>')
   })
 })
+
+describe('Keep everything on this computer (Slice 4a-1)', () => {
+  it('with the switch on and FIRECRAWL_API_KEY set, no Firecrawl or r.jina.ai host is asked: this computer reads the page', async () => {
+    setEnv({ key: 'fc-test', jina: '1' })
+    const before = process.env.MARKOS_KEEP_LOCAL
+    process.env.MARKOS_KEEP_LOCAL = '1'
+    try {
+      const hosts = stub({ firecrawl: 200 })
+      const page = await scrapeUrl(SITE)
+      expect(hosts).toEqual(['site.example.test'])
+      expect(page.content).toContain('Turns real work into proof.')
+    } finally {
+      if (before === undefined) delete process.env.MARKOS_KEEP_LOCAL
+      else process.env.MARKOS_KEEP_LOCAL = before
+    }
+  })
+})

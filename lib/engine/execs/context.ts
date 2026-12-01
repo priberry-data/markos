@@ -16,11 +16,13 @@ export type PortfolioProduct = Pick<ProductRow, 'id' | 'name' | 'url' | 'descrip
   intake_status: string
   night_enabled: boolean
   last_deep_night: string | null
+  /** When its marketing pass was last skipped at $0 billed: for the planner's order only (round 4). */
+  last_marketing_skip?: string | null
 }
 
 export async function portfolio(): Promise<PortfolioProduct[]> {
   const { data, error } = await db().from('products')
-    .select('id, name, url, description, repo_paths, parent_id, intake_status, night_enabled, last_deep_night')
+    .select('id, name, url, description, repo_paths, parent_id, intake_status, night_enabled, last_deep_night, last_marketing_skip')
     .eq('status', 'active').order('created_at')
   if (error) throw new Error(`Could not read products: ${error.message}`)
   return (data ?? []) as PortfolioProduct[]

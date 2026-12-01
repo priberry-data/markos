@@ -14,9 +14,12 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { configureAccounting, type CallContext, type CallRecord } from '@/lib/llm'
 import { aiLimiter, localLimiter } from '@/lib/llm/limiter'
 import { modelFor } from '@/lib/llm/models'
+import type { ModelRef } from '@/lib/llm/types'
 import { trackCall } from '@/lib/utils/jobs'
 import { nowMs } from '@/lib/utils/clock'
-import { priceUnknown } from './spend'
+import { billsPerCall, priceUnknown } from './spend'
+import * as pricing from '@/lib/llm/pricing'
+import { whereItRuns } from './local'
 
 export const MAX_ATTEMPTS = 3
 
@@ -45,8 +48,10 @@ export interface SpendLimits {
   maxAttempts?: number
   /** Epoch ms after which no new attempt may start. */
   deadlineAt?: number
+  /** Dollars billed per call (API keys only, never Claude Code's API-equivalent value; 4a-7, F3). */
+  capBilledUsd?: number
   /** What the founder reads when each cap is reached. */
-  messages?: Partial<Record<'dollars' | 'attempts' | 'minutes', string>>
+  messages?: Partial<Record<'dollars' | 'attempts' | 'minutes' | 'billed', string>>
 }
 
 export interface SpendScope extends SpendLimits {
@@ -54,11 +59,14 @@ export interface SpendScope extends SpendLimits {
   attempts: number
   /** Calls that answered with no price MarkOS can compute. */
   unknownCalls: number
+  /** Billed dollars recorded so far, and estimates held by billed calls still running (FINAL §5). */
+  billedUsd: number
+  reservedUsd: number
 }
 
 /** A new scope. `start` carries what was already spent before it opened (a night re-syncs it). */
 export function spendScope(limits: SpendLimits, start: Partial<Pick<SpendScope, 'spentUsd' | 'attempts' | 'unknownCalls'>> = {}): SpendScope {
-  return { ...limits, spentUsd: start.spentUsd ?? 0, attempts: start.attempts ?? 0, unknownCalls: start.unknownCalls ?? 0 }
+  return { ...limits, spentUsd: start.spentUsd ?? 0, attempts: start.attempts ?? 0, unknownCalls: start.unknownCalls ?? 0, billedUsd: 0, reservedUsd: 0 }
 }
 
 // On globalThis, for the same reason as the Pause check below: the night (which opens a
@@ -87,10 +95,91 @@ export function spendCapHit(s: SpendScope, at = nowMs()): CapReached | null {
   if (s.maxAttempts !== undefined && s.attempts >= s.maxAttempts) {
     return new CapReached('attempts', s.messages?.attempts ?? `${who} cap of ${s.maxAttempts} AI calls was reached.`, s.scope)
   }
+  // A $0 cap refuses billed calls one by one before they start (reserveBilled); it never stops the
+  // night, not even when billed spend shows up from outside it (a daytime ask on a paid seat while
+  // a Run now night runs: syncNight counts it), round 2 of review 4a.
+  if (s.capBilledUsd !== undefined && s.capBilledUsd > 0 && s.billedUsd >= s.capBilledUsd) {
+    return new CapReached('dollars', billedMessage(s), s.scope)
+  }
   if (s.deadlineAt !== undefined && at >= s.deadlineAt) {
     return new CapReached('minutes', s.messages?.minutes ?? `${who} time limit was reached.`, s.scope)
   }
   return null
+}
+
+function billedMessage(s: SpendScope): string {
+  return s.messages?.billed ?? `${s.scope === 'night' ? 'Tonight’s' : 'This step’s'} ${money(s.capBilledUsd ?? 0)} cap on billed AI was reached.`
+}
+
+// ---- reservations (FINAL §5, Slice 4a-7) --------------------------------------------------
+// Before a billed call starts, its estimate is held against every billed cap around it, so
+// calls in parallel (three at once, lib/llm/limiter.ts) can't overshoot the cap by more than
+// what's held. The hold is for every model the call can reach (a web search lent to another AI,
+// the shape half of research-then-shape), and it is kept until the call ends, retries, repairs
+// and the second half included. While a call runs, what it has already billed is counted and its
+// hold is still kept, so a call in parallel waits for room a little early, never late.
+
+/** The billed cap is $0: no billed call starts, and nothing else stops. */
+export const ZERO_BILLED = 'Billed AI is set to $0 a night in Settings, so this step didn’t use a paid AI key.'
+
+/** About what one call to this model costs: its price for 4,000 tokens each way. */
+export function estimateUsd(ref: ModelRef): number {
+  const { costUsd } = pricing
+  const usd = costUsd(ref, { inputTokens: 4000, outputTokens: 4000, groundedRequests: 0 })
+  return Number.isFinite(usd) && usd > 0 ? usd : 0
+}
+
+/** A model whose calls are billed per call (never Claude Code, whose cost is API-equivalent). */
+export function billedRef(ref: ModelRef): boolean {
+  return ref.provider !== 'claude-code' && whereItRuns(ref) === 'billed'
+}
+
+/** A scope around this code has billed AI at $0 a night (or a cap that can't be read). */
+export function billedOff(): boolean {
+  return currentSpendScopes().some(s => s.capBilledUsd !== undefined && !(Number.isFinite(s.capBilledUsd) && s.capBilledUsd > 0))
+}
+
+/** What a call holds: the billed models it can reach, and the estimate. */
+export interface BilledHold { refs: ModelRef[]; usd: number }
+
+/**
+ * The hold for a call, from the models each of its stages can reach (one stage for most calls;
+ * research-then-shape has a search stage and a shape stage). Each stage holds its dearest billed
+ * model; null when no stage can reach a billed key.
+ */
+export function billedHold(stages: ModelRef[][]): BilledHold | null {
+  const refs: ModelRef[] = []
+  let usd = 0
+  for (const stage of stages) {
+    const billed = stage.filter(billedRef)
+    if (!billed.length) continue
+    refs.push(...billed)
+    usd += Math.max(...billed.map(estimateUsd))
+  }
+  return refs.length ? { refs, usd } : null
+}
+
+interface Reservation { scopes: SpendScope[]; usd: number; released: boolean }
+
+/** Holds `usd` against every billed cap around this code, or throws when one has no room. */
+export function reserveBilled(usd: number): Reservation {
+  const held = currentSpendScopes().filter(s => s.capBilledUsd !== undefined)
+  for (const s of held) {
+    const cap = Number.isFinite(s.capBilledUsd) ? s.capBilledUsd! : 0
+    // $0: this call is refused, and only this call (the step fails; the night goes on).
+    if (cap <= 0) throw new CapReached('dollars', ZERO_BILLED, 'call')
+    if (s.billedUsd >= cap) throw new CapReached('dollars', billedMessage(s), s.scope)
+    // The first call always starts while there's room; later ones only if their estimate fits.
+    if (s.reservedUsd > 0 && s.billedUsd + s.reservedUsd + usd > cap) throw new CapReached('dollars', billedMessage(s), s.scope)
+  }
+  for (const s of held) s.reservedUsd += usd
+  return { scopes: held, usd, released: false }
+}
+
+export function releaseBilled(r: Reservation | null | undefined) {
+  if (!r || r.released) return
+  r.released = true
+  for (const s of r.scopes) s.reservedUsd = Math.max(0, s.reservedUsd - r.usd)
 }
 
 function firstSpendHit(): CapReached | null {
@@ -111,6 +200,8 @@ interface Scope {
   attempts: number; controller: AbortController; signal: AbortSignal
   queueMs: number; latencyMs: number; calls: number; costUsd: number; priced: boolean; purpose: string | null
   provider: string | null; model: string | null
+  /** The billed estimate this call holds until it ends (4a-7). */
+  reservation: Reservation | null
 }
 // On globalThis: the limiter wrapper (installed once) must see the store of whichever module
 // copy started the call.
@@ -200,12 +291,14 @@ async function recordAttempt(row: CallRecord) {
  */
 export function countAttempt(row?: Pick<CallRecord, 'provider' | 'model' | 'cost_usd' | 'status'>) {
   const unknown = row ? priceUnknown(row) : false
+  const billed = row ? billsPerCall(row) : false
+  const scope = scopes.getStore()
   for (const s of currentSpendScopes()) {
     s.attempts++
     if (unknown) s.unknownCalls++
     else if (row) s.spentUsd += Number(row.cost_usd ?? 0)
+    if (billed) s.billedUsd += Number(row!.cost_usd ?? 0)
   }
-  const scope = scopes.getStore()
   if (!scope || scope.controller.signal.aborted) return
   scope.attempts++
   if (scope.attempts >= MAX_ATTEMPTS) {
@@ -249,7 +342,7 @@ export function installCallCaps() {
 }
 
 /** The `call` event for one guarded call: never fails it. */
-async function recordCallEvent(ctx: CallContext, scope: Scope, outcome: string) {
+async function recordCallEvent(ctx: CallContext, scope: Scope, outcome: string, fault: string | null = null) {
   const item = itemScopes.getStore()
   const { recordEvent } = await import('./events')
   // Stamped from the seat run, so What happened finds the call by its ask and by its night.
@@ -266,8 +359,15 @@ async function recordCallEvent(ctx: CallContext, scope: Scope, outcome: string) 
       agent: ctx.agent, purpose: scope.purpose, provider: scope.provider, model: scope.model, outcome, tries: scope.calls,
       queue_ms: scope.queueMs, run_ms: Math.max(0, scope.latencyMs - scope.queueMs),
       cost_usd: Number(scope.costUsd.toFixed(6)), priced: scope.priced,
+      // Whose fault a call that didn't end ok was (Slice 4a-2, ./faults.ts).
+      ...(outcome !== 'ok' && fault ? { fault } : {}),
     },
   })
+}
+
+/** The time limit for one call to this model: its provider's own, x3, plus 15 s (Slice 4a-4). */
+export function deadlineForRef(ref: Pick<ModelRef, 'provider'>): number {
+  return (PROVIDER_TIMEOUT_MS[ref.provider] ?? 10 * 60_000) * 3 + 15_000
 }
 
 export function deadlineFor(ctx: CallContext): number {
@@ -281,13 +381,21 @@ export function deadlineFor(ctx: CallContext): number {
  * A budget on a call with no run (lib/llm enforces one only on a run) gets its own scope,
  * unless a task or report scope already holds it.
  */
-export async function guarded<T>(ctx: CallContext, fn: (ctx: CallContext) => Promise<T>, opts: { deadlineMs?: number } = {}): Promise<T> {
+export async function guarded<T>(ctx: CallContext, fn: (ctx: CallContext) => Promise<T>, opts: { deadlineMs?: number; model?: ModelRef; billed?: BilledHold | null } = {}): Promise<T> {
   installCallCaps()
+  // Every billed model the call can reach (./llm.ts works it out); a bare model is its only one.
+  const hold = opts.billed !== undefined ? opts.billed : opts.model ? billedHold([[opts.model]]) : null
   const outer = scopes.getStore()
   if (outer) {
     const hit = firstSpendHit()
     if (hit) throw hit
-    return fn({ ...inItem(ctx), signal: outer.signal })
+    // A nested call to another billed model holds its own estimate too, until it ends.
+    const nested = hold ? reserveBilled(hold.usd) : null
+    try {
+      return await fn({ ...inItem(ctx), signal: outer.signal })
+    } finally {
+      releaseBilled(nested)
+    }
   }
   if (ctx.budgetUsd !== undefined && !ctx.runId && !currentSpendScopes().some(s => s.scope === 'run')) {
     return withSpend(spendScope({ scope: 'run', capUsd: ctx.budgetUsd }), () => guarded(ctx, fn, opts))
@@ -297,24 +405,30 @@ export async function guarded<T>(ctx: CallContext, fn: (ctx: CallContext) => Pro
   if (await pauseCheck()) throw new CapReached('paused', PAUSED_MESSAGE)
   const hit = firstSpendHit()
   if (hit) throw hit
+  // A call that can reach a key that bills per call holds its estimate first (reservations, 4a-7).
+  const reservation = hold ? reserveBilled(hold.usd) : null
   const controller = new AbortController()
   // Pause stops this call even mid-flight (lib/company/controls.ts pause -> stopAllCalls).
   const untrack = trackCall(() => { if (!controller.signal.aborted) controller.abort(new CapReached('paused', PAUSED_MESSAGE)) })
   const timer = setTimeout(() => controller.abort(new CapReached('minutes', 'This took longer than its time limit, so it was stopped.')), opts.deadlineMs ?? deadlineFor(ctx))
   const signal = ctx.signal ? AbortSignal.any([ctx.signal, controller.signal]) : controller.signal
-  const scope: Scope = { attempts: 0, controller, signal, queueMs: 0, latencyMs: 0, calls: 0, costUsd: 0, priced: true, purpose: null, provider: null, model: null }
+  const scope: Scope = { attempts: 0, controller, signal, queueMs: 0, latencyMs: 0, calls: 0, costUsd: 0, priced: true, purpose: null, provider: null, model: null, reservation }
   let outcome = 'ok'
+  let fault: string | null = null
   try {
     return await scopes.run(scope, () => fn({ ...ctx, signal }))
   } catch (err) {
     // The founder's Stop (the parent signal) keeps its own error; a cap says which cap.
     const capped = !ctx.signal?.aborted && controller.signal.aborted && controller.signal.reason instanceof CapReached
     outcome = ctx.signal?.aborted ? 'stopped' : capped ? `cap:${(controller.signal.reason as CapReached).cap}` : 'error'
+    const { faultOf } = await import('./faults')
+    fault = ctx.signal?.aborted ? 'stopped' : faultOf(capped ? controller.signal.reason : err)
     if (capped) throw controller.signal.reason
     throw err
   } finally {
+    releaseBilled(reservation)
     clearTimeout(timer)
     untrack()
-    await recordCallEvent(ctx, scope, outcome).catch(() => {})
+    await recordCallEvent(ctx, scope, outcome, fault).catch(() => {})
   }
 }

@@ -117,6 +117,15 @@ export interface BriefOptions {
  * The brief every agent receives. Deterministic: the same brain always renders
  * to the same text, so it can be reused (and cached by providers) across calls.
  */
+/**
+ * The dossier's fields a web-search prompt may use (review 4a, S4): none when the dossier was made
+ * without a web search (unconfirmed), because then it was written from your repo and site text,
+ * and file text never reaches a web call.
+ */
+export function webSafeResearch(brain: Pick<Brain, 'research'>): Research | null {
+  return brain.research && !brain.research.unconfirmed ? brain.research : null
+}
+
 export function renderBrief(brain: Brain, opts: BriefOptions = { research: true, strategy: true }): string {
   const p = brain.product
   const parts: string[] = []

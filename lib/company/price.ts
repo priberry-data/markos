@@ -5,14 +5,14 @@
 // events, the calls, the dollars and the minutes of AI time come from those events (one per
 // guarded call, tries included; AI time leaves out the wait for a turn). The words: ./price-text.ts.
 import { db } from '@/lib/db'
-import { searchModelFor } from '@/lib/llm'
-import { compatConnection, ollamaUrl } from '@/lib/llm/connection'
 import { modelFor } from '@/lib/llm/models'
-import { isLocalUrl } from '@/lib/llm/presets'
 import type { ModelRef } from '@/lib/llm/types'
 import { seatRuns } from '@/lib/engine/runs'
 import { nowMs } from '@/lib/utils/clock'
 import { activeSeats } from './seats'
+import { onThisComputer } from './local'
+// Keep everything on this computer turns searches off, so its label never counts a search AI.
+import { searchModelFor } from './llm'
 import { priceUnknown } from './spend'
 import { MEASURE_AFTER, TYPICAL, middleHalf, type AskPrice } from './price-text'
 
@@ -21,14 +21,6 @@ export { priceText, type AskPrice } from './price-text'
 /** The latest finished asks it reads, from the last 30 days. */
 const SAMPLE = 50
 const WINDOW_DAYS = 30
-
-/** On this computer: Ollama or an OpenAI-compatible server on a loopback host, never one elsewhere. */
-function onThisComputer(ref: ModelRef): boolean {
-  if (ref.provider === 'ollama') return isLocalUrl(ollamaUrl())
-  if (ref.provider !== 'openai-compat') return false
-  const c = compatConnection()
-  return !!c && isLocalUrl(c.baseUrl)
-}
 
 /** Who pays, from the models every active seat runs on and searches with. */
 export function labelFor(refs: ModelRef[]): 'plan' | 'local' | null {

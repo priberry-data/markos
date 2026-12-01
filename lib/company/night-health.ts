@@ -5,6 +5,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { supportDir } from '@/lib/utils/app-dirs'
+import { aiCause, type FaultEntry } from './ai-health'
 
 export interface NightRow {
   id: string
@@ -13,6 +14,8 @@ export interface NightRow {
   finished_at?: string | null
   error_message?: string | null
   paused_reason?: string | null
+  /** The night's log: a step the AI provider failed carries its cause (Slice 4a-2). */
+  log?: FaultEntry[] | null
 }
 
 /** night-schedule.json in the support folder, written when the night is scheduled at install. */
@@ -112,7 +115,9 @@ function verdict(n: NightRow, slot: number, hour: number, tz: string): NightHeal
     return { status: 'failed', key: n.id, nightId: n.id, reason, message: `Last night's shift: Couldn't do it. ${reason}` }
   }
   if (n.status === 'partial' || n.status === 'cancelled') {
-    const reason = n.status === 'cancelled' ? 'It was stopped before it finished.' : (n.paused_reason || n.error_message || 'Some of it didn’t finish.')
+    // One banner: when the AI was the cause, it says so, and never names a seat.
+    const cause = aiCause(n.log)
+    const reason = n.status === 'cancelled' ? 'It was stopped before it finished.' : (n.paused_reason || (cause ? `Your AI: ${cause}.` : null) || n.error_message || 'Some of it didn’t finish.')
     return { status: 'partial', key: n.id, nightId: n.id, reason, message: `Last night's shift did part of its work. ${reason}` }
   }
   const lateAfter = Math.max(1, STOP_HOUR - hour) * 3600_000

@@ -6,6 +6,7 @@ import { compatConnection } from '@/lib/llm/connection'
 import type { ModelRef } from '@/lib/llm/types'
 import { isNearbyUrl } from '@/lib/llm/presets'
 import { hasPrice } from '@/lib/llm/pricing'
+import { whereItRuns } from './local'
 import type { SpendSummary } from './spend-label'
 
 export { spendLabel, type SpendSummary } from './spend-label'
@@ -39,17 +40,21 @@ function compatIsOpenRouter(): boolean {
   }
 }
 
-/** An AI on this computer or the local network: limited by minutes, not dollars. */
-export function isLocalModel(ref: Pick<ModelRef, 'provider'> | null): boolean {
+/** An AI on this computer or the local network: limited by minutes, not dollars (lib/company/local.ts). */
+export function isLocalModel(ref: (Pick<ModelRef, 'provider'> & { model?: string | null }) | null): boolean {
   if (!ref) return false
-  return ref.provider === 'ollama' || (ref.provider === 'openai-compat' && compatIsNearby())
+  const where = whereItRuns(ref)
+  return where === 'here' || where === 'network'
 }
 
 /** Whether MarkOS can't price this model (and so can't hold it to a dollar cap). */
 export function modelPriceUnknown(ref: Pick<ModelRef, 'provider' | 'model'> | null): boolean {
   if (!ref) return false // the default is Claude Code, which reports its own cost
-  // Claude Code reports its own (API-equivalent) cost; Ollama runs on this computer.
-  if (ref.provider === 'claude-code' || ref.provider === 'ollama') return false
+  // Claude Code reports its own (API-equivalent) cost.
+  if (ref.provider === 'claude-code') return false
+  // Ollama on this computer or the local network costs nothing; a remote Ollama, or one of
+  // Ollama's cloud models, may bill somewhere MarkOS can't see.
+  if (ref.provider === 'ollama') return !isLocalModel(ref)
   if (ref.provider === 'openai-compat' && compatIsNearby()) return false
   // OpenRouter tells MarkOS each call's cost, so the dollar cap counts it.
   if (ref.provider === 'openai-compat' && compatIsOpenRouter()) return false
@@ -65,6 +70,34 @@ export function priceUnknown(row: PricedRow): boolean {
   if (Number(row.cost_usd ?? 0) > 0) return false
   if (row.provider === 'openai-compat' && compatIsOpenRouter()) return !hasPrice(row.model)
   return modelPriceUnknown({ provider: row.provider as ModelRef['provider'], model: row.model })
+}
+
+/**
+ * A row (or a model) on an AI key that bills per call (Slice 4a-7, F3): the Anthropic API, Gemini,
+ * and an OpenAI-compatible server that is neither on this computer nor on the local network
+ * (OpenRouter included). Never Claude Code: its cost is an API-equivalent value, not a bill.
+ */
+export function billsPerCall(row: { provider: string; model?: string | null }): boolean {
+  if (row.provider === 'claude-code') return false
+  return whereItRuns({ provider: row.provider as ModelRef['provider'], model: row.model ?? null }) === 'billed'
+}
+
+/** The billed cap when Settings has none (Decision 4). */
+export const DEFAULT_BILLED_USD = 5
+
+/**
+ * The night's billed cap from Settings. Blank (null, or an empty field) is the $5 default, never
+ * $0. A value that can't be read (not a number, below 0, over 500) is $0, so nothing is billed.
+ */
+export function billedCapFrom(raw: unknown): number {
+  if (raw === null || raw === undefined || (typeof raw === 'string' && raw.trim() === '')) return DEFAULT_BILLED_USD
+  const n = Number(raw)
+  return Number.isFinite(n) && n >= 0 && n <= 500 ? n : 0
+}
+
+/** Dollars billed per call, from llm_calls rows. */
+export function billedUsd(rows: PricedRow[] | null | undefined): number {
+  return (rows ?? []).reduce((n, r) => n + (billsPerCall(r) ? Number(r.cost_usd ?? 0) : 0), 0)
 }
 
 /** Dollars of the priced calls, and how many calls had no known price. */

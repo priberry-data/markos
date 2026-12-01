@@ -294,3 +294,18 @@ describe('the night shift', () => {
     }
   })
 })
+
+describe('Slice 4a-1: a remote or cloud Ollama has no known price', () => {
+  it('counts as price unknown, so a $0 call is never shown as free', () => {
+    const before = process.env.OLLAMA_HOST
+    process.env.OLLAMA_HOST = 'http://127.0.0.1:11434'
+    expect(modelPriceUnknown({ provider: 'ollama', model: 'qwen3:8b' })).toBe(false)
+    expect(modelPriceUnknown({ provider: 'ollama', model: 'gpt-oss:120b-cloud' })).toBe(true)
+    process.env.OLLAMA_HOST = 'http://models.example.com:11434'
+    expect(modelPriceUnknown({ provider: 'ollama', model: 'qwen3:8b' })).toBe(true)
+    process.env.OLLAMA_HOST = 'http://192.168.1.20:11434'
+    expect(modelPriceUnknown({ provider: 'ollama', model: 'qwen3:8b' })).toBe(false)
+    if (before === undefined) delete process.env.OLLAMA_HOST
+    else process.env.OLLAMA_HOST = before
+  })
+})

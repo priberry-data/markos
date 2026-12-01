@@ -77,14 +77,37 @@ const run = (cmd, args, opts = {}) => {
 }
 // npm, started through the Node running this script: on Windows `npm` is a .cmd file, which
 // Node won't start without a shell.
-const npm = (args, opts) => {
+const npmCommand = (args, opts = {}) => {
   const nodeDir = path.dirname(process.execPath)
   const cli = [
     process.env.npm_execpath,
     path.join(nodeDir, 'node_modules', 'npm', 'bin', 'npm-cli.js'),
     path.join(nodeDir, '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'),
   ].find((f) => f && f.endsWith('.js') && fs.existsSync(f))
-  return cli ? run(process.execPath, [cli, ...args], opts) : run('npm', args, { ...opts, shell: IS_WIN })
+  return cli ? [process.execPath, [cli, ...args], opts] : ['npm', args, { ...opts, shell: IS_WIN }]
+}
+
+/**
+ * Three tries, waiting 5 then 10 seconds between them, so one network blip never fails an install
+ * (round 3 of review 4a: a CI install failed on one bad answer from GitHub's download servers).
+ * `attempt` throws to try again; an error with `final: true` (a checksum that doesn't match the
+ * published one twice) is not retried further.
+ */
+async function withRetries(what, attempt) {
+  let last
+  for (let i = 1; i <= 3; i++) {
+    try {
+      return await attempt(i)
+    } catch (err) {
+      last = err
+      if (err && err.final) break
+      if (i < 3) {
+        console.log(`${what} didn’t work (${err.message}); trying again in ${i * 5} seconds…`)
+        await new Promise((r) => setTimeout(r, i * 5000))
+      }
+    }
+  }
+  die(`${what} failed: ${last ? last.message : 'no answer'}${last && last.final ? '' : ' (tried 3 times)'}`)
 }
 // The Linux package ships its library links as a list (npm can't pack symlinks) and recreates
 // them in a postinstall script, which we don't run (--ignore-scripts). Do the same here.
@@ -135,15 +158,28 @@ async function install() {
   if (!fs.existsSync(bin('postgres'))) {
     console.log('Downloading Postgres 17 (once)…')
     if (!fs.existsSync(path.join(RUNTIME, 'package.json'))) fs.writeFileSync(path.join(RUNTIME, 'package.json'), '{"private":true}\n')
-    npm(['install', '--prefix', RUNTIME, '--ignore-scripts', '--no-audit', '--no-fund', `--os=${process.platform}`, `--cpu=${ARCH}`, `${PG.pkg}@${PG.version}`], { stdio: ['ignore', 'ignore', 'pipe'] })
+    await withRetries('The Postgres download', () => {
+      const [cmd, args, opts] = npmCommand(['install', '--prefix', RUNTIME, '--ignore-scripts', '--no-audit', '--no-fund', `--os=${process.platform}`, `--cpu=${ARCH}`, `${PG.pkg}@${PG.version}`], { stdio: ['ignore', 'ignore', 'pipe'] })
+      const r = spawnSync(cmd, args, { encoding: 'utf8', ...opts })
+      if (r.status !== 0) throw new Error(`npm said: ${(r.stderr || r.error?.message || '').trim().slice(0, 300) || `exit ${r.status}`}`)
+    })
   }
   linkLibraries()
   if (!fs.existsSync(POSTGREST)) {
     console.log(`Downloading PostgREST ${REST_VERSION}…`)
-    const res = await fetch(`https://github.com/PostgREST/postgrest/releases/download/${REST_VERSION}/${REST.file}`)
-    if (!res.ok) die(`PostgREST download failed (${res.status}).`)
-    const buf = Buffer.from(await res.arrayBuffer())
-    if (crypto.createHash('sha256').update(buf).digest('hex') !== REST.sha256) die('PostgREST download did not match its published checksum. Nothing was installed.')
+    // `res.status` is the HTTP status the download server sent (a CI run once got 618, which isn't a
+    // standard HTTP status: a passing fault on the download servers, so it is tried again).
+    let mismatches = 0
+    const buf = await withRetries('The PostgREST download', async () => {
+      const res = await fetch(`https://github.com/PostgREST/postgrest/releases/download/${REST_VERSION}/${REST.file}`, { signal: AbortSignal.timeout(180_000) })
+      if (!res.ok) throw new Error(`the server answered ${res.status}`)
+      const got = Buffer.from(await res.arrayBuffer())
+      if (crypto.createHash('sha256').update(got).digest('hex') !== REST.sha256) {
+        // A cut-off download is tried again once; twice wrong is never installed.
+        throw Object.assign(new Error('it did not match its published checksum. Nothing was installed.'), { final: ++mismatches >= 2 })
+      }
+      return got
+    })
     const tar = path.join(RUNTIME, REST.file)
     fs.writeFileSync(tar, buf)
     mkdir(path.join(RUNTIME, 'bin'))

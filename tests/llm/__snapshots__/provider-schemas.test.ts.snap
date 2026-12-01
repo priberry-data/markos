@@ -1,0 +1,3181 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`every schema sent to an AI > AdsSchema: no oneOf, no $ref, nullable with an explicit null, unchanged 1`] = `
+{
+  "additionalProperties": false,
+  "properties": {
+    "campaigns": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "ads": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "cta": {
+                  "type": "string",
+                },
+                "headline": {
+                  "type": "string",
+                },
+                "primary_text": {
+                  "type": "string",
+                },
+              },
+              "required": [
+                "headline",
+                "primary_text",
+                "cta",
+              ],
+              "type": "object",
+            },
+            "type": "array",
+          },
+          "audience": {
+            "type": "string",
+          },
+          "monthly_budget": {
+            "type": "number",
+          },
+          "objective": {
+            "type": "string",
+          },
+          "platform": {
+            "type": "string",
+          },
+          "success_metric": {
+            "type": "string",
+          },
+        },
+        "required": [
+          "platform",
+          "objective",
+          "monthly_budget",
+          "audience",
+          "ads",
+          "success_metric",
+        ],
+        "type": "object",
+      },
+      "type": "array",
+    },
+    "currency": {
+      "description": "ISO code, e.g. INR, USD",
+      "type": "string",
+    },
+    "monthly_budget": {
+      "type": "number",
+    },
+    "notes": {
+      "type": "string",
+    },
+  },
+  "required": [
+    "currency",
+    "monthly_budget",
+    "campaigns",
+    "notes",
+  ],
+  "type": "object",
+}
+`;
+
+exports[`every schema sent to an AI > ContentPlatformSchema: no oneOf, no $ref, nullable with an explicit null, unchanged 1`] = `
+{
+  "additionalProperties": false,
+  "properties": {
+    "cadence": {
+      "description": "How often to post here and why",
+      "type": "string",
+    },
+    "pieces": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "body": {
+            "description": "The complete, ready-to-post text",
+            "type": "string",
+          },
+          "cta": {
+            "type": "string",
+          },
+          "day": {
+            "description": "Day of the 30-day calendar, 1–30",
+            "type": "integer",
+          },
+          "format": {
+            "description": "e.g. text post, thread, carousel, article, newsletter",
+            "type": "string",
+          },
+          "goal": {
+            "description": "What this piece is for, tied to the strategy",
+            "type": "string",
+          },
+          "hashtags": {
+            "items": {
+              "type": "string",
+            },
+            "type": "array",
+          },
+          "hook": {
+            "description": "The opening line",
+            "type": "string",
+          },
+          "time": {
+            "description": "Suggested local posting time, HH:MM 24h",
+            "type": "string",
+          },
+          "title": {
+            "type": "string",
+          },
+          "visual_idea": {
+            "type": [
+              "string",
+              "null",
+            ],
+          },
+        },
+        "required": [
+          "day",
+          "time",
+          "format",
+          "title",
+          "hook",
+          "body",
+          "hashtags",
+          "cta",
+          "goal",
+          "visual_idea",
+        ],
+        "type": "object",
+      },
+      "type": "array",
+    },
+    "platform": {
+      "enum": [
+        "linkedin",
+        "twitter",
+        "instagram",
+        "reddit",
+        "blog",
+        "email",
+      ],
+      "type": "string",
+    },
+  },
+  "required": [
+    "platform",
+    "cadence",
+    "pieces",
+  ],
+  "type": "object",
+}
+`;
+
+exports[`every schema sent to an AI > CreativeSchema: no oneOf, no $ref, nullable with an explicit null, unchanged 1`] = `
+{
+  "additionalProperties": false,
+  "properties": {
+    "image_prompts": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "aspect_ratio": {
+            "enum": [
+              "1:1",
+              "4:5",
+              "16:9",
+              "9:16",
+            ],
+            "type": "string",
+          },
+          "for_content": {
+            "description": "Title of the content piece this image is for, if any",
+            "type": [
+              "string",
+              "null",
+            ],
+          },
+          "platform": {
+            "type": "string",
+          },
+          "prompt": {
+            "type": "string",
+          },
+        },
+        "required": [
+          "for_content",
+          "platform",
+          "prompt",
+          "aspect_ratio",
+        ],
+        "type": "object",
+      },
+      "type": "array",
+    },
+    "image_style": {
+      "type": "string",
+    },
+    "palette": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "hex": {
+            "type": "string",
+          },
+          "name": {
+            "type": "string",
+          },
+          "use": {
+            "type": "string",
+          },
+        },
+        "required": [
+          "name",
+          "hex",
+          "use",
+        ],
+        "type": "object",
+      },
+      "type": "array",
+    },
+    "typography": {
+      "type": "string",
+    },
+  },
+  "required": [
+    "palette",
+    "typography",
+    "image_style",
+    "image_prompts",
+  ],
+  "type": "object",
+}
+`;
+
+exports[`every schema sent to an AI > CustomerDraftSchema: no oneOf, no $ref, nullable with an explicit null, unchanged 1`] = `
+{
+  "additionalProperties": false,
+  "properties": {
+    "drafts": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "body": {
+            "description": "Short, personal, one ask. No placeholders.",
+            "type": "string",
+          },
+          "customer_id": {
+            "type": "string",
+          },
+          "purpose": {
+            "description": "e.g. interview invite, check-in, win-back, thank-you",
+            "type": "string",
+          },
+          "subject": {
+            "type": "string",
+          },
+        },
+        "required": [
+          "customer_id",
+          "purpose",
+          "subject",
+          "body",
+        ],
+        "type": "object",
+      },
+      "type": "array",
+    },
+  },
+  "required": [
+    "drafts",
+  ],
+  "type": "object",
+}
+`;
+
+exports[`every schema sent to an AI > CustomerSynthesisSchema: no oneOf, no $ref, nullable with an explicit null, unchanged 1`] = `
+{
+  "additionalProperties": false,
+  "properties": {
+    "bugs": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "evidence": {
+            "type": "string",
+          },
+          "severity": {
+            "enum": [
+              "low",
+              "medium",
+              "high",
+              "critical",
+            ],
+            "type": "string",
+          },
+          "title": {
+            "type": "string",
+          },
+        },
+        "required": [
+          "title",
+          "severity",
+          "evidence",
+        ],
+        "type": "object",
+      },
+      "type": "array",
+    },
+    "feature_requests": {
+      "items": {
+        "type": "string",
+      },
+      "type": "array",
+    },
+    "follow_up": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "body": {
+              "type": "string",
+            },
+            "subject": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "subject",
+            "body",
+          ],
+          "type": "object",
+        },
+        {
+          "type": "null",
+        },
+      ],
+      "description": "A reply or follow-up to send, if one is due. No placeholders.",
+    },
+    "for_marketing": {
+      "description": "Words and stories marketing could use, with permission",
+      "items": {
+        "type": "string",
+      },
+      "type": "array",
+    },
+    "pains": {
+      "items": {
+        "type": "string",
+      },
+      "type": "array",
+    },
+    "quotes": {
+      "description": "Exact sentences from the notes, copied verbatim — never paraphrased",
+      "items": {
+        "type": "string",
+      },
+      "type": "array",
+    },
+    "summary": {
+      "type": "string",
+    },
+  },
+  "required": [
+    "summary",
+    "quotes",
+    "pains",
+    "feature_requests",
+    "bugs",
+    "for_marketing",
+    "follow_up",
+  ],
+  "type": "object",
+}
+`;
+
+exports[`every schema sent to an AI > DataFindingsSchema: no oneOf, no $ref, nullable with an explicit null, unchanged 1`] = `
+{
+  "additionalProperties": false,
+  "properties": {
+    "answer": {
+      "description": "The answer in one or two sentences, numbers first",
+      "type": "string",
+    },
+    "caveats": {
+      "items": {
+        "type": "string",
+      },
+      "type": "array",
+    },
+    "data_quality": {
+      "description": "Problems in the data itself: nulls, duplicates, test rows, odd values. Empty if none.",
+      "items": {
+        "type": "string",
+      },
+      "type": "array",
+    },
+    "findings": {
+      "description": "What the data shows, at most 5, each with its number",
+      "items": {
+        "type": "string",
+      },
+      "type": "array",
+    },
+    "metrics": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "basis": {
+            "description": "The purpose of the query it came from",
+            "type": "string",
+          },
+          "name": {
+            "description": "e.g. "new sign-ups this week"",
+            "type": "string",
+          },
+          "unit": {
+            "type": [
+              "string",
+              "null",
+            ],
+          },
+          "value": {
+            "description": "ONLY a number that appears in the QUERY RESULTS; null otherwise",
+            "type": [
+              "number",
+              "null",
+            ],
+          },
+        },
+        "required": [
+          "name",
+          "value",
+          "unit",
+          "basis",
+        ],
+        "type": "object",
+      },
+      "type": "array",
+    },
+  },
+  "required": [
+    "answer",
+    "metrics",
+    "findings",
+    "data_quality",
+    "caveats",
+  ],
+  "type": "object",
+}
+`;
+
+exports[`every schema sent to an AI > DataPlanSchema: no oneOf, no $ref, nullable with an explicit null, unchanged 1`] = `
+{
+  "additionalProperties": false,
+  "properties": {
+    "queries": {
+      "description": "At most 6 queries",
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "purpose": {
+            "description": "What this query measures, in a few words",
+            "type": "string",
+          },
+          "sql": {
+            "description": "One read-only PostgreSQL SELECT (or WITH … SELECT). Only tables and columns from SCHEMA.",
+            "type": "string",
+          },
+        },
+        "required": [
+          "purpose",
+          "sql",
+        ],
+        "type": "object",
+      },
+      "type": "array",
+    },
+  },
+  "required": [
+    "queries",
+  ],
+  "type": "object",
+}
+`;
+
+exports[`every schema sent to an AI > DistributionSchema: no oneOf, no $ref, nullable with an explicit null, unchanged 1`] = `
+{
+  "additionalProperties": false,
+  "properties": {
+    "community_posts": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "body": {
+            "type": "string",
+          },
+          "community": {
+            "type": "string",
+          },
+          "rules_to_respect": {
+            "type": "string",
+          },
+          "title": {
+            "type": "string",
+          },
+        },
+        "required": [
+          "community",
+          "title",
+          "body",
+          "rules_to_respect",
+        ],
+        "type": "object",
+      },
+      "type": "array",
+    },
+    "targets": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "approach": {
+            "description": "How to engage without spamming",
+            "type": "string",
+          },
+          "audience_size": {
+            "description": "ONLY if a source states it; else null",
+            "type": [
+              "string",
+              "null",
+            ],
+          },
+          "contact": {
+            "description": "A public email or contact page ONLY if it appears in a source; else null. Never guess.",
+            "type": [
+              "string",
+              "null",
+            ],
+          },
+          "draft_message": {
+            "description": "Ready to send. No placeholders like [Name].",
+            "type": "string",
+          },
+          "draft_subject": {
+            "type": [
+              "string",
+              "null",
+            ],
+          },
+          "name": {
+            "type": "string",
+          },
+          "platform": {
+            "type": "string",
+          },
+          "source": {
+            "anyOf": [
+              {
+                "description": "A full https:// URL",
+                "type": "string",
+              },
+              {
+                "type": "null",
+              },
+            ],
+            "description": "URL of the source this came from, copied exactly from the SOURCES list; null if not from a source",
+          },
+          "type": {
+            "enum": [
+              "community",
+              "creator",
+              "publication",
+              "podcast",
+              "newsletter",
+              "partner",
+            ],
+            "type": "string",
+          },
+          "url": {
+            "anyOf": [
+              {
+                "description": "A full https:// URL",
+                "type": "string",
+              },
+              {
+                "type": "null",
+              },
+            ],
+          },
+          "why_fit": {
+            "type": "string",
+          },
+        },
+        "required": [
+          "type",
+          "name",
+          "platform",
+          "url",
+          "audience_size",
+          "why_fit",
+          "contact",
+          "source",
+          "approach",
+          "draft_subject",
+          "draft_message",
+        ],
+        "type": "object",
+      },
+      "type": "array",
+    },
+  },
+  "required": [
+    "targets",
+    "community_posts",
+  ],
+  "type": "object",
+}
+`;
+
+exports[`every schema sent to an AI > ExecReportSchema: no oneOf, no $ref, nullable with an explicit null, unchanged 1`] = `
+{
+  "additionalProperties": false,
+  "properties": {
+    "decisions_needed": {
+      "description": "Only decisions the founder must make. Empty if none.",
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "options": {
+            "items": {
+              "type": "string",
+            },
+            "type": "array",
+          },
+          "question": {
+            "type": "string",
+          },
+          "recommendation": {
+            "type": "string",
+          },
+          "why": {
+            "type": "string",
+          },
+        },
+        "required": [
+          "question",
+          "options",
+          "recommendation",
+          "why",
+        ],
+        "type": "object",
+      },
+      "type": "array",
+    },
+    "done": {
+      "description": "What was done or found since the last report",
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "what": {
+            "type": "string",
+          },
+        },
+        "required": [
+          "what",
+        ],
+        "type": "object",
+      },
+      "type": "array",
+    },
+    "handoffs": {
+      "description": "Work another exec should pick up because of what you found. Empty if none.",
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "task": {
+            "description": "One concrete piece of work, written as an instruction",
+            "type": "string",
+          },
+          "to": {
+            "enum": [
+              "cmo",
+              "cfo",
+              "cpo",
+              "cto",
+              "sales",
+              "qa",
+              "cx",
+              "data",
+              "platform",
+            ],
+            "type": "string",
+          },
+          "why": {
+            "type": "string",
+          },
+        },
+        "required": [
+          "to",
+          "task",
+          "why",
+        ],
+        "type": "object",
+      },
+      "type": "array",
+    },
+    "headline": {
+      "description": "One sentence: the single most important thing from this exec today",
+      "type": "string",
+    },
+    "insights": {
+      "description": "Your analysis of ANALYTICS and FACTS: what changed, what is stuck, and why. At most 4.",
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "evidence": {
+            "description": "The exact numbers from ANALYTICS/FACTS, or the file, that show it",
+            "type": "string",
+          },
+          "finding": {
+            "description": "What the numbers or files show — a pattern, a change, a gap",
+            "type": "string",
+          },
+        },
+        "required": [
+          "finding",
+          "evidence",
+        ],
+        "type": "object",
+      },
+      "type": "array",
+    },
+    "issues": {
+      "description": "Bugs and quality problems found. Mostly for QA and the Customer team; empty otherwise.",
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "area": {
+            "type": [
+              "string",
+              "null",
+            ],
+          },
+          "evidence": {
+            "description": "What shows it: the failing check, the file, or what the customer said",
+            "type": "string",
+          },
+          "severity": {
+            "enum": [
+              "low",
+              "medium",
+              "high",
+              "critical",
+            ],
+            "type": "string",
+          },
+          "title": {
+            "description": "A short, specific bug or quality problem",
+            "type": "string",
+          },
+        },
+        "required": [
+          "title",
+          "severity",
+          "evidence",
+          "area",
+        ],
+        "type": "object",
+      },
+      "type": "array",
+    },
+    "metrics": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "basis": {
+            "description": "Where the value came from",
+            "type": [
+              "string",
+              "null",
+            ],
+          },
+          "name": {
+            "type": "string",
+          },
+          "value": {
+            "description": "ONLY a number from FACTS or a source. null if unknown — never estimate.",
+            "type": [
+              "string",
+              "null",
+            ],
+          },
+        },
+        "required": [
+          "name",
+          "value",
+          "basis",
+        ],
+        "type": "object",
+      },
+      "type": "array",
+    },
+    "moves": {
+      "description": "What the company should do next in your area, best first. At most 3. Draw on your skill’s plays.",
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "confidence": {
+            "enum": [
+              "low",
+              "medium",
+              "high",
+            ],
+            "type": "string",
+          },
+          "effort": {
+            "enum": [
+              "small",
+              "medium",
+              "large",
+            ],
+            "type": "string",
+          },
+          "expected_impact": {
+            "description": "What should change, and how we will see it",
+            "type": "string",
+          },
+          "mode": {
+            "description": "doing_it = internal work you will do now (research, drafts, analysis, plans); needs_your_ok = anything public, costly or hard to undo; needs_your_input = blocked on something only the founder knows",
+            "enum": [
+              "doing_it",
+              "needs_your_ok",
+              "needs_your_input",
+            ],
+            "type": "string",
+          },
+          "move": {
+            "description": "What we should do next, concretely",
+            "type": "string",
+          },
+          "task": {
+            "description": "For doing_it: the exact instruction you will carry out. Else null.",
+            "type": [
+              "string",
+              "null",
+            ],
+          },
+          "why_now": {
+            "description": "The insight or number that makes this the right move now",
+            "type": "string",
+          },
+        },
+        "required": [
+          "move",
+          "why_now",
+          "expected_impact",
+          "confidence",
+          "effort",
+          "mode",
+          "task",
+        ],
+        "type": "object",
+      },
+      "type": "array",
+    },
+    "next_24h": {
+      "description": "What this exec will do next",
+      "items": {
+        "type": "string",
+      },
+      "type": "array",
+    },
+    "numbers_needed": {
+      "description": "Numbers only the founder has that would change your conclusions, e.g. "paid users this month". Never guess them.",
+      "items": {
+        "type": "string",
+      },
+      "type": "array",
+    },
+    "risks": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "risk": {
+            "type": "string",
+          },
+          "severity": {
+            "enum": [
+              "low",
+              "medium",
+              "high",
+            ],
+            "type": "string",
+          },
+          "source": {
+            "description": "A URL from SOURCES, or a file path you read; null if neither",
+            "type": [
+              "string",
+              "null",
+            ],
+          },
+        },
+        "required": [
+          "risk",
+          "severity",
+          "source",
+        ],
+        "type": "object",
+      },
+      "type": "array",
+    },
+  },
+  "required": [
+    "headline",
+    "done",
+    "decisions_needed",
+    "risks",
+    "metrics",
+    "numbers_needed",
+    "insights",
+    "moves",
+    "handoffs",
+    "issues",
+    "next_24h",
+  ],
+  "type": "object",
+}
+`;
+
+exports[`every schema sent to an AI > ExecReportSmallSchema: no oneOf, no $ref, nullable with an explicit null, unchanged 1`] = `
+{
+  "additionalProperties": false,
+  "properties": {
+    "findings": {
+      "description": "At most 5 short findings, each from FACTS",
+      "items": {
+        "type": "string",
+      },
+      "type": "array",
+    },
+    "headline": {
+      "description": "One sentence: the single most important thing from this exec today",
+      "type": "string",
+    },
+    "summary": {
+      "description": "Two or three sentences on what was done or found",
+      "type": "string",
+    },
+  },
+  "required": [
+    "headline",
+    "summary",
+    "findings",
+  ],
+  "type": "object",
+}
+`;
+
+exports[`every schema sent to an AI > GoalsDraftSchema: no oneOf, no $ref, nullable with an explicit null, unchanged 1`] = `
+{
+  "additionalProperties": false,
+  "properties": {
+    "company": {
+      "additionalProperties": false,
+      "description": "The one goal for the whole company this quarter",
+      "properties": {
+        "due": {
+          "description": "YYYY-MM-DD",
+          "type": [
+            "string",
+            "null",
+          ],
+        },
+        "metric": {
+          "description": "What is counted, e.g. "design partners signed"",
+          "type": "string",
+        },
+        "owner": {
+          "description": "The exec accountable for it",
+          "enum": [
+            "cmo",
+            "cfo",
+            "cpo",
+            "cto",
+            "sales",
+            "qa",
+            "cx",
+            "data",
+            "platform",
+          ],
+          "type": "string",
+        },
+        "target": {
+          "type": [
+            "number",
+            "null",
+          ],
+        },
+        "title": {
+          "description": "The outcome, in a few words, e.g. "Sign 10 design partners"",
+          "type": "string",
+        },
+        "unit": {
+          "type": [
+            "string",
+            "null",
+          ],
+        },
+        "why": {
+          "description": "Why this, now — from the docs or the numbers",
+          "type": "string",
+        },
+      },
+      "required": [
+        "title",
+        "metric",
+        "target",
+        "unit",
+        "due",
+        "owner",
+        "why",
+      ],
+      "type": "object",
+    },
+    "products": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "goals": {
+            "description": "At most two, the most important first",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "due": {
+                  "description": "YYYY-MM-DD",
+                  "type": [
+                    "string",
+                    "null",
+                  ],
+                },
+                "metric": {
+                  "description": "What is counted, e.g. "design partners signed"",
+                  "type": "string",
+                },
+                "owner": {
+                  "description": "The exec accountable for it",
+                  "enum": [
+                    "cmo",
+                    "cfo",
+                    "cpo",
+                    "cto",
+                    "sales",
+                    "qa",
+                    "cx",
+                    "data",
+                    "platform",
+                  ],
+                  "type": "string",
+                },
+                "target": {
+                  "type": [
+                    "number",
+                    "null",
+                  ],
+                },
+                "title": {
+                  "description": "The outcome, in a few words, e.g. "Sign 10 design partners"",
+                  "type": "string",
+                },
+                "unit": {
+                  "type": [
+                    "string",
+                    "null",
+                  ],
+                },
+                "why": {
+                  "description": "Why this, now — from the docs or the numbers",
+                  "type": "string",
+                },
+              },
+              "required": [
+                "title",
+                "metric",
+                "target",
+                "unit",
+                "due",
+                "owner",
+                "why",
+              ],
+              "type": "object",
+            },
+            "type": "array",
+          },
+          "product": {
+            "description": "Exactly a name from PRODUCTS",
+            "type": "string",
+          },
+        },
+        "required": [
+          "product",
+          "goals",
+        ],
+        "type": "object",
+      },
+      "type": "array",
+    },
+  },
+  "required": [
+    "company",
+    "products",
+  ],
+  "type": "object",
+}
+`;
+
+exports[`every schema sent to an AI > IntakeSchema: no oneOf, no $ref, nullable with an explicit null, unchanged 1`] = `
+{
+  "additionalProperties": false,
+  "properties": {
+    "brand_voice": {
+      "type": [
+        "string",
+        "null",
+      ],
+    },
+    "category": {
+      "type": "string",
+    },
+    "claims_rules": {
+      "description": "Rules about what may or may not be claimed publicly, from the docs (e.g. IP-safe language). Phrased as instructions.",
+      "items": {
+        "type": "string",
+      },
+      "type": "array",
+    },
+    "competitors": {
+      "items": {
+        "type": "string",
+      },
+      "type": "array",
+    },
+    "conflicts": {
+      "description": "Places the repo contradicts itself. List them; never pick one.",
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "topic": {
+            "type": "string",
+          },
+          "values": {
+            "items": {
+              "type": "string",
+            },
+            "type": "array",
+          },
+          "where": {
+            "description": "Which files disagree",
+            "type": "string",
+          },
+        },
+        "required": [
+          "topic",
+          "values",
+          "where",
+        ],
+        "type": "object",
+      },
+      "type": "array",
+    },
+    "currency": {
+      "description": "Main ISO currency, e.g. USD, EUR, INR",
+      "type": [
+        "string",
+        "null",
+      ],
+    },
+    "description": {
+      "description": "What it is and does, 2–4 sentences, as the repo describes it",
+      "type": "string",
+    },
+    "goals": {
+      "description": "Goals the docs state, e.g. "10 design partners"",
+      "items": {
+        "type": "string",
+      },
+      "type": "array",
+    },
+    "key_docs": {
+      "description": "Paths of the files you actually read",
+      "items": {
+        "type": "string",
+      },
+      "type": "array",
+    },
+    "offerings": {
+      "description": "Named sub-products or agents inside this product",
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+          },
+          "what": {
+            "type": "string",
+          },
+        },
+        "required": [
+          "name",
+          "what",
+        ],
+        "type": "object",
+      },
+      "type": "array",
+    },
+    "one_liner": {
+      "type": "string",
+    },
+    "pricing_summary": {
+      "description": "Plans and prices exactly as the code or docs state them; null if not found",
+      "type": [
+        "string",
+        "null",
+      ],
+    },
+    "primary_color": {
+      "description": "Hex, from the brand CSS or docs",
+      "type": [
+        "string",
+        "null",
+      ],
+    },
+    "secondary_color": {
+      "type": [
+        "string",
+        "null",
+      ],
+    },
+    "stage": {
+      "description": "e.g. live with paying users, beta, internal testers",
+      "type": "string",
+    },
+    "target_audience": {
+      "type": "string",
+    },
+    "target_geography": {
+      "type": "string",
+    },
+    "unknowns": {
+      "description": "Things you could not find, e.g. "a competitor’s plan prices"",
+      "items": {
+        "type": "string",
+      },
+      "type": "array",
+    },
+    "url": {
+      "anyOf": [
+        {
+          "description": "A full https:// URL",
+          "type": "string",
+        },
+        {
+          "type": "null",
+        },
+      ],
+    },
+  },
+  "required": [
+    "one_liner",
+    "description",
+    "url",
+    "category",
+    "stage",
+    "target_audience",
+    "target_geography",
+    "currency",
+    "pricing_summary",
+    "brand_voice",
+    "primary_color",
+    "secondary_color",
+    "competitors",
+    "goals",
+    "claims_rules",
+    "offerings",
+    "key_docs",
+    "conflicts",
+    "unknowns",
+  ],
+  "type": "object",
+}
+`;
+
+exports[`every schema sent to an AI > InvestorSchema: no oneOf, no $ref, nullable with an explicit null, unchanged 1`] = `
+{
+  "additionalProperties": false,
+  "properties": {
+    "narrative": {
+      "type": "string",
+    },
+    "pitch_outline": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "points": {
+            "items": {
+              "type": "string",
+            },
+            "type": "array",
+          },
+          "slide": {
+            "type": "string",
+          },
+        },
+        "required": [
+          "slide",
+          "points",
+        ],
+        "type": "object",
+      },
+      "type": "array",
+    },
+    "targets": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "firm": {
+            "type": [
+              "string",
+              "null",
+            ],
+          },
+          "name": {
+            "type": "string",
+          },
+          "source": {
+            "anyOf": [
+              {
+                "description": "A full https:// URL",
+                "type": "string",
+              },
+              {
+                "type": "null",
+              },
+            ],
+            "description": "URL of the source this came from, copied exactly from the SOURCES list; null if not from a source",
+          },
+          "why_fit": {
+            "type": "string",
+          },
+        },
+        "required": [
+          "name",
+          "firm",
+          "why_fit",
+          "source",
+        ],
+        "type": "object",
+      },
+      "type": "array",
+    },
+  },
+  "required": [
+    "narrative",
+    "targets",
+    "pitch_outline",
+  ],
+  "type": "object",
+}
+`;
+
+exports[`every schema sent to an AI > MorningBriefSchema: no oneOf, no $ref, nullable with an explicit null, unchanged 1`] = `
+{
+  "additionalProperties": false,
+  "properties": {
+    "headline": {
+      "description": "The one line the founder should read if they read nothing else",
+      "type": "string",
+    },
+    "moves": {
+      "description": "The company’s next moves across all execs, deduplicated, most important first. At most 6.",
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "exec": {
+            "enum": [
+              "cmo",
+              "cfo",
+              "cpo",
+              "cto",
+              "sales",
+              "qa",
+              "cx",
+              "data",
+              "platform",
+            ],
+            "type": "string",
+          },
+          "move": {
+            "type": "string",
+          },
+          "product": {
+            "type": [
+              "string",
+              "null",
+            ],
+          },
+          "status": {
+            "enum": [
+              "team_doing_it",
+              "needs_your_ok",
+              "needs_your_input",
+            ],
+            "type": "string",
+          },
+        },
+        "required": [
+          "exec",
+          "product",
+          "move",
+          "status",
+        ],
+        "type": "object",
+      },
+      "type": "array",
+    },
+    "overnight": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "product": {
+            "type": [
+              "string",
+              "null",
+            ],
+          },
+          "summary": {
+            "type": "string",
+          },
+        },
+        "required": [
+          "product",
+          "summary",
+        ],
+        "type": "object",
+      },
+      "type": "array",
+    },
+    "per_product": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "note": {
+            "type": "string",
+          },
+          "product": {
+            "type": "string",
+          },
+          "status": {
+            "enum": [
+              "on_track",
+              "attention",
+              "blocked",
+              "idle",
+            ],
+            "type": "string",
+          },
+        },
+        "required": [
+          "product",
+          "status",
+          "note",
+        ],
+        "type": "object",
+      },
+      "type": "array",
+    },
+    "risks": {
+      "items": {
+        "type": "string",
+      },
+      "type": "array",
+    },
+    "the_one_thing": {
+      "additionalProperties": false,
+      "properties": {
+        "focus": {
+          "description": "The single priority for the portfolio today",
+          "type": "string",
+        },
+        "product": {
+          "type": [
+            "string",
+            "null",
+          ],
+        },
+        "why": {
+          "description": "The evidence — numbers from ANALYTICS or the reports",
+          "type": "string",
+        },
+      },
+      "required": [
+        "product",
+        "focus",
+        "why",
+      ],
+      "type": "object",
+    },
+    "today_focus": {
+      "description": "At most three things the founder should personally do today",
+      "items": {
+        "type": "string",
+      },
+      "type": "array",
+    },
+    "top_decisions": {
+      "description": "At most three, most important first",
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "exec": {
+            "enum": [
+              "cmo",
+              "cfo",
+              "cpo",
+              "cto",
+              "sales",
+              "qa",
+              "cx",
+              "data",
+              "platform",
+            ],
+            "type": "string",
+          },
+          "product": {
+            "type": [
+              "string",
+              "null",
+            ],
+          },
+          "question": {
+            "type": "string",
+          },
+          "recommendation": {
+            "type": "string",
+          },
+        },
+        "required": [
+          "question",
+          "recommendation",
+          "exec",
+          "product",
+        ],
+        "type": "object",
+      },
+      "type": "array",
+    },
+  },
+  "required": [
+    "headline",
+    "the_one_thing",
+    "moves",
+    "top_decisions",
+    "overnight",
+    "per_product",
+    "risks",
+    "today_focus",
+  ],
+  "type": "object",
+}
+`;
+
+exports[`every schema sent to an AI > MorningBriefSmallSchema: no oneOf, no $ref, nullable with an explicit null, unchanged 1`] = `
+{
+  "additionalProperties": false,
+  "properties": {
+    "headline": {
+      "description": "The one line the founder should read if they read nothing else",
+      "type": "string",
+    },
+    "overnight": {
+      "description": "What happened overnight, one line each",
+      "items": {
+        "type": "string",
+      },
+      "type": "array",
+    },
+    "today_focus": {
+      "description": "At most three things the founder should personally do today",
+      "items": {
+        "type": "string",
+      },
+      "type": "array",
+    },
+  },
+  "required": [
+    "headline",
+    "overnight",
+    "today_focus",
+  ],
+  "type": "object",
+}
+`;
+
+exports[`every schema sent to an AI > PRSchema: no oneOf, no $ref, nullable with an explicit null, unchanged 1`] = `
+{
+  "additionalProperties": false,
+  "properties": {
+    "angles": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "angle": {
+            "type": "string",
+          },
+          "best_for": {
+            "type": "string",
+          },
+          "why_newsworthy": {
+            "type": "string",
+          },
+        },
+        "required": [
+          "angle",
+          "why_newsworthy",
+          "best_for",
+        ],
+        "type": "object",
+      },
+      "type": "array",
+    },
+    "founder_story": {
+      "type": "string",
+    },
+    "narrative": {
+      "additionalProperties": false,
+      "properties": {
+        "headline": {
+          "type": "string",
+        },
+        "story": {
+          "type": "string",
+        },
+      },
+      "required": [
+        "headline",
+        "story",
+      ],
+      "type": "object",
+    },
+    "press_release": {
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "type": "string",
+        },
+        "boilerplate": {
+          "type": "string",
+        },
+        "headline": {
+          "type": "string",
+        },
+        "subhead": {
+          "type": "string",
+        },
+      },
+      "required": [
+        "headline",
+        "subhead",
+        "body",
+        "boilerplate",
+      ],
+      "type": "object",
+    },
+  },
+  "required": [
+    "narrative",
+    "press_release",
+    "angles",
+    "founder_story",
+  ],
+  "type": "object",
+}
+`;
+
+exports[`every schema sent to an AI > ProspectsSchema: no oneOf, no $ref, nullable with an explicit null, unchanged 1`] = `
+{
+  "additionalProperties": false,
+  "properties": {
+    "notes": {
+      "type": "string",
+    },
+    "targets": {
+      "description": "Organisations worth approaching. Empty unless the task is about sales, partners or recruiting.",
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "contact": {
+            "description": "A public email ONLY if it appears in a source; else null",
+            "type": [
+              "string",
+              "null",
+            ],
+          },
+          "kind": {
+            "enum": [
+              "company",
+              "college",
+              "partner",
+              "community",
+              "candidate_source",
+            ],
+            "type": "string",
+          },
+          "name": {
+            "type": "string",
+          },
+          "pitch_body": {
+            "description": "Ready to send. No placeholders.",
+            "type": [
+              "string",
+              "null",
+            ],
+          },
+          "pitch_subject": {
+            "type": [
+              "string",
+              "null",
+            ],
+          },
+          "source": {
+            "anyOf": [
+              {
+                "description": "A full https:// URL",
+                "type": "string",
+              },
+              {
+                "type": "null",
+              },
+            ],
+            "description": "URL of the source this came from, copied exactly from the SOURCES list; null if not from a source",
+          },
+          "website": {
+            "anyOf": [
+              {
+                "description": "A full https:// URL",
+                "type": "string",
+              },
+              {
+                "type": "null",
+              },
+            ],
+          },
+          "why_fit": {
+            "type": "string",
+          },
+        },
+        "required": [
+          "kind",
+          "name",
+          "website",
+          "why_fit",
+          "contact",
+          "source",
+          "pitch_subject",
+          "pitch_body",
+        ],
+        "type": "object",
+      },
+      "type": "array",
+    },
+  },
+  "required": [
+    "targets",
+    "notes",
+  ],
+  "type": "object",
+}
+`;
+
+exports[`every schema sent to an AI > RecordAnswerSchema: no oneOf, no $ref, nullable with an explicit null, unchanged 1`] = `
+{
+  "additionalProperties": false,
+  "properties": {
+    "answer": {
+      "description": "The answer in at most 150 words, from the records given only",
+      "type": "string",
+    },
+  },
+  "required": [
+    "answer",
+  ],
+  "type": "object",
+}
+`;
+
+exports[`every schema sent to an AI > ResearchSchema: no oneOf, no $ref, nullable with an explicit null, unchanged 1`] = `
+{
+  "additionalProperties": false,
+  "properties": {
+    "audience": {
+      "additionalProperties": false,
+      "properties": {
+        "language_they_use": {
+          "description": "Exact phrases the audience uses when describing the problem",
+          "items": {
+            "type": "string",
+          },
+          "type": "array",
+        },
+        "pain_points": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "point": {
+                "type": "string",
+              },
+              "source": {
+                "anyOf": [
+                  {
+                    "description": "A full https:// URL",
+                    "type": "string",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+                "description": "URL of the source this came from, copied exactly from the SOURCES list; null if not from a source",
+              },
+            },
+            "required": [
+              "point",
+              "source",
+            ],
+            "type": "object",
+          },
+          "type": "array",
+        },
+        "where_they_gather": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string",
+              },
+              "platform": {
+                "type": "string",
+              },
+              "source": {
+                "anyOf": [
+                  {
+                    "description": "A full https:// URL",
+                    "type": "string",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+                "description": "URL of the source this came from, copied exactly from the SOURCES list; null if not from a source",
+              },
+              "url": {
+                "anyOf": [
+                  {
+                    "description": "A full https:// URL",
+                    "type": "string",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+              },
+              "why": {
+                "type": "string",
+              },
+            },
+            "required": [
+              "name",
+              "platform",
+              "url",
+              "why",
+              "source",
+            ],
+            "type": "object",
+          },
+          "type": "array",
+        },
+      },
+      "required": [
+        "pain_points",
+        "language_they_use",
+        "where_they_gather",
+      ],
+      "type": "object",
+    },
+    "competitors": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+          },
+          "positioning": {
+            "type": "string",
+          },
+          "pricing": {
+            "type": [
+              "string",
+              "null",
+            ],
+          },
+          "source": {
+            "anyOf": [
+              {
+                "description": "A full https:// URL",
+                "type": "string",
+              },
+              {
+                "type": "null",
+              },
+            ],
+            "description": "URL of the source this came from, copied exactly from the SOURCES list; null if not from a source",
+          },
+          "strengths": {
+            "items": {
+              "type": "string",
+            },
+            "type": "array",
+          },
+          "url": {
+            "anyOf": [
+              {
+                "description": "A full https:// URL",
+                "type": "string",
+              },
+              {
+                "type": "null",
+              },
+            ],
+          },
+          "weaknesses": {
+            "items": {
+              "type": "string",
+            },
+            "type": "array",
+          },
+        },
+        "required": [
+          "name",
+          "url",
+          "positioning",
+          "pricing",
+          "strengths",
+          "weaknesses",
+          "source",
+        ],
+        "type": "object",
+      },
+      "type": "array",
+    },
+    "market": {
+      "additionalProperties": false,
+      "properties": {
+        "category": {
+          "type": "string",
+        },
+        "summary": {
+          "type": "string",
+        },
+        "trends": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "point": {
+                "type": "string",
+              },
+              "source": {
+                "anyOf": [
+                  {
+                    "description": "A full https:// URL",
+                    "type": "string",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+                "description": "URL of the source this came from, copied exactly from the SOURCES list; null if not from a source",
+              },
+            },
+            "required": [
+              "point",
+              "source",
+            ],
+            "type": "object",
+          },
+          "type": "array",
+        },
+      },
+      "required": [
+        "category",
+        "summary",
+        "trends",
+      ],
+      "type": "object",
+    },
+    "positioning_gaps": {
+      "description": "Openings competitors leave that this product could own",
+      "items": {
+        "type": "string",
+      },
+      "type": "array",
+    },
+    "product": {
+      "additionalProperties": false,
+      "properties": {
+        "key_features": {
+          "items": {
+            "type": "string",
+          },
+          "type": "array",
+        },
+        "pricing": {
+          "description": "What the product charges, if stated on the site; else null",
+          "type": [
+            "string",
+            "null",
+          ],
+        },
+        "proof_points": {
+          "description": "Customers, numbers, awards or testimonials actually stated on the site",
+          "items": {
+            "type": "string",
+          },
+          "type": "array",
+        },
+        "what_it_does": {
+          "type": "string",
+        },
+        "who_its_for": {
+          "type": "string",
+        },
+      },
+      "required": [
+        "what_it_does",
+        "who_its_for",
+        "key_features",
+        "pricing",
+        "proof_points",
+      ],
+      "type": "object",
+    },
+    "questions_people_ask": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "question": {
+            "type": "string",
+          },
+          "source": {
+            "anyOf": [
+              {
+                "description": "A full https:// URL",
+                "type": "string",
+              },
+              {
+                "type": "null",
+              },
+            ],
+            "description": "URL of the source this came from, copied exactly from the SOURCES list; null if not from a source",
+          },
+        },
+        "required": [
+          "question",
+          "source",
+        ],
+        "type": "object",
+      },
+      "type": "array",
+    },
+    "unknowns": {
+      "description": "Things the research could not confirm — never guess these",
+      "items": {
+        "type": "string",
+      },
+      "type": "array",
+    },
+  },
+  "required": [
+    "product",
+    "market",
+    "competitors",
+    "audience",
+    "questions_people_ask",
+    "positioning_gaps",
+    "unknowns",
+  ],
+  "type": "object",
+}
+`;
+
+exports[`every schema sent to an AI > ReviewNotesSchema: no oneOf, no $ref, nullable with an explicit null, unchanged 1`] = `
+{
+  "additionalProperties": false,
+  "properties": {
+    "issues": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "fix": {
+            "type": "string",
+          },
+          "problem": {
+            "type": "string",
+          },
+          "severity": {
+            "enum": [
+              "must_fix",
+              "should_fix",
+            ],
+            "type": "string",
+          },
+        },
+        "required": [
+          "severity",
+          "problem",
+          "fix",
+        ],
+        "type": "object",
+      },
+      "type": "array",
+    },
+    "verdict": {
+      "enum": [
+        "pass",
+        "revise",
+      ],
+      "type": "string",
+    },
+  },
+  "required": [
+    "verdict",
+    "issues",
+  ],
+  "type": "object",
+}
+`;
+
+exports[`every schema sent to an AI > RouterSchema: no oneOf, no $ref, nullable with an explicit null, unchanged 1`] = `
+{
+  "additionalProperties": false,
+  "properties": {
+    "clarify": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "options": {
+              "description": "2 or 3 short answers",
+              "items": {
+                "type": "string",
+              },
+              "type": "array",
+            },
+            "question": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "question",
+            "options",
+          ],
+          "type": "object",
+        },
+        {
+          "type": "null",
+        },
+      ],
+    },
+    "kind": {
+      "enum": [
+        "route",
+        "clarify",
+        "unowned",
+      ],
+      "type": "string",
+    },
+    "parts": {
+      "description": "One per part of the ask. Empty unless kind is route.",
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "checks": {
+            "description": "1 to 5 plain checks that show this part is done",
+            "items": {
+              "type": "string",
+            },
+            "type": "array",
+          },
+          "due": {
+            "description": "YYYY-MM-DD if the founder implied a date; else null",
+            "type": [
+              "string",
+              "null",
+            ],
+          },
+          "needs": {
+            "description": "What this part needs to be done",
+            "items": {
+              "enum": [
+                "web",
+                "files",
+                "sql",
+                "records",
+                "write_code",
+                "legal_filing",
+                "payments",
+                "calendar",
+                "other_access",
+              ],
+              "type": "string",
+            },
+            "type": "array",
+          },
+          "priority": {
+            "enum": [
+              "high",
+              "normal",
+              "low",
+            ],
+            "type": "string",
+          },
+          "product": {
+            "description": "Exactly one product name from PRODUCTS, or null when it is about the whole portfolio",
+            "type": [
+              "string",
+              "null",
+            ],
+          },
+          "seat": {
+            "description": "The seat key that owns this part",
+            "type": "string",
+          },
+          "task": {
+            "description": "A concrete instruction this seat can act on alone",
+            "type": "string",
+          },
+          "tier": {
+            "enum": [
+              "quick",
+              "standard",
+              "deep",
+            ],
+            "type": "string",
+          },
+          "why": {
+            "description": "Which part of the founder’s words this comes from",
+            "type": "string",
+          },
+        },
+        "required": [
+          "seat",
+          "product",
+          "task",
+          "why",
+          "priority",
+          "due",
+          "tier",
+          "checks",
+          "needs",
+        ],
+        "type": "object",
+      },
+      "type": "array",
+    },
+    "record_question": {
+      "description": "True when MarkOS can answer it from its own records (what ran, what it cost, what is waiting)",
+      "type": "boolean",
+    },
+    "understanding": {
+      "description": "The ask restated in one plain English line",
+      "type": "string",
+    },
+    "unowned": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "capability": {
+              "type": "string",
+            },
+            "why": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "capability",
+            "why",
+          ],
+          "type": "object",
+        },
+        {
+          "type": "null",
+        },
+      ],
+    },
+  },
+  "required": [
+    "kind",
+    "understanding",
+    "record_question",
+    "parts",
+    "clarify",
+    "unowned",
+  ],
+  "type": "object",
+}
+`;
+
+exports[`every schema sent to an AI > SearchSchema: no oneOf, no $ref, nullable with an explicit null, unchanged 1`] = `
+{
+  "additionalProperties": false,
+  "properties": {
+    "ai_visibility": {
+      "additionalProperties": false,
+      "properties": {
+        "actions": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "type": "string",
+              },
+              "why": {
+                "type": "string",
+              },
+            },
+            "required": [
+              "action",
+              "why",
+            ],
+            "type": "object",
+          },
+          "type": "array",
+        },
+        "current_state": {
+          "description": "How AI assistants answer questions in this space today, from the research",
+          "type": "string",
+        },
+      },
+      "required": [
+        "current_state",
+        "actions",
+      ],
+      "type": "object",
+    },
+    "articles": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "outline": {
+            "items": {
+              "type": "string",
+            },
+            "type": "array",
+          },
+          "target_keyword": {
+            "type": "string",
+          },
+          "title": {
+            "type": "string",
+          },
+          "why": {
+            "type": "string",
+          },
+        },
+        "required": [
+          "title",
+          "target_keyword",
+          "outline",
+          "why",
+        ],
+        "type": "object",
+      },
+      "type": "array",
+    },
+    "keyword_clusters": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "intent": {
+            "enum": [
+              "informational",
+              "commercial",
+              "transactional",
+              "navigational",
+            ],
+            "type": "string",
+          },
+          "keywords": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "difficulty": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "low",
+                        "medium",
+                        "high",
+                      ],
+                      "type": "string",
+                    },
+                    {
+                      "type": "null",
+                    },
+                  ],
+                },
+                "keyword": {
+                  "type": "string",
+                },
+                "source": {
+                  "anyOf": [
+                    {
+                      "description": "A full https:// URL",
+                      "type": "string",
+                    },
+                    {
+                      "type": "null",
+                    },
+                  ],
+                  "description": "URL of the source this came from, copied exactly from the SOURCES list; null if not from a source",
+                },
+                "volume": {
+                  "description": "Monthly search volume ONLY if a source states it; else null",
+                  "type": [
+                    "string",
+                    "null",
+                  ],
+                },
+              },
+              "required": [
+                "keyword",
+                "volume",
+                "difficulty",
+                "source",
+              ],
+              "type": "object",
+            },
+            "type": "array",
+          },
+          "theme": {
+            "type": "string",
+          },
+        },
+        "required": [
+          "theme",
+          "intent",
+          "keywords",
+        ],
+        "type": "object",
+      },
+      "type": "array",
+    },
+    "questions": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "answer_outline": {
+            "type": "string",
+          },
+          "question": {
+            "type": "string",
+          },
+          "source": {
+            "anyOf": [
+              {
+                "description": "A full https:// URL",
+                "type": "string",
+              },
+              {
+                "type": "null",
+              },
+            ],
+            "description": "URL of the source this came from, copied exactly from the SOURCES list; null if not from a source",
+          },
+        },
+        "required": [
+          "question",
+          "answer_outline",
+          "source",
+        ],
+        "type": "object",
+      },
+      "type": "array",
+    },
+    "quick_wins": {
+      "items": {
+        "type": "string",
+      },
+      "type": "array",
+    },
+  },
+  "required": [
+    "keyword_clusters",
+    "questions",
+    "articles",
+    "ai_visibility",
+    "quick_wins",
+  ],
+  "type": "object",
+}
+`;
+
+exports[`every schema sent to an AI > StrategySchema: no oneOf, no $ref, nullable with an explicit null, unchanged 1`] = `
+{
+  "additionalProperties": false,
+  "properties": {
+    "audience": {
+      "additionalProperties": false,
+      "properties": {
+        "segments": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "description": {
+                "type": "string",
+              },
+              "motivations": {
+                "items": {
+                  "type": "string",
+                },
+                "type": "array",
+              },
+              "name": {
+                "type": "string",
+              },
+              "objections": {
+                "items": {
+                  "type": "string",
+                },
+                "type": "array",
+              },
+              "pains": {
+                "items": {
+                  "type": "string",
+                },
+                "type": "array",
+              },
+            },
+            "required": [
+              "name",
+              "description",
+              "pains",
+              "motivations",
+              "objections",
+            ],
+            "type": "object",
+          },
+          "type": "array",
+        },
+        "summary": {
+          "type": "string",
+        },
+      },
+      "required": [
+        "summary",
+        "segments",
+      ],
+      "type": "object",
+    },
+    "channels": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "type": "string",
+          },
+          "priority": {
+            "enum": [
+              "primary",
+              "secondary",
+              "later",
+            ],
+            "type": "string",
+          },
+          "target_metric": {
+            "type": "string",
+          },
+          "why": {
+            "type": "string",
+          },
+        },
+        "required": [
+          "channel",
+          "priority",
+          "why",
+          "target_metric",
+        ],
+        "type": "object",
+      },
+      "type": "array",
+    },
+    "hero_move": {
+      "additionalProperties": false,
+      "description": "The single highest-leverage action for the next 30 days",
+      "properties": {
+        "description": {
+          "type": "string",
+        },
+        "title": {
+          "type": "string",
+        },
+        "why_now": {
+          "type": "string",
+        },
+      },
+      "required": [
+        "title",
+        "description",
+        "why_now",
+      ],
+      "type": "object",
+    },
+    "messaging": {
+      "additionalProperties": false,
+      "properties": {
+        "core_message": {
+          "type": "string",
+        },
+        "pillars": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "message": {
+                "type": "string",
+              },
+              "proof": {
+                "type": "string",
+              },
+              "title": {
+                "type": "string",
+              },
+            },
+            "required": [
+              "title",
+              "message",
+              "proof",
+            ],
+            "type": "object",
+          },
+          "type": "array",
+        },
+      },
+      "required": [
+        "core_message",
+        "pillars",
+      ],
+      "type": "object",
+    },
+    "objections": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "objection": {
+            "type": "string",
+          },
+          "response": {
+            "type": "string",
+          },
+        },
+        "required": [
+          "objection",
+          "response",
+        ],
+        "type": "object",
+      },
+      "type": "array",
+    },
+    "plan": {
+      "description": "The 90-day plan in three phases",
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "phase": {
+            "type": "string",
+          },
+          "theme": {
+            "type": "string",
+          },
+          "weekly_goals": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "goal": {
+                  "type": "string",
+                },
+                "week": {
+                  "type": "integer",
+                },
+              },
+              "required": [
+                "week",
+                "goal",
+              ],
+              "type": "object",
+            },
+            "type": "array",
+          },
+          "weeks": {
+            "description": "e.g. "Weeks 1–4"",
+            "type": "string",
+          },
+        },
+        "required": [
+          "phase",
+          "weeks",
+          "theme",
+          "weekly_goals",
+        ],
+        "type": "object",
+      },
+      "type": "array",
+    },
+    "positioning_statement": {
+      "type": "string",
+    },
+    "tagline": {
+      "type": "string",
+    },
+    "unique_value": {
+      "type": "string",
+    },
+    "voice": {
+      "additionalProperties": false,
+      "properties": {
+        "do": {
+          "items": {
+            "type": "string",
+          },
+          "type": "array",
+        },
+        "dont": {
+          "items": {
+            "type": "string",
+          },
+          "type": "array",
+        },
+        "sample_phrases": {
+          "items": {
+            "type": "string",
+          },
+          "type": "array",
+        },
+        "tone": {
+          "description": "3–5 words that describe the tone",
+          "items": {
+            "type": "string",
+          },
+          "type": "array",
+        },
+      },
+      "required": [
+        "tone",
+        "do",
+        "dont",
+        "sample_phrases",
+      ],
+      "type": "object",
+    },
+  },
+  "required": [
+    "positioning_statement",
+    "tagline",
+    "unique_value",
+    "audience",
+    "voice",
+    "messaging",
+    "channels",
+    "hero_move",
+    "plan",
+    "objections",
+  ],
+  "type": "object",
+}
+`;
+
+exports[`every schema sent to an AI > TaskResultSchema: no oneOf, no $ref, nullable with an explicit null, unchanged 1`] = `
+{
+  "additionalProperties": false,
+  "properties": {
+    "cannot_do": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "detail": {
+              "description": "One plain line: why it can’t be done",
+              "type": "string",
+            },
+            "reason": {
+              "enum": [
+                "needs_access",
+                "write_code",
+                "policy",
+                "no_data",
+                "other",
+              ],
+              "type": "string",
+            },
+          },
+          "required": [
+            "reason",
+            "detail",
+          ],
+          "type": "object",
+        },
+        {
+          "type": "null",
+        },
+      ],
+      "description": "Null unless the task could not be done at all",
+    },
+    "content_drafts": {
+      "description": "Posts or emails ready for the founder to approve. Empty unless the task asks for content.",
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "body": {
+            "description": "Ready to post. No placeholders like [Name].",
+            "type": "string",
+          },
+          "platform": {
+            "enum": [
+              "linkedin",
+              "twitter",
+              "instagram",
+              "reddit",
+              "blog",
+              "email",
+            ],
+            "type": "string",
+          },
+          "title": {
+            "type": "string",
+          },
+        },
+        "required": [
+          "platform",
+          "title",
+          "body",
+        ],
+        "type": "object",
+      },
+      "type": "array",
+    },
+    "deliverable": {
+      "description": "The work itself, in Markdown: the analysis, plan, draft or list",
+      "type": "string",
+    },
+    "findings": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "point": {
+            "type": "string",
+          },
+          "source": {
+            "anyOf": [
+              {
+                "description": "A full https:// URL",
+                "type": "string",
+              },
+              {
+                "type": "null",
+              },
+            ],
+            "description": "URL of the source this came from, copied exactly from the SOURCES list; null if not from a source",
+          },
+        },
+        "required": [
+          "point",
+          "source",
+        ],
+        "type": "object",
+      },
+      "type": "array",
+    },
+    "handoffs": {
+      "description": "Work another exec should pick up because of what you found. Empty if none.",
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "task": {
+            "description": "One concrete piece of work, written as an instruction",
+            "type": "string",
+          },
+          "to": {
+            "enum": [
+              "cmo",
+              "cfo",
+              "cpo",
+              "cto",
+              "sales",
+              "qa",
+              "cx",
+              "data",
+              "platform",
+            ],
+            "type": "string",
+          },
+          "why": {
+            "type": "string",
+          },
+        },
+        "required": [
+          "to",
+          "task",
+          "why",
+        ],
+        "type": "object",
+      },
+      "type": "array",
+    },
+    "numbers_needed": {
+      "description": "Numbers only the founder has that would change your conclusions, e.g. "paid users this month". Never guess them.",
+      "items": {
+        "type": "string",
+      },
+      "type": "array",
+    },
+    "open_questions": {
+      "description": "Anything only the founder can answer",
+      "items": {
+        "type": "string",
+      },
+      "type": "array",
+    },
+    "pipeline_adds": {
+      "description": "Organisations worth approaching. Empty unless the task is about sales, partners or recruiting.",
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "contact": {
+            "description": "A public email ONLY if it appears in a source; else null",
+            "type": [
+              "string",
+              "null",
+            ],
+          },
+          "kind": {
+            "enum": [
+              "company",
+              "college",
+              "partner",
+              "community",
+              "candidate_source",
+            ],
+            "type": "string",
+          },
+          "name": {
+            "type": "string",
+          },
+          "pitch_body": {
+            "description": "Ready to send. No placeholders.",
+            "type": [
+              "string",
+              "null",
+            ],
+          },
+          "pitch_subject": {
+            "type": [
+              "string",
+              "null",
+            ],
+          },
+          "source": {
+            "anyOf": [
+              {
+                "description": "A full https:// URL",
+                "type": "string",
+              },
+              {
+                "type": "null",
+              },
+            ],
+            "description": "URL of the source this came from, copied exactly from the SOURCES list; null if not from a source",
+          },
+          "website": {
+            "anyOf": [
+              {
+                "description": "A full https:// URL",
+                "type": "string",
+              },
+              {
+                "type": "null",
+              },
+            ],
+          },
+          "why_fit": {
+            "type": "string",
+          },
+        },
+        "required": [
+          "kind",
+          "name",
+          "website",
+          "why_fit",
+          "contact",
+          "source",
+          "pitch_subject",
+          "pitch_body",
+        ],
+        "type": "object",
+      },
+      "type": "array",
+    },
+    "summary": {
+      "description": "Two or three sentences: what you did and the answer",
+      "type": "string",
+    },
+  },
+  "required": [
+    "summary",
+    "deliverable",
+    "findings",
+    "content_drafts",
+    "pipeline_adds",
+    "numbers_needed",
+    "handoffs",
+    "open_questions",
+    "cannot_do",
+  ],
+  "type": "object",
+}
+`;
+
+exports[`every schema sent to an AI > TaskResultSmallSchema: no oneOf, no $ref, nullable with an explicit null, unchanged 1`] = `
+{
+  "additionalProperties": false,
+  "properties": {
+    "cannot_do": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "detail": {
+              "description": "One plain line: why it can’t be done",
+              "type": "string",
+            },
+            "reason": {
+              "enum": [
+                "needs_access",
+                "write_code",
+                "policy",
+                "no_data",
+                "other",
+              ],
+              "type": "string",
+            },
+          },
+          "required": [
+            "reason",
+            "detail",
+          ],
+          "type": "object",
+        },
+        {
+          "type": "null",
+        },
+      ],
+      "description": "Null unless the task could not be done at all",
+    },
+    "deliverable": {
+      "description": "The work itself, in Markdown",
+      "type": "string",
+    },
+    "summary": {
+      "description": "Two or three sentences: what you did and the answer",
+      "type": "string",
+    },
+  },
+  "required": [
+    "summary",
+    "deliverable",
+    "cannot_do",
+  ],
+  "type": "object",
+}
+`;
+
+exports[`every schema sent to an AI > WeeklyReviewSchema: no oneOf, no $ref, nullable with an explicit null, unchanged 1`] = `
+{
+  "additionalProperties": false,
+  "properties": {
+    "recommendations": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "change": {
+            "type": "string",
+          },
+          "why": {
+            "type": "string",
+          },
+        },
+        "required": [
+          "change",
+          "why",
+        ],
+        "type": "object",
+      },
+      "type": "array",
+    },
+    "strategy_changes": {
+      "description": "Proposed edits to the strategy — applied only if the founder approves",
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "area": {
+            "description": "Which part of the strategy, e.g. channels, voice, hero move",
+            "type": "string",
+          },
+          "change": {
+            "type": "string",
+          },
+          "why": {
+            "type": "string",
+          },
+        },
+        "required": [
+          "area",
+          "change",
+          "why",
+        ],
+        "type": "object",
+      },
+      "type": "array",
+    },
+    "summary": {
+      "type": "string",
+    },
+    "what_didnt": {
+      "items": {
+        "type": "string",
+      },
+      "type": "array",
+    },
+    "what_worked": {
+      "items": {
+        "type": "string",
+      },
+      "type": "array",
+    },
+  },
+  "required": [
+    "summary",
+    "what_worked",
+    "what_didnt",
+    "recommendations",
+    "strategy_changes",
+  ],
+  "type": "object",
+}
+`;

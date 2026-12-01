@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -10,15 +11,156 @@ import { describe, expect, it } from 'vitest'
 const read = (f: string) => readFileSync(join(process.cwd(), f), 'utf8').replace(/\r\n?/g, '\n')
 const GONE = [/\bCOO\b/, /\bteam room\b/i, /\bmeeting room\b/i, /\bthe room\b/i]
 
-/** The changelog's Unreleased section, up to the next release heading. */
+/**
+ * Plain public words (review 4a): never "safe", "secure" or a guarantee, no traction claims, and no
+ * other product named. The names are kept as sha256 hashes, so this public test names none either.
+ */
+const BANNED = /\b(safe|safely|safer|secure|securely|guarantee[sd]?|bulletproof|unhackable)\b/i
+const TRACTION = /\b(trusted by|loved by|used by|thousands of|millions of|\d[\d,.]*\+?\s*(users|founders|teams|companies|installs|downloads|stars|customers))\b/i
+const OTHERS = new Set([
+  '670d47ccb9a6cdef180e87d03ef6a3b783c771ecac19fb76c3ba5551ab369da8',
+  '57090017a8df30273ee714bb3d7d7f55db7f7e1c3063b9b4aa3c6a5d852bd981',
+  '04e3e2c57b704a12163e543f627d7b9a0825bcc20436605604398788ca0731a7',
+  '8a8ad6859c99b8dc0fc81e8382da33cdcfa0779521cbf9a2b3a39a969f1246ff',
+  '7cdbc9084feb6ac0aa4c3d310416ec3b95de1aa8454cae6ca6f228c233a5582c',
+  '5792d2981981be5a2677cd353db6f55cd9d2779570061ae8d86176635b3cc745',
+  '96a4bc2602655473120fcc571ee3d8cfe5f8801f8038ccc06323d305e323331c',
+  '039f528623b7f5ffbff7b3d3c420add05e2ae483bfc88f1895bae86a5dc3e5a2',
+])
+const sha = (w: string) => createHash('sha256').update(w).digest('hex')
+/** The hashed names in a text: each word, and each two words run together ("Two Words" → "twowords"). */
+function namesIn(text: string, hashes: ReadonlySet<string> = OTHERS): string[] {
+  const words = text.toLowerCase().match(/[a-z0-9]+/g) ?? []
+  const pairs = words.slice(1).map((w, i) => words[i] + w)
+  return [...words, ...pairs].filter(w => hashes.has(sha(w)))
+}
+function expectPlain(text: string, where: string) {
+  expect(text, `${where}: safe/secure/guarantee`).not.toMatch(BANNED)
+  expect(text, `${where}: traction`).not.toMatch(TRACTION)
+  expect(namesIn(text), `${where}: names another product`).toEqual([])
+}
+
+describe('the copy checks themselves', () => {
+  it('catch "secure", a guarantee and a traction claim', () => {
+    expect(() => expectPlain('Your data is secure.', 'x')).toThrow()
+    expect(() => expectPlain('Guaranteed to work.', 'x')).toThrow()
+    expect(() => expectPlain('Trusted by 2,000 founders.', 'x')).toThrow()
+    expect(() => expectPlain('Runs on your computer.', 'x')).not.toThrow()
+  })
+
+  it('catch a hashed name, written as one word or as two (a made-up name here, so none is named)', () => {
+    const made = new Set([sha('zorbletron')])
+    expect(namesIn('Unlike Zorbletron, it runs here.', made)).toEqual(['zorbletron'])
+    expect(namesIn('Unlike Zorble-Tron, it runs here.', made)).toEqual(['zorbletron'])
+    expect(namesIn('It runs here.', made)).toEqual([])
+    expect(OTHERS.size).toBeGreaterThan(0)
+  })
+})
+
+/** The changelog's Unreleased sections (4a's and 3b's), up to the first dated release heading. */
 function unreleased(): string {
   const text = read('CHANGELOG.md')
   const start = text.indexOf('## Unreleased')
-  const end = text.indexOf('\n## ', start + 1)
+  const end = text.search(/\n## (?!Unreleased)/)
   return text.slice(start, end < 0 ? undefined : end)
 }
 
 describe('the public copy', () => {
+  // Slice 4a, as review 4a corrected it: each line says only what the code does.
+  const AFTER_4A = [
+    /One switch, Keep everything on this computer/,
+    /no web search, no cloud AI, no outside page reader and no morning email/,
+    /Still going out: emails and posts you choose to send, this computer's own visits to your site, databases you connected, and dictation in Chrome/,
+    /Backups stay on this computer too \(on a Mac, not in iCloud Drive, unless you set MARKOS_BACKUP_DIR\)/,
+    /It turns on by itself when every seat runs on this computer, and then stays on until you turn it off/,
+    /carry on with a free model on your computer until 7am/,
+    /an Ollama model that passed the full-size Test/,
+    /never moves your work to a paid key, and work that needs the web or your files waits for your plan/,
+    /Repeat an ask you typed every night, every week or every month/,
+    /Press Repeat this on a finished ask that went to one person, with no pasted or customer text/,
+    /never act on your behalf/,
+    /about how many AI calls, when it stops, and who pays/,
+    /Marketing passes, Data runs and customer drafts that don't fit move to the next night, and a repeat waits for its next turn; your own asks are never held back/,
+    /A \$5 nightly cap on paid AI keys, unless you change it/,
+    /your Claude plan doesn't count toward it/,
+    /At \$0, no paid key is used that night; your own asks wait for one, and other work that would need one is skipped or cancelled\./,
+    /When your AI stops answering at night, the night stops and you get one message saying why/,
+    /no one on the team is blamed for it/,
+    /Ready for a small model on your computer/,
+    /Run the full-size Test in Settings/,
+  ]
+  // What 4a's first copy said that the code doesn't do (review 4a): never again.
+  const WRONG = [
+    /the rest of the night runs as usual/,
+    /work that would need one waits\./,
+    /Emails you choose to send still go out/,
+    /One switch keeps everything on this computer/,
+    /Repeat any ask/,
+    /What doesn't fit moves to the next night/,
+    /your own asks always go first/,
+    /tests it with a full-size job/,
+    /always the data folder/,
+    /On a Mac, backups stay on this computer too/,
+  ]
+  /** The "Nights you can predict" section of one file. */
+  const nightsOf = (f: string) => {
+    const text = f === 'CHANGELOG.md' ? unreleased() : read(f)
+    const at = text.search(/nights you can predict/i)
+    return text.slice(at, text.indexOf(f === 'site/index.html' ? '</section>' : '\n\n##', at))
+  }
+  for (const f of ['README.md', 'site/index.html', 'CHANGELOG.md']) {
+    it(`${f} says what 4a made true, in its words, and nothing 4a's first copy got wrong`, () => {
+      const text = f === 'CHANGELOG.md' ? unreleased() : read(f)
+      for (const re of AFTER_4A) expect(text, String(re)).toMatch(re)
+      for (const re of WRONG) expect(text, String(re)).not.toMatch(re)
+      const nights = nightsOf(f)
+      expect(nights.length).toBeGreaterThan(200)
+      expectPlain(nights, f)
+    })
+  }
+
+  it('the changelog says what MARKOS_KEEP_LOCAL=1 does now', () => {
+    expect(unreleased()).toMatch(/MARKOS_KEEP_LOCAL=1 now turns on Keep everything on this computer:\*\* only an AI on this computer is used/)
+  })
+
+  it('the README’s older lines say what the switch changed', () => {
+    const readme = read('README.md')
+    expect(readme).toMatch(/`MARKOS_KEEP_LOCAL=1` in `\.env\.local`, or Keep everything on this computer \(Settings\), turns it\s+off/)
+    expect(readme).toMatch(/To keep them on the Mac, turn on Keep everything on this computer/)
+    expect(readme).toMatch(/work done without a web search shows\s+\*not confirmed from a source\*/)
+  })
+
+  it('the site’s backup card says MARKOS_BACKUP_DIR wins, and iCloud Drive only while the switch is off', () => {
+    const site = read('site/index.html')
+    expect(site).toContain('after each scheduled night shift, to MarkOS\'s data folder, or iCloud Drive on a Mac when it\'s on and Keep everything on this computer is off (MARKOS_BACKUP_DIR picks another); last 30 kept')
+  })
+
+  it('the app’s own words agree: the switch, the reader under it, who pays, the billed hint and the fallback', async () => {
+    const { KEEP_LOCAL_LINE, KEEP_LOCAL_READER, KEEP_LOCAL_BACKUPS, fallbackLine } = await import('@/lib/ui/settings')
+    expect(KEEP_LOCAL_LINE).toMatch(/Still going out: emails and posts you choose to send, this computer’s own visits to your site, databases you connected, and dictation in Chrome/)
+    expect(KEEP_LOCAL_LINE).not.toMatch(/Emails you choose to send still go out/)
+    expect(KEEP_LOCAL_BACKUPS).toMatch(/unless MARKOS_BACKUP_DIR/)
+    expect(fallbackLine('qwen2.5:7b')).toBe('Carry on with qwen2.5:7b on this computer until 07:00. Work that needs the web or your files waits for your plan.')
+    const { payerLabel } = await import('@/lib/company/planner')
+    expect(payerLabel('other', 0)).toBe('cost unknown')
+    expect(payerLabel('billed', 0, true)).toBe('billed · price unknown')
+    expect(payerLabel('billed', 1.2)).toBe('about $1.20 billed')
+    // Settings → Privacy with the switch on and a Firecrawl key: this computer reads the page.
+    const { createElement } = await import('react')
+    const { renderToStaticMarkup } = await import('react-dom/server')
+    const { Privacy } = await import('@/components/settings/privacy')
+    const on = renderToStaticMarkup(createElement(Privacy, { reader: { firecrawl: true, jina: true }, mac: true, keepLocal: { on: true } } as never)).replace(/&#x27;/g, '\'')
+    expect(on).toContain(KEEP_LOCAL_READER)
+    expect(on).not.toContain('Firecrawl reads it')
+    expect(on).toContain('Still going out')
+    const off = renderToStaticMarkup(createElement(Privacy, { reader: { firecrawl: true, jina: false }, mac: true, keepLocal: { on: false } } as never))
+    expect(off).toContain('Firecrawl reads it')
+    // The billed hint: never the Claude plan, and a blank field is the $5 default.
+    const caps = read('components/settings/spend-caps.tsx')
+    expect(caps).toMatch(/never your Claude plan\. At \$0, no paid key is used at night; your own asks wait for one, and other work that would need one is skipped or cancelled\. Leave it blank for the \$5 default\./)
+    for (const [name, text] of [['KEEP_LOCAL_LINE', KEEP_LOCAL_LINE], ['KEEP_LOCAL_READER', KEEP_LOCAL_READER], ['KEEP_LOCAL_BACKUPS', KEEP_LOCAL_BACKUPS], ['fallbackLine', fallbackLine('m')]] as const) expectPlain(text, name)
+  })
+
   for (const f of ['README.md', 'site/index.html']) {
     it(`${f} names no COO, team room or meeting room`, () => {
       const text = read(f)

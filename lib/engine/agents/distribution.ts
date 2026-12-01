@@ -1,7 +1,7 @@
 import { researchThenShape, type CallContext } from '@/lib/company/llm'
 import { CHARTER } from '../charter'
 import { skillsPrompt } from '../execs/skills'
-import { renderBrief, type Brain } from '../brain'
+import { renderBrief, webSafeResearch, type Brain } from '../brain'
 import { DistributionSchema, type Distribution } from '../schemas'
 import { recordSources, saveOutput } from '../store'
 import type { Source } from '@/lib/llm/types'
@@ -31,7 +31,8 @@ Rules:
 export async function runDistribution(ctx: CallContext, brain: Brain, opts: { runId: string | null }) {
   const brief = renderBrief(brain)
   const publicBrief = renderBrief(brain, { audience: 'public' })
-  const gather = brain.research?.audience.where_they_gather.map(w => `${w.name} (${w.platform})`).join(', ')
+  // Only from a dossier made with a web search: one made from your files never reaches a search (S4).
+  const gather = webSafeResearch(brain)?.audience.where_they_gather.map(w => `${w.name} (${w.platform})`).join(', ')
 
   const { data, sources, evidence } = await researchThenShape(ctx, {
     system: `${SYSTEM}\n\n${skillsPrompt('distribution')}`,

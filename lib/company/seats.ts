@@ -9,8 +9,9 @@
 import { cache } from 'react'
 import { db } from '@/lib/db'
 import { EXEC_KEYS, RETIRED_SEAT_KEYS, type ExecKey } from '@/lib/engine/schemas'
-import { DEFAULT_KEY, allowedRef, setModelOverrides, type AgentKey } from '@/lib/llm/models'
+import { AGENT_KEYS, DEFAULT_KEY, allowedRef, modelFor, setModelOverrides, type AgentKey } from '@/lib/llm/models'
 import { overlaps } from './registry'
+import { noteModelsLoaded } from './privacy'
 
 export type SeatStatusValue = 'active' | 'off' | 'retired'
 export const SEAT_CAPABILITIES = ['web', 'files', 'sql', 'records'] as const
@@ -78,6 +79,17 @@ export async function loadModelOverrides(): Promise<void> {
     readSeats(),
   ])
   setModelOverrides(mergeModels((data?.agent_models ?? {}) as Record<string, string>, seats))
+  // Each Ollama model on this computer is asked where it really runs (review 4a, S3), so a cloud
+  // model under another name reads as remote everywhere, the gateway included. Cached; never fails.
+  await probeSeatModels()
+  // Keep everything on this computer follows the models when it is unset (lib/company/privacy.ts).
+  noteModelsLoaded()
+}
+
+async function probeSeatModels(): Promise<void> {
+  const { onThisComputer, probeOllama } = await import('./local')
+  const models = new Set(AGENT_KEYS.map(k => modelFor(k)).filter(r => r.provider === 'ollama' && onThisComputer(r)).map(r => r.model))
+  await Promise.all([...models].map(m => probeOllama(m).catch(() => null)))
 }
 
 /** At boot: any seed seat a restore or an old database lacks is put back. */

@@ -165,3 +165,13 @@ describe('Slice 3b-3: minutes, and calls from call events', () => {
     expect(minutesText([2, 2])).toBe('about 2 min of AI time')
   })
 })
+
+describe('Slice 4a-1: the one rule for "on this computer"', () => {
+  it('a cloud Ollama model and an Ollama elsewhere on the network are never "free on your computer"', () => {
+    process.env.OLLAMA_HOST = 'http://127.0.0.1:11434'
+    expect(labelFor([{ provider: 'ollama', model: 'gpt-oss:120b-cloud' }])).toBeNull()
+    process.env.OLLAMA_HOST = 'http://192.168.1.20:11434'
+    expect(labelFor([{ provider: 'ollama', model: 'qwen3:8b' }])).toBeNull()
+    delete process.env.OLLAMA_HOST
+  })
+})

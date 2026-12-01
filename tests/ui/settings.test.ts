@@ -56,16 +56,32 @@ const render = (over: Partial<SettingsView> = {}) => renderToStaticMarkup(create
 describe('Settings sections', () => {
   it('are the design’s, in its order', () => {
     expect(SETTINGS_SECTIONS.map(s => s.label)).toEqual([
-      'Your AI', 'Night shift', 'Connections', 'Spend and caps', 'Away and Pause', 'Backups', 'Privacy', 'Your product', 'Advanced',
+      'Your AI', 'Night shift', 'Repeats', 'Connections', 'Spend and caps', 'Away and Pause', 'Backups', 'Privacy', 'Your product', 'Advanced',
     ])
+  })
+
+  it('Repeats shows only once a repeat exists (week-one rule, Slice 4a-5)', () => {
+    const none = render()
+    expect(none).not.toContain('<section id="repeats"')
+    expect(none).not.toContain('href="#repeats"')
+    const html = renderToStaticMarkup(createElement(SettingsScreen, { view: { ...VIEW, repeats: [
+      { id: 'r1', name: 'Check this week’s sign-ups', words: 'Every Monday', last: null, next: '2026-12-14T02:00:00.000Z', paused: false, held: false },
+      { id: 'r2', name: 'Monthly numbers', words: 'Every month on the 1st', last: '2026-12-01T02:00:00.000Z', next: null, paused: false, held: true },
+    ] }, tz: 'UTC' }))
+    expect(html).toContain('<section id="repeats"')
+    expect(html).toContain('href="#repeats"')
+    expect(html).toContain('Every Monday · hasn’t run yet · next Mon 14 Dec')
+    expect(html).toContain('Restored from a backup')
+    expect(html).toMatch(/>Resume</)
   })
 
   it('render in that order, each with a heading, and the list at the top links to every one', () => {
     const html = render()
-    const at = SETTINGS_SECTIONS.map(s => html.indexOf(`<section id="${s.id}"`))
+    const shown = SETTINGS_SECTIONS.filter(s => s.id !== 'repeats')
+    const at = shown.map(s => html.indexOf(`<section id="${s.id}"`))
     expect(at.every(i => i > 0)).toBe(true)
     expect([...at].sort((a, b) => a - b)).toEqual(at)
-    for (const s of SETTINGS_SECTIONS) {
+    for (const s of shown) {
       expect(html).toContain(`href="#${s.id}"`)
       expect(html).toMatch(new RegExp(`<h2 id="${s.id}-heading"[^>]*>${s.label}</h2>`))
     }
@@ -190,11 +206,13 @@ describe('where backups go', () => {
     expect(backupPlace({}, 'linux', home, () => true)).toEqual({ folder: join(home, '.local', 'share', 'markos', 'backups'), where: 'here' })
     expect(backupPlace({ LOCALAPPDATA: 'C:/Users/sam/AppData/Local' }, 'win32', home, () => true)).toEqual({ folder: join('C:/Users/sam/AppData/Local', 'MarkOS', 'backups'), where: 'here' })
   })
-  it('matches what scripts/markos.mjs does', () => {
+  it('matches what scripts/markos.mjs does (scripts/paths.mjs backupDirFor; tests/utils/backup-dir.test.ts)', () => {
     const src = read(join(repo, 'scripts/markos.mjs'))
-    expect(src).toContain("if (process.env.MARKOS_BACKUP_DIR) return process.env.MARKOS_BACKUP_DIR")
-    expect(src).toContain("'MarkOS Backups'")
-    expect(src).toContain("path.join(SUPPORT, 'backups')")
+    expect(src).toContain('backupDirFor({ support: SUPPORT, policy: await readAiPolicy(SUPPORT)')
+    const paths = read(join(repo, 'scripts/paths.mjs'))
+    expect(paths).toContain("if (env.MARKOS_BACKUP_DIR) return { folder: env.MARKOS_BACKUP_DIR, where: 'custom' }")
+    expect(paths).toContain("'MarkOS Backups'")
+    expect(paths).toContain("p.join(support, 'backups')")
   })
 })
 

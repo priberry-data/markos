@@ -3,18 +3,23 @@
 # everything in the local database) — the part git doesn't hold.
 #
 # Writes a compressed dump to iCloud Drive (MarkOS Backups), so it survives
-# this Mac. Keeps the last 30. Runs after every night shift; run it by hand any
+# this Mac, unless Keep everything on this computer is on. Keeps the last 30. Runs after every night shift; run it by hand any
 # time:  ./scripts/backup-data.sh
 # Restore on a new Mac:  ./scripts/restore-data.sh <file>
 set -e
 export DOCKER_HOST="unix://$HOME/.colima/default/docker.sock"
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
 
-ICLOUD="$HOME/Library/Mobile Documents/com~apple~CloudDocs"
-if [ -n "$MARKOS_HOME" ]; then DEST="$MARKOS_HOME/backups"
-elif [ -d "$ICLOUD" ]; then DEST="$ICLOUD/MarkOS Backups"; else DEST="$HOME/Library/Application Support/MarkOS/backups"; fi
-DEST="${MARKOS_BACKUP_DIR:-$DEST}"
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
+# Where: scripts/paths.mjs backupDirFor (MARKOS_BACKUP_DIR; else iCloud Drive on a Mac unless Keep
+# everything on this computer is on; else the MarkOS folder). If that can't be worked out, the
+# MarkOS folder on this computer: never iCloud Drive by guess.
+NODE="$HOME/.local/node-arm64/bin/node"; [ -x "$NODE" ] || NODE="$(command -v node)"
+DEST="$("$NODE" "$REPO/scripts/backup-dir.mjs" 2>/dev/null)" || DEST=""
+if [ -z "$DEST" ]; then
+  if [ -n "$MARKOS_HOME" ]; then DEST="$MARKOS_HOME/backups"; else DEST="$HOME/Library/Application Support/MarkOS/backups"; fi
+  DEST="${MARKOS_BACKUP_DIR:-$DEST}"
+fi
 PID="$(grep -m1 '^project_id' "$REPO/supabase/config.toml" | cut -d'"' -f2)"
 mkdir -p "$DEST"
 FILE="$DEST/markos-$(date +%Y-%m-%d-%H%M).sql.gz"
@@ -23,7 +28,6 @@ FILE="$DEST/markos-$(date +%Y-%m-%d-%H%M).sql.gz"
 # social_tokens (the X / LinkedIn OAuth tokens) never leave this Mac: after a
 # restore, reconnect the accounts in Settings.
 if grep -qx 'MARKOS_DB=native' "$REPO/.env.local" 2>/dev/null; then
-  NODE="$HOME/.local/node-arm64/bin/node"; [ -x "$NODE" ] || NODE="$(command -v node)"
   "$NODE" "$REPO/scripts/native-db.mjs" dump "$FILE.partial"
 else
 docker exec "supabase_db_${PID:-markos}" pg_dump -U postgres --data-only --schema=public --no-owner --no-privileges \

@@ -123,9 +123,14 @@ describe('a second Mac install (MARKOS_HOME, MARKOS_PORT) keeps to its own', () 
     expect(job).not.toContain('<string>$HOME/Library/Logs/MarkOS')
   })
 
-  it("its backups stay in its own folder, not the usual install's iCloud folder", () => {
+  it("its backups stay in its own folder, not the usual install's iCloud folder", async () => {
+    // Since Slice 4a-1 the rule lives in scripts/paths.mjs backupDirFor, which markos.mjs calls.
     const src = read('markos.mjs')
-    const body = src.slice(src.indexOf('function backupDir()'), src.indexOf('async function backup()'))
-    expect(body).toMatch(/IS_MAC && !process\.env\.MARKOS_HOME && fs\.existsSync\(icloud\)/)
+    const body = src.slice(src.indexOf('async function backupDir()'), src.indexOf('async function backup()'))
+    expect(body).toMatch(/backupDirFor\(\{/)
+    const { backupDirFor } = await import('../../scripts/paths.mjs')
+    const mac = { platform: 'darwin', home: '/Users/me', icloudExists: true, support: '/second/home' }
+    expect(backupDirFor({ ...mac, env: { MARKOS_HOME: '/second/home' } }).where).toBe('here')
+    expect(backupDirFor({ ...mac, env: {} }).where).toBe('icloud')
   })
 })

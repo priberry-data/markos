@@ -15,6 +15,8 @@ import { plainRole } from '@/lib/ui/seats'
 
 const SCOPE_DIRS = ['app', 'components', 'lib/ui']
 const SCOPE_FILES = ['lib/engine/execs/inbox.ts', 'lib/company/brief-email.ts', 'lib/company/price-text.ts', 'lib/company/price.ts',
+  // Slice 4a: the switch's refusals and the AI's place.
+  'lib/company/local.ts', 'lib/company/privacy.ts', 'lib/company/faults.ts', 'lib/company/ai-test.ts',
   'lib/company/decisions.ts', 'lib/company/gaps.ts',
   // Everything the new screens render from older folders (tests/ui/pages.ts).
   ...RENDERED_ELSEWHERE]

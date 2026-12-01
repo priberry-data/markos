@@ -5,7 +5,8 @@ import { assertNotPaused } from '@/lib/company/controls'
 import { shown } from '@/lib/company/marks'
 import { routeAsk, submitAsk, type AskOrigin, type PastedRange } from '@/lib/company/router'
 import { pendingCounts } from '../status'
-import { MorningBriefSchema, EXEC_KEYS, type ExecKey, type MorningBrief } from '../schemas'
+import { MorningBriefSchema, MorningBriefSmallSchema, EXEC_KEYS, type ExecKey, type MorningBrief } from '../schemas'
+import { answersSimply, fromSmallBrief } from '@/lib/company/ai-test'
 import { applyModelSettings, portfolio, renderPortfolio } from './context'
 import { analyse, renderAnalytics } from './analytics'
 import { CHIEF_OF_STAFF_RULES, EXECS } from './roster'
@@ -124,8 +125,7 @@ export async function writeBrief(nightId: string, signal?: AbortSignal): Promise
     `### ${EXECS[r.exec as ExecKey]?.title ?? r.exec} · ${r.product_id ? name.get(r.product_id) : 'portfolio'}\n${JSON.stringify(r.report)}`,
   ).join('\n\n')
 
-  const { data: brief } = await generateObject({ agent: 'chief_of_staff', signal }, {
-    system: `${CHARTER}\n\nYou are the founder's Chief of Staff writing the morning brief. It is the first thing they read.
+  const briefSystem = `${CHARTER}\n\nYou are the founder's Chief of Staff writing the morning brief. It is the first thing they read.
 ${skillsPrompt('chief_of_staff')}
 
 - Lead with what needs them: decisions, approvals, numbers only they have.
@@ -134,8 +134,8 @@ ${skillsPrompt('chief_of_staff')}
 - Gather the execs' moves into the company's next moves: deduplicated, conflicts resolved, most important first.
 - Be concrete: product names, counts, what exactly is waiting. No filler, no praise.
 - If the night was cut short or something failed, say so first.
-${CHIEF_OF_STAFF_RULES}`,
-    prompt: `PRODUCTS:\n${renderPortfolio(products)}
+${CHIEF_OF_STAFF_RULES}`
+  const briefPrompt = `PRODUCTS:\n${renderPortfolio(products)}
 
 NIGHT LOG:\n${JSON.stringify(night?.log ?? [])}
 ${night?.paused_reason ? `THE NIGHT WAS CUT SHORT: ${night.paused_reason}` : ''}
@@ -156,10 +156,11 @@ TASKS IN THE LAST DAY:\n${(tasks ?? []).map(t => t.tainted
       ? `- ${t.exec} · ${t.product_id ? name.get(t.product_id) : 'portfolio'} · ${t.status}: ${shown('', true, t.taint_kind as string | null)}`
       : `- ${t.exec} · ${t.product_id ? name.get(t.product_id) : 'portfolio'} · ${t.status}: ${t.task}${t.result_summary ? ` → ${t.result_summary}` : ''}${t.error_message ? ` (${t.error_message})` : ''}`).join('\n') || '- none'}
 
-EXEC REPORTS:\n${reportText || '(none were written)'}`,
-    schema: MorningBriefSchema,
-    purpose: 'brief',
-  })
+EXEC REPORTS:\n${reportText || '(none were written)'}`
+  // Small-model mode (Slice 4a-3, D25): headline, overnight and today's focus; no decisions.
+  const brief: MorningBrief = answersSimply('chief_of_staff')
+    ? fromSmallBrief((await generateObject({ agent: 'chief_of_staff', signal }, { system: briefSystem, prompt: `${briefPrompt}\n\nAnswer with headline, overnight and today_focus only.`, schema: MorningBriefSmallSchema, purpose: 'brief' })).data)
+    : (await generateObject({ agent: 'chief_of_staff', signal }, { system: briefSystem, prompt: briefPrompt, schema: MorningBriefSchema, purpose: 'brief' })).data
 
   await recordNote({ seat: 'chief_of_staff', about: 'report', nightId, text: `Morning brief is ready: ${brief.headline}` })
   const { error } = await supabase.from('nights').update({ brief, analytics: { portfolio: whole, products: products.map((p, i) => ({ name: p.name, ...each[i] })) } }).eq('id', nightId)

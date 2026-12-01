@@ -1,10 +1,12 @@
-import { researchThenShape, type CallContext } from '@/lib/company/llm'
+import { generateObject, researchThenShape, type CallContext } from '@/lib/company/llm'
 import { CHARTER } from '../charter'
 import { scrapeUrl } from '@/lib/api/firecrawl'
 import { renderBrief, type Brain } from '../brain'
 import { ResearchSchema, type Research } from '../schemas'
 import { verifySources } from '../sources'
 import type { Source } from '@/lib/llm/types'
+import { readPublicPage } from '../execs/public-page'
+import { repoDigest } from '../execs/repo-digest'
 
 // REX — market research, grounded in the live web.
 //
@@ -87,4 +89,44 @@ ${site.slice(0, 6000) || '(unavailable)'}`,
     removedCitations: verified.removed.length,
     siteRead,
   }
+}
+
+/** What a dossier made without a web search says beside every claim (FINAL A7, Slice 4a-6). */
+export const NOT_CONFIRMED = 'not confirmed from a source'
+/** The research step's detail, and the strategy card's line, when no web search ran. */
+export const NO_SEARCH_DETAIL = 'Made without a web search: market claims aren’t confirmed from a source'
+
+/**
+ * The marketing plan's research without a web search (FINAL A7): one call, over what this computer
+ * already has: the founder's brief and confirmed intake answers, the site text this computer
+ * fetched itself, and the repo digest MarkOS read by code (secret files left out). No grounded call
+ * and no file paths: the call has no tools and no way out, so holding the site text and the private
+ * digest together is allowed (FINAL §5). Sources are empty and the dossier is marked unconfirmed.
+ */
+export async function runResearchNoSearch(ctx: CallContext, brain: Brain): Promise<ResearchResult> {
+  const product = brain.product
+  const site = product.url ? ((await readPublicPage(product.url)) ?? '').slice(0, 12_000) : ''
+  const siteRead = site.trim().length > 200
+  const repos = (product as typeof product & { repo_paths?: string[] | null }).repo_paths ?? []
+  const digest = repos.length ? (await repoDigest(repos)).slice(0, 24_000) : ''
+  const { data } = await generateObject(ctx, {
+    system: SYSTEM,
+    purpose: 'research without search',
+    maxOutputTokens: 10_000,
+    prompt: `${renderBrief(brain, { audience: 'files' })}
+
+## THE PRODUCT'S OWN WEBSITE (${siteRead ? 'text this computer read just now' : 'could not be read'})
+${site || '(unavailable)'}
+${digest ? `\n## THE PRODUCT'S OWN FILES (read by MarkOS; secret files left out)\n${digest}\n` : ''}
+## YOUR TASK
+There is no web search for this plan. Using ONLY the brief, the website text and the files above (and no knowledge from memory about named companies, prices or numbers), fill the research structure for "${product.name}":
+- product.* from the website text and the files.
+- market, competitors, audience and questions: only what the material above says or what follows plainly from it; name a competitor only if the material names it.
+- Every "source" field is null: nothing here was confirmed from a source.
+- Everything you would need a web search to confirm goes in "unknowns".`,
+    schema: ResearchSchema,
+  })
+  // No citation survives: there were no sources to cite.
+  const verified = verifySources(data, [])
+  return { research: { ...verified.data, unconfirmed: true }, sources: [], removedCitations: verified.removed.length, siteRead }
 }

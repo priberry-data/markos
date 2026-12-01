@@ -23,6 +23,8 @@ export interface AskRow {
   thread_id?: string | null
   /** Built from a customer's words or pasted text. */
   tainted?: boolean
+  /** Who asked: 'founder', 'decision' or 'routine' (a run of one of your repeats, 4a-5). */
+  origin?: string | null
 }
 
 export interface AskTask {
@@ -130,7 +132,7 @@ export function askState(d: Pick<AskRow, 'status' | 'clarify' | 'error_message'>
   return { word: 'Done', reason: null }
 }
 
-const ASK_COLS = 'id, text, target_exec, clarify, status, error_message, created_at, answer, outcome, thread_id'
+const ASK_COLS = 'id, text, target_exec, clarify, status, error_message, created_at, answer, outcome, thread_id, origin'
 const TASK_COLS = 'id, directive_id, root_id, exec, product_id, task, status, origin, result, result_summary, error_message, created_at, finished_at'
 
 export interface Ask extends AskRow { tasks: AskTask[]; gaps: GapOfAsk[]; state: AskState }
@@ -205,6 +207,18 @@ export interface ThreadAsk extends Ask {
   decisions: ThreadDecision[]
   /** What happened on it, in order (lib/ui/ask-events.ts). */
   events?: AskEventLine[]
+  /** The repeat made from this ask, if any (Slice 4a-5). */
+  repeat?: { id: string; words: string } | null
+}
+
+/**
+ * Can this ask become a repeat ("Repeat this", Slice 4a-5)? One you typed, not marked or pasted,
+ * finished, with exactly one part for one seat. lib/company/routines.ts makeRoutine checks again.
+ */
+export function canRepeat(a: Pick<ThreadAsk, 'origin' | 'tainted' | 'pasted' | 'status' | 'tasks' | 'state' | 'repeat'>): boolean {
+  const parts = a.tasks.filter(t => !t.parent_id)
+  return a.origin === 'founder' && !a.tainted && a.pasted.length === 0 && a.status === 'routed' && !a.repeat
+    && a.state.word === 'Done' && parts.length === 1 && parts[0].exec !== 'founder' && parts[0].status === 'done'
 }
 
 export interface Thread {
@@ -275,7 +289,11 @@ export async function getThread(id: string): Promise<Thread | null> {
   })
   const { askEvents } = await import('./ask-events')
   const events = await askEvents(asks.map(a => ({ id: a.id, taskIds: a.tasks.map(t => t.id) }))).catch(() => new Map<string, AskEventLine[]>())
-  const withEvents = asks.map(a => ({ ...a, events: events.get(a.id) ?? [] }))
+  // The repeats made from these asks (4a-5). Read-only here; lib/company/routines.ts writes them.
+  const { data: reps } = await supabase.from('routines').select('id, source_directive_id, cadence, weekday, monthday').in('source_directive_id', ids).is('deleted_at', null)
+  const { cadenceWords } = await import('@/lib/company/routines')
+  const repeatOf = new Map((reps ?? []).map(r => [r.source_directive_id as string, { id: r.id as string, words: cadenceWords(r as Parameters<typeof cadenceWords>[0]) }]))
+  const withEvents = asks.map(a => ({ ...a, events: events.get(a.id) ?? [], repeat: repeatOf.get(a.id) ?? null }))
   return { root, asks: withEvents, seat: threadSeat(withEvents) }
 }
 

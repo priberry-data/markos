@@ -10,6 +10,7 @@ import { callsLabel, costLabel, type CallRow } from './calls'
 import { needsYou, needsYouCount } from './needs-you'
 import { lastFinishedNight, nightDetail, runningNight } from './nights'
 import { overnightLines, stepCounts, type NightRow } from './what-happened'
+import { tonightLine, type NightPlan } from '@/lib/company/planner'
 
 export interface StatusInput {
   /** The shift running now, with the step it's on (already safe to show). */
@@ -77,6 +78,41 @@ export function statusLine(v: StatusInput): StatusLine {
 
 export interface Overnight { nightId: string; headline: string | null; lines: NightRow[] }
 
+/** Tonight's plan (Slice 4a-7): "Tonight: ≈ 12 AI calls · stops by 07:00 · free on your computer". */
+export interface TonightView { line: string; steps: string[]; moved: string[]; skipped?: string[] }
+
+/** The plan as Today shows it. Pure. A held repeat whose next night is a new period is skipped, not moved (D5). */
+export function tonightView(plan: Pick<NightPlan, 'steps' | 'overflow' | 'totals' | 'stopsBy' | 'label'>): TonightView {
+  const skips = (s: NightPlan['overflow'][number]) => s.kind === 'repeat' && s.keeps === false
+  return {
+    line: tonightLine(plan), steps: plan.steps.map(s => s.name),
+    moved: plan.overflow.filter(s => !skips(s)).map(s => s.name),
+    skipped: plan.overflow.filter(skips).map(s => s.name),
+  }
+}
+
+/** The next time the shift starts at this hour. */
+function nextShift(hour: number, at: Date): Date {
+  const d = new Date(at)
+  d.setHours(hour, 0, 0, 0)
+  if (d.getTime() <= at.getTime()) d.setDate(d.getDate() + 1)
+  return d
+}
+
+/** Tonight's plan for the next scheduled shift, or null (no schedule, a shift running, or a read failed). No AI call. */
+async function readTonight(schedule: { hour: number } | null, running: boolean): Promise<TonightView | null> {
+  if (!schedule || running) return null
+  try {
+    const [{ portfolio }, { tonightPlan }, { NIGHT_ATTEMPTS, PORTFOLIO_REPORTS }] = await Promise.all([
+      import('@/lib/engine/execs/context'), import('@/lib/company/tonight'), import('@/lib/engine/execs/night'),
+    ])
+    const products = (await portfolio()).filter(p => p.night_enabled)
+    return tonightView(await tonightPlan(products, { start: nextShift(schedule.hour, now()), attemptCap: NIGHT_ATTEMPTS, portfolioReports: PORTFOLIO_REPORTS.length }))
+  } catch {
+    return null
+  }
+}
+
 export interface TodayView {
   greeting: string
   status: StatusLine
@@ -85,6 +121,7 @@ export interface TodayView {
   count: number
   overnight: Overnight | null
   asks: Ask[]
+  tonight?: TonightView | null
 }
 
 export function greetingAt(hour: number, name: string | null): string {
@@ -102,6 +139,7 @@ export async function todayView(): Promise<TodayView> {
     running ? nightDetail(running) : null,
   ])
   const schedule = readNightSchedule()
+  const tonight = await readTonight(schedule, Boolean(running))
   const runningStep = runDetail ? (runDetail.rows.at(-1)?.step ?? 'starting') : null
   return {
     greeting: greetingAt(now().getHours(), (profile?.name as string | null)?.split(' ')[0] || null),
@@ -117,5 +155,6 @@ export async function todayView(): Promise<TodayView> {
     count: needsYouCount(items),
     overnight: last && lastDetail ? { nightId: last.id, headline: last.brief?.headline ?? null, lines: overnightLines(lastDetail.rows) } : null,
     asks,
+    tonight,
   }
 }

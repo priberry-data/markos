@@ -22,7 +22,7 @@ import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import readline from 'node:readline/promises'
-import { logDir, osName, supportDir } from './paths.mjs'
+import { backupDirFor, logDir, osName, readAiPolicy, supportDir } from './paths.mjs'
 import { applySettings, isOurCronLine, nightSchedule, scheduleAtInstall, winTaskSettings } from './night-schedule.mjs'
 import { nextEnv } from './next-env.mjs'
 import { uninstall as runUninstall } from './uninstall.mjs'
@@ -227,17 +227,16 @@ async function night() {
   if (started) await stopIfIdle()
 }
 
-function backupDir() {
-  if (process.env.MARKOS_BACKUP_DIR) return process.env.MARKOS_BACKUP_DIR
-  // On a Mac, iCloud Drive (so backups survive the computer) when it's there. Not for a second
-  // install or a test (MARKOS_HOME): it would write into, and prune, the usual install's backups.
+async function backupDir() {
+  // MARKOS_BACKUP_DIR, else iCloud Drive on a Mac (so backups survive the computer) unless Keep
+  // everything on this computer is on (F7), or this is a second install or a test (MARKOS_HOME):
+  // it would write into, and prune, the usual install's backups. scripts/paths.mjs backupDirFor.
   const icloud = path.join(os.homedir(), 'Library', 'Mobile Documents', 'com~apple~CloudDocs')
-  if (IS_MAC && !process.env.MARKOS_HOME && fs.existsSync(icloud)) return path.join(icloud, 'MarkOS Backups')
-  return path.join(SUPPORT, 'backups')
+  return backupDirFor({ support: SUPPORT, policy: await readAiPolicy(SUPPORT), icloudExists: fs.existsSync(icloud) }).folder
 }
 
 async function backup() {
-  const dest = backupDir()
+  const dest = await backupDir()
   mkdir(dest)
   const stamp = new Date().toISOString().slice(0, 16).replace('T', '-').replace(':', '')
   const file = path.join(dest, `markos-${stamp}.sql.gz`)
@@ -525,7 +524,7 @@ async function uninstall(args) {
     launchAgents: path.join(os.homedir(), 'Library', 'LaunchAgents'),
     unitDir: path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'systemd', 'user'),
     appsDir: path.join(process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share'), 'applications'),
-    desktop: desktopDir, backupDir: backupDir(), dockerInstall: dockerInstall(),
+    desktop: desktopDir, backupDir: await backupDir(), dockerInstall: dockerInstall(),
     run: (c, a, o = {}) => spawnSync(c, a, { encoding: 'utf8', windowsHide: true, stdio: [o.input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'], ...o }),
     alive, kill: (pid) => process.kill(pid), sleep, health, ask, say,
     cwdOf: (pid) => cwdOf(pid), programsUnder: (dir) => programsUnder(dir),
