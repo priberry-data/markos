@@ -1,10 +1,11 @@
 // Slice 3b-4: the team room and AI meetings are gone. Their tables stay (D12: dropped in Slice 5,
 // after a backup, once both restore paths skip COPY blocks for missing tables), but no source
 // file outside the migrations reads or writes them, and no page or route for them is left.
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { read, rel, sourceFiles } from '../ui/source'
+import { readSource } from '../source'
 
 const repo = resolve(__dirname, '../..')
 const files = sourceFiles('lib', 'app', 'components')
@@ -15,7 +16,7 @@ describe('no team room, no meetings', () => {
     const touching = files.filter(f => /from\(\s*['"](team_messages|meetings)['"]\s*\)/.test(src(f))).map(rel)
     expect(touching).toEqual([])
     const scripts = readdirSync(join(repo, 'scripts')).filter(f => /\.(mjs|js|ts)$/.test(f))
-      .filter(f => /from\(\s*['"](team_messages|meetings)['"]\s*\)/.test(readFileSync(join(repo, 'scripts', f), 'utf8')))
+      .filter(f => /from\(\s*['"](team_messages|meetings)['"]\s*\)/.test(readSource(join(repo, 'scripts', f))))
     expect(scripts).toEqual([])
   })
 

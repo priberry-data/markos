@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { readFileSync } from 'node:fs'
 import { nextMidnight, publishWake, readNextPost, shouldStart, TICK_MS, WINDOW_MS } from '../../scripts/publish-wake.mjs'
 import { adoptServer } from '../../scripts/adopt.mjs'
+import { readSource } from '../source'
 
 // The hourly post check (Slice 4b-3, F6; review 4b round 2, must-fix 1): it starts MarkOS only
 // when a post is due within the hour and sends aren't held, then owns the whole job, since the
@@ -173,7 +173,7 @@ describe('markos.mjs publish', () => {
     const plain = harness({ posts: [at(10, 20)] })
     expect(await publishWake({ ...plain.h, windowOpen: () => false, adopt: async () => { adopted++; return true } })).toBe('posted-check')
     expect(adopted).toBe(1)
-    expect(readFileSync('scripts/markos.mjs', 'utf8').replace(/\r\n/g, '\n')).toMatch(/windowOpen, adopt, serverAlive: \(\) => \{ const pid = readPid\(SERVER_PID\); return Boolean\(pid && alive\(pid\)\) \},/)
+    expect(readSource('scripts/markos.mjs')).toMatch(/windowOpen, adopt, serverAlive: \(\) => \{ const pid = readPid\(SERVER_PID\); return Boolean\(pid && alive\(pid\)\) \},/)
   })
 
   it('opened meanwhile (markos.mjs open turned it into a normal server): the check leaves it running', async () => {
@@ -224,11 +224,11 @@ describe('markos.mjs publish', () => {
   })
 
   it('no handoff file any more: one check owns the job', () => {
-    expect(readFileSync('scripts/publish-wake.mjs', 'utf8').replace(/\r\n/g, '\n')).not.toMatch(/publish-check/)
+    expect(readSource('scripts/publish-wake.mjs')).not.toMatch(/publish-check/)
   })
 
   it('markos.mjs passes the start that says whether it started the server, and a stop that keeps an opened server', () => {
-    const src = readFileSync('scripts/markos.mjs', 'utf8').replace(/\r\n/g, '\n')
+    const src = readSource('scripts/markos.mjs')
     expect(src).toMatch(/\/\/ Database, build, server\. Returns true if this call started the server\./)
     expect(src).toMatch(/publishWake\(\{[\s\S]{0,200}start, health, sleep, say, stop: \(\) => stopIfIdle\(\{ keepOpened: true \}\)/)
     expect(src).toMatch(/if \(keepOpened\) \{ const h = await health\(\); if \(h && h\.noWake !== true\)/)
@@ -236,7 +236,7 @@ describe('markos.mjs publish', () => {
 })
 
 describe('the Mac launch paths (final check)', () => {
-  const sh = (f: string) => readFileSync(`scripts/${f}`, 'utf8').replace(/\r\n/g, '\n')
+  const sh = (f: string) => readSource(`scripts/${f}`)
   it('lib-start.sh adopt_server: only a noWake server, the token through stdin, POST /api/opened', () => {
     const lib = sh('lib-start.sh')
     const fn = lib.slice(lib.indexOf('adopt_server() {'), lib.indexOf('\n}\n', lib.indexOf('adopt_server() {')))
@@ -284,7 +284,7 @@ describe('opening MarkOS on the post check\'s server (review 4b round 2, must-fi
   })
 
   it('open adopts before the no-browser path and then owns the server; night and start adopt too', () => {
-    const src = readFileSync('scripts/markos.mjs', 'utf8').replace(/\r\n/g, '\n')
+    const src = readSource('scripts/markos.mjs')
     const open = src.slice(src.indexOf('async function open()'), src.indexOf('async function stop()'))
     expect(open.indexOf('const owned = started || await adopt()')).toBeGreaterThan(-1)
     expect(open.indexOf('const owned = started || await adopt()')).toBeLessThan(open.indexOf('if (!browser)'))

@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { db } from '@/lib/db'
 import { spendScope, withSpend, ZERO_BILLED } from '@/lib/company/call'
@@ -8,6 +7,7 @@ import { startLaunch } from '@/lib/engine/orchestrator'
 import { nightTask } from '@/lib/engine/execs/night'
 import { resetControls } from './controls-helpers'
 import { newProduct } from './work-helpers'
+import { readSource } from '../source'
 
 // The checks left over from Slice 4a's last review round (departures-4a.md, "After release"):
 // a root that can't be read makes refused work wait; a repeat's task refused in the middle of its
@@ -110,7 +110,7 @@ describe('startLaunch', () => {
   })
 
   it('the night passes its Stop to it', () => {
-    expect(readFileSync('lib/engine/execs/night.ts', 'utf8')).toMatch(/startLaunch\(p\.id, \{ signal \}\)/)
+    expect(readSource('lib/engine/execs/night.ts')).toMatch(/startLaunch\(p\.id, \{ signal \}\)/)
   })
 })
 

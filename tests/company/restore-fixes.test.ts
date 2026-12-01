@@ -9,6 +9,7 @@ import { db } from '@/lib/db'
 import { POST as taskAction } from '@/app/api/tasks/[id]/route'
 import { cancelJob } from '@/lib/utils/jobs'
 import { resetControls } from './controls-helpers'
+import { readSource } from '../source'
 
 // What a restore leaves behind (review fixes). A backup loads with triggers paused, so rows
 // arrive exactly as they were, even from before Phase 0: room tasks stamped 'founder', customer
@@ -123,7 +124,7 @@ describe('markos_after_restore', () => {
 
 describe('the restore scripts', () => {
   it('native: one transaction, the after-restore step inside it, Pause read first', () => {
-    const src = fs.readFileSync(path.join(repo, 'scripts/native-db.mjs'), 'utf8')
+    const src = readSource(path.join(repo, 'scripts/native-db.mjs'))
     const body = src.slice(src.indexOf('async function restore(file)'))
     const at = (s: string) => { const i = body.indexOf(s); expect(i, s).toBeGreaterThan(-1); return i }
     expect(at('paused_at')).toBeLessThan(at("'begin'"))
@@ -133,7 +134,7 @@ describe('the restore scripts', () => {
   })
 
   it('Docker: Pause read before the reset; one transaction that clears the seeded rows and ends with the after-restore step', () => {
-    const src = fs.readFileSync(path.join(repo, 'scripts/restore-data.sh'), 'utf8')
+    const src = readSource(path.join(repo, 'scripts/restore-data.sh'))
     const docker = src.slice(src.indexOf('supabase db reset') - 400)
     expect(docker.indexOf('paused_at')).toBeLessThan(docker.indexOf('supabase db reset'))
     expect(src).toMatch(/delete from (public\.)?company_controls/)
@@ -142,12 +143,12 @@ describe('the restore scripts', () => {
   })
 
   it("if Pause can't be read, neither restore changes anything (it never guesses \"not paused\")", () => {
-    const native = fs.readFileSync(path.join(repo, 'scripts/native-db.mjs'), 'utf8')
+    const native = readSource(path.join(repo, 'scripts/native-db.mjs'))
     const body = native.slice(native.indexOf('async function restore(file)'))
     const read = body.slice(body.indexOf('paused_at'), body.indexOf("'begin'"))
     expect(read).not.toMatch(/\.catch\(/)
     expect(read).toMatch(/catch \(err\) \{\s*die\(/)
-    const docker = fs.readFileSync(path.join(repo, 'scripts/restore-data.sh'), 'utf8')
+    const docker = readSource(path.join(repo, 'scripts/restore-data.sh'))
     const line = docker.slice(docker.indexOf('PAUSED="$('), docker.indexOf('load() {'))
     expect(line).not.toMatch(/\|\| true/)
     // One -c query: psql exits non-zero on its error, and the read is all-or-nothing.
@@ -228,7 +229,7 @@ describe.skipIf(!usable)('Slice 3a-1 and 3a-4: the seats and decisions tables an
     const r = nativeDb('restore', full)
     expect(r.status, r.stderr).toBe(0)
     const seats = await sql`select key, model from seats order by key`
-    expect(seats).toHaveLength(12)
+    expect(seats).toHaveLength(13)
     expect(seats.find(s => s.key === 'cmo')!.model).toBeNull()
     // Decisions come back as they were, linked both ways, and nothing reopens.
     const decisions = await sql`select key, state, answer_directive_id from decisions where night_id = ${night} order by key`
@@ -240,13 +241,13 @@ describe.skipIf(!usable)('Slice 3a-1 and 3a-4: the seats and decisions tables an
     expect(link.key).toBe(`brief:${night}:0`)
   })
 
-  it('a backup from before 3a (no seats or decisions in it, with marks and an ask waiting) restores to the 12 seeded seats and the matching decisions', async () => {
+  it('a backup from before 3a (no seats or decisions in it, with marks and an ask waiting) restores to the 13 seeded seats (5a-2: the Checker) and the matching decisions', async () => {
     const old = path.join(tmp, 'before-3a.sql.gz')
     fs.writeFileSync(old, zlib.gzipSync(without(zlib.gunzipSync(fs.readFileSync(full)).toString('utf8'), ['seats', 'decisions'])))
     const r = nativeDb('restore', old)
     expect(r.status, r.stderr).toBe(0)
     const seats = await sql`select key, status, origin from seats order by key`
-    expect(seats.map(s => s.key)).toEqual(['cfo', 'chief_of_staff', 'cmo', 'coo', 'cpo', 'cto', 'cx', 'data', 'ea', 'platform', 'qa', 'sales'])
+    expect(seats.map(s => s.key)).toEqual(['cfo', 'chief_of_staff', 'cmo', 'coo', 'cpo', 'cto', 'cx', 'data', 'ea', 'gate', 'platform', 'qa', 'sales'])
     expect(seats.every(s => s.origin === 'seed')).toBe(true)
     // Every seat active, except the ones retired since (3b-4: Myra's calendar seat; 3b-5: the COO).
     expect(seats.filter(s => s.status !== 'active').map(s => [s.key, s.status])).toEqual([['coo', 'retired'], ['ea', 'retired']])
@@ -443,7 +444,7 @@ describe.skipIf(!usable)('Slice 3b: a backup from before 3b restores (native)', 
 
 describe('Slice 3a-1: the Docker restore clears the seeded seats inside its transaction', () => {
   it('deletes public.seats before the backup loads', () => {
-    const src = fs.readFileSync(path.join(repo, 'scripts/restore-data.sh'), 'utf8')
+    const src = readSource(path.join(repo, 'scripts/restore-data.sh'))
     const block = src.slice(src.indexOf('load() {'), src.indexOf('--single-transaction'))
     expect(block).toMatch(/delete from public\.seats;/)
     expect(block.indexOf('delete from public.seats')).toBeLessThan(block.indexOf('gunzip -c'))
@@ -626,7 +627,7 @@ describe.skipIf(!usable)('Slice 4a: backups and restores with the night fallback
   })
 
   it('rule 11 (Slice 4b-3): a send the backup shows as claimed restores as unsure, never in flight', async () => {
-    const hold = fs.readFileSync(path.join(repo, 'scripts', 'restore-hold.sql'), 'utf8')
+    const hold = readSource(path.join(repo, 'scripts', 'restore-hold.sql'))
     // Inside a transaction that is rolled back: restore-hold.sql also sends approved posts back to drafts.
     let seen: unknown = null
     await sql.begin(async tx => {
@@ -641,7 +642,7 @@ describe.skipIf(!usable)('Slice 4a: backups and restores with the night fallback
   it('neither restore script reads or writes ai-policy.json (the fallback switch and Keep everything on this computer)', () => {
     for (const f of ['scripts/restore-data.sh', 'scripts/native-db.mjs', 'scripts/restore-hold.sql']) {
       const p = path.join(repo, f)
-      if (fs.existsSync(p)) expect(fs.readFileSync(p, 'utf8'), f).not.toContain('ai-policy')
+      if (fs.existsSync(p)) expect(readSource(p), f).not.toContain('ai-policy')
     }
   })
 })
@@ -652,6 +653,8 @@ describe.skipIf(!usable)('Slice 4b-4: a tripped seat through a restore (native)'
   let health = ''
   beforeAll(async () => {
     await sql`update seats set tripped_at = '2100-03-03T22:00:00Z', tripped_reason = 'TEST: restore tripped' where key = 'qa'`
+    // The backup has Analytics on and Engineering untripped, so rule 16's test (5a-5) proves the keep.
+    await sql`update seats set status = 'active', tripped_at = null, tripped_reason = null where key in ('data', 'cto')`
     const [d] = await sql`insert into decisions (key, kind, seat, question, options, created_at) values ('health:seat:qa:TEST-restore', 'health', 'qa', 'TEST: restore health card', '[]', now()) returning id`
     health = d.id
     const r = nativeDb('dump', full)
@@ -676,7 +679,23 @@ describe.skipIf(!usable)('Slice 4b-4: a tripped seat through a restore (native)'
     expect(d).toEqual({ kind: 'health', state: 'open' })
   })
 
+  it('a seat you turned off, or one tripped now, stays so through a restore of a backup where it was on (rule 16, 5a-5)', async () => {
+    await sql`update seats set status = 'off' where key = 'data'`
+    await sql`update seats set tripped_at = '2100-04-04T22:00:00Z', tripped_reason = 'TEST: restore live trip' where key = 'cto'`
+    try {
+      const r = nativeDb('restore', full)
+      expect(r.status, r.stderr).toBe(0)
+      const rows = await sql`select key, status, tripped_reason from seats where key in ('data', 'cto') order by key`
+      expect(rows.map(x => [x.key, x.status, x.tripped_reason])).toEqual([['cto', 'active', 'TEST: restore live trip'], ['data', 'off', null]])
+    } finally {
+      await sql`update seats set status = 'active' where key = 'data'`
+      await sql`update seats set tripped_at = null, tripped_reason = null where key = 'cto'`
+    }
+  })
+
   it('a backup from before 4b-4 (no trip columns in COPY seats) restores with no seat tripped', async () => {
+    // Nothing tripped now either: rule 16 (5a-5) keeps a live trip through any restore.
+    await sql`update seats set tripped_at = null, tripped_reason = null where key = 'qa'`
     const text = zlib.gunzipSync(fs.readFileSync(full)).toString('utf8')
     const old = path.join(tmp, 'before-4b4.sql.gz')
     const before = ['tripped_at', 'tripped_reason', 'trip_cleared_at'].reduce((t, c) => withoutColumn(t, 'seats', c), without(text, ['decisions']))

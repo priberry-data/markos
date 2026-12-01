@@ -1,10 +1,11 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { NextRequest } from 'next/server'
 import { db } from '@/lib/db'
-import { APPROVE_CHANGED, APPROVE_RELOAD, approveContent, editContent, editOutreach, rejectItem } from '@/lib/engine/items'
+import { APPROVE_CHANGED, APPROVE_RELOAD, SNOOZE_DRAFTS_ONLY, UNDO_TOO_LATE, approveContent, editContent, editOutreach, rejectItem, setContentStatus, snoozeItem } from '@/lib/engine/items'
 import { CHANGED, PAUSED } from '@/lib/engine/send-guard'
 import { resetControls } from '../company/controls-helpers'
 import { setClockForTests } from '@/lib/utils/clock'
+import { draftVersion } from '@/lib/company/checker'
 
 // Send sends the words the card showed, once; Approve approves the version the card showed.
 // Resend is faked, and its key here is a fake one, so no email can leave this machine.
@@ -281,12 +282,32 @@ describe('Approve', () => {
   async function draft(fields: Record<string, unknown> = {}) {
     const { data, error } = await db().from('content_items').insert({
       product_id: productId, platform: 'twitter', title: 't', body: 'Draft words', status: 'draft',
-      scheduled_at: new Date(Date.now() + 86400_000).toISOString(), ...fields,
+      scheduled_at: new Date(Date.now() + 86400_000).toISOString(),
+      // A current pass from the Checker (Slice 5a-2), for the words this draft starts with.
+      checked: { version: draftVersion({ title: String(fields.title ?? 't'), body: String(fields.body ?? 'Draft words') }), state: 'passed', code: [], checker: [], by: 'same_ai', model: 'fake:fake', at: '2026-12-29T00:00:00Z' },
+      ...fields,
     }).select('id, updated_at').single()
     if (error) throw error
     return data as { id: string; updated_at: string }
   }
   const status = async (id: string) => (await db().from('content_items').select('status').eq('id', id).single()).data!.status
+
+  it('Undo (back to draft) works until the post goes out; snooze only on a draft (5a-4)', async () => {
+    const d = await draft()
+    await approveContent(d.id, d.updated_at)
+    await setContentStatus(d.id, 'draft')
+    expect(await status(d.id)).toBe('draft')
+    const gone = await draft()
+    await approveContent(gone.id, gone.updated_at)
+    await db().from('content_items').update({ status: 'posted' }).eq('id', gone.id)
+    await expect(setContentStatus(gone.id, 'draft')).rejects.toThrow(UNDO_TOO_LATE)
+    expect(await status(gone.id)).toBe('posted')
+    await expect(snoozeItem('content_items', gone.id)).rejects.toThrow(SNOOZE_DRAFTS_ONLY)
+    expect((await db().from('content_items').select('snoozed_until').eq('id', gone.id).single()).data!.snoozed_until).toBeNull()
+    const { POST } = await import('@/app/api/items/[kind]/[id]/route')
+    const res = await POST(new Request('http://localhost', { method: 'POST', body: JSON.stringify({ action: 'draft' }) }), { params: Promise.resolve({ kind: 'content', id: gone.id }) })
+    expect(res.status).toBe(409)
+  })
 
   it('approves the version on the card, to the microsecond', async () => {
     const d = await draft()   // the database's own clock
@@ -347,7 +368,8 @@ describe('Approve', () => {
     const res = await bulkApprove(new Request('http://localhost/api/items/content/bulk', {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ productId, items: shown }),
     }))
-    expect(await res.json()).toEqual({ success: true, approved: 1, skipped: 1, changed: 1 })
+    // b was edited after its check, so it reads "Edited by you after the check": out of Approve all (5a-2).
+    expect(await res.json()).toMatchObject({ success: true, approved: 1, skipped: 2, changed: 0 })
     expect([await status(a.id), await status(b.id), await status(gap.id), await status(arrived.id)]).toEqual(['approved', 'draft', 'draft', 'draft'])
   })
 })

@@ -23,6 +23,7 @@ const names = (v: unknown) => (Array.isArray(v) ? v.map(x => who(String(x))) : [
 const OUTCOME: Record<string, string> = {
   stopped: 'you stopped it', 'cap:minutes': 'stopped at its time limit', 'cap:paused': 'stopped by Pause',
   'cap:attempts': 'didn’t work after 3 tries', error: 'didn’t work',
+  seat_off: 'stopped: you turned its team member off',
 }
 const ANSWER: Record<string, string> = {
   approved: 'Approve', edited: 'your own version', not_now: 'Not now', declined: 'No', answered: 'your answer', keep: 'Keep it',
@@ -46,6 +47,17 @@ export function eventText(e: Pick<EventRow, 'kind' | 'seat' | 'data'>, cost: str
       if (action === 'records') return 'Your Chief of Staff answered it from MarkOS’s records'
       if (action === 'clarify') return 'Your Chief of Staff asked you one question first'
       if (action === 'unowned') return 'Your Chief of Staff found no one on the team can do it'
+      // A seat's own actions (Slice 5a-1): what its work kept, never its text.
+      const seat = who(e.seat)
+      if (action === 'createChild') return `${seat} passed a part on`
+      if (action === 'postFinding') return `${seat} noted a finding`
+      if (action === 'attachArtifact') {
+        const artifact = str(d.artifact)
+        return artifact === 'draft' ? `${seat} wrote a draft for Review` : artifact === 'pipeline' ? `${seat} added a name to the pipeline` : `${seat} attached the work`
+      }
+      if (action === 'submit') return `${seat} handed in the result`
+      if (action === 'cannotDo') return `${seat} said it couldn’t be done`
+      if (action === 'requestDecision') return `${seat} brought you a decision`
       return 'Your Chief of Staff couldn’t pass it on'
     }
     case 'call': {

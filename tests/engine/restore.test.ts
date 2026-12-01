@@ -5,6 +5,7 @@ import path from 'node:path'
 import zlib from 'node:zlib'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { db } from '@/lib/db'
+import { readSource } from '../source'
 
 // A restore replaces every row. It runs as one transaction, so the running app never sees an empty
 // or half-loaded database and a failed restore changes nothing; and it sends every approved post
@@ -100,7 +101,7 @@ describe.skipIf(!usable)('restoring a backup', () => {
 })
 
 describe('the Docker restore (restore-data.sh)', () => {
-  const src = fs.readFileSync(path.join(repo, 'scripts', 'restore-data.sh'), 'utf8')
+  const src = readSource(path.join(repo, 'scripts', 'restore-data.sh'))
   it('loads in one transaction that stops on the first error', () => {
     const load = src.split('\n').filter(l => /psql/.test(l) && /ON_ERROR_STOP/.test(l))
     expect(load.length).toBeGreaterThan(0)

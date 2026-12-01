@@ -41,7 +41,7 @@ export interface AiPolicy {
 
 export const aiPolicyFile = () => path.join(/*turbopackIgnore: true*/ supportDir(), 'ai-policy.json')
 
-let cache: { mtimeMs: number; file: string; value: AiPolicy } | null = null
+let cache: { mtimeMs: number; size: number; file: string; value: AiPolicy } | null = null
 
 /**
  * A file that is there but can't be read (review 4a): the switch reads as on, and nothing
@@ -56,17 +56,22 @@ export const POLICY_UNREADABLE = 'MarkOS can’t read ai-policy.json in its fold
 export function aiPolicy(): AiPolicy {
   const file = aiPolicyFile()
   let mtimeMs: number
+  let size: number
   try {
-    mtimeMs = fs.statSync(file).mtimeMs
+    const st = fs.statSync(file)
+    mtimeMs = st.mtimeMs
+    size = st.size
   } catch (err) {
     return (err as NodeJS.ErrnoException).code === 'ENOENT' ? {} : UNREADABLE
   }
-  if (cache && cache.file === file && cache.mtimeMs === mtimeMs) return cache.value
+  // Size as well as the time: two writes inside one clock tick (coarse on some Windows file
+  // systems) keep the same mtime, and the second must not be served from the first's cache.
+  if (cache && cache.file === file && cache.mtimeMs === mtimeMs && cache.size === size) return cache.value
   try {
     const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as unknown
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return UNREADABLE
     const value = raw as AiPolicy
-    cache = { mtimeMs, file, value }
+    cache = { mtimeMs, size, file, value }
     return value
   } catch {
     return UNREADABLE

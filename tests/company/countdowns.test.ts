@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { NextRequest } from 'next/server'
 import { db } from '@/lib/db'
@@ -14,6 +13,7 @@ import { ProviderError } from '@/lib/llm/types'
 import { endAway, setAway } from '@/lib/company/controls'
 import { resetControls } from './controls-helpers'
 import { newProduct } from './work-helpers'
+import { readSource } from '../source'
 
 // Slice 4b-5 (D7, F4): countdowns you can see. An unanswered clarify, question or gap card is
 // withdrawn after 7 days, only after its chip was shown during a visit, a later visit came, and a
@@ -223,7 +223,7 @@ describe('on real nights', () => {
 
 describe('the source (F4)', () => {
   it('no default applies by itself: the withdrawal sets no answer and makes no ask', () => {
-    const src = readFileSync('lib/company/decisions.ts', 'utf8').replace(/\r\n/g, '\n')
+    const src = readSource('lib/company/decisions.ts')
     const body = (name: string) => { const i = src.indexOf(`export async function ${name}(`); return src.slice(i, src.indexOf('\n}\n', i)) }
     for (const fn of ['nightCountdowns', 'stampCountdowns']) {
       expect(body(fn), fn).not.toMatch(/answered_by|submitAsk|origin: 'decision'/)
@@ -232,7 +232,7 @@ describe('the source (F4)', () => {
     const asks = [...src.matchAll(/origin: 'decision'/g)].map(m => m.index!)
     const handler = src.indexOf('export async function answer(')
     expect(asks.every(i => i > handler)).toBe(true)
-    const night = readFileSync('lib/engine/execs/night.ts', 'utf8').replace(/\r\n/g, '\n')
+    const night = readSource('lib/engine/execs/night.ts')
     expect(night).toMatch(/nightCountdowns\(/)
   })
 })

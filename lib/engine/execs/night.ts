@@ -20,7 +20,9 @@ import { runChecks } from './qa'
 import { draftOutreach } from './customers'
 import { purgeOldEvents } from '@/lib/company/events'
 import { NOTHING_USABLE, aiCauseOf, faultOf, hhmm, type Fault } from '@/lib/company/faults'
-import { TRIPPED_TEXT, listSeats } from '@/lib/company/seats'
+import { TRIPPED_TEXT, isWorking, listSeatsNow, turnedOffText } from '@/lib/company/seats'
+import { SeatOff, isSeatOff, trackSeatWork } from '@/lib/company/seat-of'
+import { seatName } from '@/lib/ui/seats'
 import { MADE_HERE, NEEDS_WEB, NEEDS_WEB_OR_FILES, madeOnLine, nextMorning, readyFallback } from '@/lib/company/fallback'
 import { MOVED, REPEAT_SKIPPED } from '@/lib/company/planner'
 import { seatModel, withFallback } from '@/lib/company/llm'
@@ -292,8 +294,16 @@ async function runNightSteps(nightId: string, signal: AbortSignal, opts: NightOp
   const inScope = <T>(fn: () => Promise<T>) => (fallback ? withFallback(fallback, fn) : fn())
   /** Your asks refused at $0 tonight (a paid search or shape model): not tried again tonight (round 4). */
   const refusedTonight = new Set<string>()
-  /** The seats the seat breaker turned off (Slice 4b-4): their steps are skipped. */
-  const trippedSeats = new Set<string>((await listSeats()).filter(s => s.tripped_at).map(s => s.key))
+  /**
+   * The seats that aren't working: turned off by the seat breaker (4b-4) or by you (5a-5), with
+   * the reason each step is skipped for. Read again before every step with a seat (never a cached
+   * list), so a seat you turn off in the night does nothing from its next step on.
+   */
+  const readOffSeats = async () => new Map<string, string>((await listSeatsNow()).filter(s => !isWorking(s))
+    .map(s => [s.key, s.tripped_at ? TRIPPED_TEXT : turnedOffText(seatName(s.key) ?? s.key)]))
+  let offSeats = await readOffSeats()
+  /** Why this seat's step is skipped now that it is off. */
+  const offText = (seat: string) => offSeats.get(seat) ?? turnedOffText(seatName(seat) ?? seat)
 
   /**
    * Run one step; usage limits wait for the reset when that's before morning. needsWeb: a step
@@ -310,9 +320,11 @@ async function runNightSteps(nightId: string, signal: AbortSignal, opts: NightOp
     if (signal.aborted) throw new StopNight('Stopped by you.', 'stopped')
     // Finished before MarkOS closed (a resumed night): carried over, never run twice.
     if (doneBefore.has(name)) return true
-    // A seat the seat breaker turned off (4b-4) does nothing until you turn it back on.
-    if (seat && trippedSeats.has(seat)) {
-      log.push({ at: nowIso(), seat, step: name, status: 'skipped', detail: TRIPPED_TEXT })
+    // A seat that is off (the breaker, 4b-4, or you, 5a-5) does nothing until it is turned back on;
+    // a repeat on it claims no period, since runRoutine is inside fn, so it runs on a later night.
+    if (seat) offSeats = await readOffSeats()
+    if (seat && offSeats.has(seat)) {
+      log.push({ at: nowIso(), seat, step: name, status: 'skipped', detail: offSeats.get(seat)! })
       await save()
       return false
     }
@@ -332,18 +344,29 @@ async function runNightSteps(nightId: string, signal: AbortSignal, opts: NightOp
       const own = new AbortController()
       const follow = () => own.abort(signal.reason)
       signal.addEventListener('abort', follow, { once: true })
+      // Turn off (5a-5) stops this step of the seat's now, not only its next one.
+      const untrackSeat = trackSeatWork(seat, r => { if (!own.signal.aborted) own.abort(r) })
       const movedAside = () => own.signal.reason instanceof Preempted && !signal.aborted
+      /** Turned off in the middle of this step: skipped with why, no fault, never Couldn't do it. */
+      const turnedOff = async (err?: unknown) => {
+        if (!isSeatOff(own.signal.reason) && !isSeatOff(err) && !(seat && (offSeats = await readOffSeats()).has(seat))) return false
+        log.push(entry('skipped', seat ? offText(seat) : (err as Error).message))
+        await save()
+        return true
+      }
       try {
         const detail = await inScope(() => withPlace(
           { name, seat: seat ?? null, origin: opts.origin ?? null, signal, preempt: opts.preemptible ? () => own.abort(new Preempted()) : undefined },
           () => { startedAt = nowIso(); return withSpend(night, () => fn(own.signal)) },
-        )).finally(() => signal.removeEventListener('abort', follow))
+        )).finally(() => { signal.removeEventListener('abort', follow); untrackSeat() })
         // Moved aside for your ask: the task is back in the queue (never failed) and runs again later.
         if (movedAside()) {
           log.push(entry('skipped', MOVED_ASIDE))
           await save()
           return false
         }
+        // Turned off while it ran (a marketing pass whose runs were cancelled ends without throwing).
+        if (isSeatOff(own.signal.reason) && await turnedOff()) return false
         const made = fallback ? MADE_HERE : ''
         log.push(entry('done', detail ? `${detail}${made ? ` ${made}` : ''}` : made || undefined))
         await save()
@@ -356,6 +379,9 @@ async function runNightSteps(nightId: string, signal: AbortSignal, opts: NightOp
           await save()
           return false
         }
+        // Turned off in the middle of this step (5a-5): skipped, never failed, and it counts toward
+        // no run of provider failures. A repeat's task gave its period back when it was cancelled.
+        if (!signal.aborted && await turnedOff(err)) return false
         // Stopped by you in the middle of this step: logged as stopped, never as failed (round 5).
         if (signal.aborted) { log.push(entry('skipped', 'Stopped by you.')); await save(); throw new StopNight('Stopped by you.', 'stopped') }
         // The task didn't run (someone else moved it): skipped, no fault, the night goes on.
@@ -586,7 +612,7 @@ async function runNightSteps(nightId: string, signal: AbortSignal, opts: NightOp
       if (await refusedStep(`marketing:${p.id}`, `Marketing · ${p.name}`, 'cmo', false)) { await skippedAtZero(); continue }
       // Needs the web (D24): skipped in the fallback, even when the plan ran out inside it, and
       // then the product keeps its place at the front of the queue for tomorrow night.
-      if (await step(`Marketing · ${p.name}`, () => marketingPass(p, signal), 'cmo', { needsWeb: true })) {
+      if (await step(`Marketing · ${p.name}`, stepSignal => marketingPass(p, signal, stepSignal), 'cmo', { needsWeb: true })) {
         await supabase.from('products').update({ last_deep_night: nowIso() }).eq('id', p.id)
       } else {
         const last = log.at(-1)
@@ -614,6 +640,19 @@ async function runNightSteps(nightId: string, signal: AbortSignal, opts: NightOp
     for (const p of products) {
       const { count } = await db().from('customers').select('id', { count: 'exact', head: true }).eq('product_id', p.id)
       if (count && !(await movedStep(`outreach:${p.id}`, `Customer outreach · ${p.name}`, 'cx'))) await step(`Customer outreach · ${p.name}`, async () => `${await draftOutreach(p.id, signal)} drafts for you to approve`, 'cx')
+    }
+
+    // 4b. Drafts from before the Checker (Slice 5a-2): up to 10 groups a day, inside this step so
+    // its calls count in the night's caps. Whole nights only, and only when there are some.
+    if (!scoped) {
+      const { count: unchecked } = await db().from('content_items').select('id', { count: 'exact', head: true }).eq('status', 'draft').is('checked', null)
+      if (unchecked) {
+        await step('Checking drafts made before the Checker', async () => {
+          const { queueUnchecked } = await import('@/lib/company/checker')
+          const ids = await queueUnchecked({ night: true, signal })
+          return ids.length ? `${ids.length} checked` : 'Nothing to check today'
+        })
+      }
     }
 
     // 5. Every exec reports.
@@ -833,15 +872,18 @@ export const WAITING_STEP = 'Queued work on a paid key'
 /** The seats that report on the whole portfolio each full night (3b-5: the COO's report is gone). */
 export const PORTFOLIO_REPORTS: readonly ExecKey[] = ['cfo', 'platform']
 
-/** What the CMO's team does for one product tonight. Waits for each run to finish. */
-async function marketingPass(p: PortfolioProduct, signal: AbortSignal): Promise<string> {
+/**
+ * What the CMO's team does for one product tonight. Waits for each run to finish. `stepSignal` is
+ * the step's own (Turn off of Marketing aborts it, in this process): the waits follow it.
+ */
+async function marketingPass(p: PortfolioProduct, signal: AbortSignal, stepSignal: AbortSignal = signal): Promise<string> {
   const supabase = db()
   const { data: brain } = await supabase.from('product_brains').select('strategy_status').eq('product_id', p.id).maybeSingle()
   const status = brain?.strategy_status ?? 'none'
 
   if (status === 'none') {
     const runId = await startLaunch(p.id, { signal })
-    const run = await waitForRun(runId, signal)
+    const run = await waitForRun(runId, stepSignal)
     return run === 'awaiting_approval' ? 'Research and a strategy draft are ready for your approval' : `Planning ${run}`
   }
   if (status === 'draft') return 'Waiting for you to approve the strategy — nothing else runs until then'
@@ -855,10 +897,11 @@ async function marketingPass(p: PortfolioProduct, signal: AbortSignal): Promise<
     try {
       // Nothing new starts once you pressed Stop (round 5).
       if (signal.aborted) throw new StopNight('Stopped by you.', 'stopped')
-      done.push(`${agent} ${await waitForRun(await startAgentRun(p.id, agent), signal)}`)
+      done.push(`${agent} ${await waitForRun(await startAgentRun(p.id, agent), stepSignal)}`)
     } catch (err) {
       // Stop (round 4): no further run starts once you pressed Stop, and the pass isn't waited on.
-      if (signal.aborted || err instanceof StopNight) throw err
+      // Marketing turned off (5a review, round 2): the same, and the step reads skipped.
+      if (signal.aborted || err instanceof StopNight || isSeatOff(err)) throw err
       if (err instanceof ProviderError && err.kind === 'usage_limit') throw err
       failed.push({ agent, err })
     }
@@ -884,11 +927,24 @@ async function marketingPass(p: PortfolioProduct, signal: AbortSignal): Promise<
   return done.length ? done.join(', ') : 'Calendar is full and research is fresh — nothing to redo'
 }
 
+/**
+ * A run cancelled because Marketing is off (turned off here, or in another process) is never a
+ * done step (5a review, round 2): SeatOff is thrown, so the step reads skipped and the product's
+ * last_deep_night is left alone, and it keeps its place.
+ */
+async function throwIfMarketingOff(signal: AbortSignal): Promise<void> {
+  if (isSeatOff(signal.reason)) throw signal.reason
+  const cmo = (await listSeatsNow()).find(s => s.key === 'cmo')
+  if (cmo && !isWorking(cmo)) throw new SeatOff('cmo', cmo.tripped_at ? TRIPPED_TEXT : turnedOffText(seatName('cmo') ?? 'Marketing'), !!cmo.tripped_at)
+}
+
 async function waitForRun(runId: string, signal: AbortSignal): Promise<string> {
   for (;;) {
+    if (isSeatOff(signal.reason)) throw signal.reason
     const { data } = await db().from('agent_runs').select('status, error_message').eq('id', runId).single()
     const status = data?.status as string
-    if (['completed', 'completed_with_warnings', 'awaiting_approval', 'cancelled'].includes(status)) return status
+    if (status === 'cancelled') { await throwIfMarketingOff(signal); return status }
+    if (['completed', 'completed_with_warnings', 'awaiting_approval'].includes(status)) return status
     if (status === 'failed') {
       const message = (data?.error_message as string | null) ?? 'unknown'
       // Surface a usage-limit stop so the shift can pause instead of moving on.
@@ -897,7 +953,7 @@ async function waitForRun(runId: string, signal: AbortSignal): Promise<string> {
       if (message.includes(ZERO_BILLED)) throw new CapReached('dollars', ZERO_BILLED, 'call')
       throw new Error(`failed (${message})`)
     }
-    await sleepUntil(nowMs() + 5000, signal)
+    try { await sleepUntil(nowMs() + 5000, signal) } catch (err) { if (isSeatOff(signal.reason)) throw signal.reason; throw err }
   }
 }
 

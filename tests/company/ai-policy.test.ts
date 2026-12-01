@@ -6,6 +6,7 @@ import { backupDirFor, readAiPolicy } from '../../scripts/paths.mjs'
 import { checkLocalRequest } from '@/lib/utils/local-guard'
 import { loadModelOverrides } from '@/lib/company/seats'
 import { setModelOverrides } from '@/lib/llm/models'
+import { readSource } from '../source'
 
 // Keep everything on this computer lives in ai-policy.json beside ai.json, never in the database
 // (Slice 4a-1, D20), so a restore can't loosen it.
@@ -24,6 +25,17 @@ describe('ai-policy.json', () => {
     if (process.platform !== 'win32') expect(fs.statSync(aiPolicyFile()).mode & 0o777).toBe(0o600)
     writeAiPolicy({ keepLocal: false })
     expect(aiPolicy().keepLocal).toBe(false)
+  })
+
+  it('a second write in the same clock tick is read, not served from the cache (Windows CI, 5a)', () => {
+    fs.mkdirSync(path.dirname(aiPolicyFile()), { recursive: true })
+    const t = new Date('2026-12-01T12:00:00Z')
+    fs.writeFileSync(aiPolicyFile(), '{"keepLocal": false}')
+    fs.utimesSync(aiPolicyFile(), t, t)
+    expect(keepEverythingLocal()).toBe(false)
+    fs.writeFileSync(aiPolicyFile(), '{"keepLocal": false, "fallback": ')
+    fs.utimesSync(aiPolicyFile(), t, t)
+    expect(keepEverythingLocal()).toBe(true)
   })
 
   it('MARKOS_KEEP_LOCAL=1 beats a file that says off', () => {
@@ -71,7 +83,7 @@ describe('ai-policy.json', () => {
 
   it('neither restore script reads or writes ai-policy.json', () => {
     for (const f of ['scripts/restore-data.sh', 'scripts/native-db.mjs', 'scripts/restore-hold.sql']) {
-      expect(fs.readFileSync(path.join(__dirname, '..', '..', f), 'utf8')).not.toContain('ai-policy')
+      expect(readSource(path.join(__dirname, '..', '..', f))).not.toContain('ai-policy')
     }
   })
 })
@@ -126,7 +138,7 @@ describe('review 4a: the switch can’t be lost, and a broken file fails closed'
     expect(keepEverythingLocal()).toBe(true)
     expect(() => updateAiPolicy({ simpleAnswers: [] })).toThrow(POLICY_UNREADABLE)
     noteModelsLoaded()
-    expect(fs.readFileSync(aiPolicyFile(), 'utf8')).toBe('{"keepLocal": false, "fallback": ')
+    expect(readSource(aiPolicyFile())).toBe('{"keepLocal": false, "fallback": ')
     expect(await setKeepLocal(false)).toMatchObject({ ok: false, error: POLICY_UNREADABLE })
     // The backup script reads it the same way: on, so no iCloud Drive.
     const policy = await readAiPolicy(path.dirname(aiPolicyFile()))

@@ -157,6 +157,9 @@ export async function resume(): Promise<Controls> {
   } catch (err) {
     console.error('[markos] could not restart queued work after Resume:', (err as Error).message)
   }
+  // Drafts that were due for the Checker while Paused go back to it (never throws).
+  const { requeueChecks } = await import('./checker')
+  await requeueChecks()
   await refreshNextPost()
   return c
 }

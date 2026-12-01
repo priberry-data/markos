@@ -3,6 +3,8 @@ import { HeartHandshake } from 'lucide-react'
 import { db } from '@/lib/db'
 import { Card, PageHeader, SectionTitle, tone } from '@/components/engine/ui'
 import { AddCustomers, ConversationBox, CustomerCard, type CustomerView } from '@/components/execs/customers-client'
+import { checkView, wordsOf } from '@/lib/company/checker'
+import { CheckedPanel } from '@/components/review/checked-panel'
 import { getActiveProduct } from '@/lib/products/active'
 import type { CustomerSynthesis } from '@/lib/engine/schemas'
 
@@ -44,7 +46,12 @@ export default async function CustomersPage({ params }: { params: Promise<{ seat
       )}
       <Card>
         <SectionTitle>People ({list.length})</SectionTitle>
-        <div className="space-y-2">{list.map(c => <CustomerCard key={c.id} c={c} canSend={canSend} />)}</div>
+        <div className="space-y-2">{list.map(c => (
+          <div key={c.id} className="space-y-2">
+            <CustomerCard c={c} canSend={canSend} />
+            {c.draft_body && <CheckedPanel view={checkView((c as CustomerView & { draft_checked?: unknown }).draft_checked, wordsOf('customer', c as unknown as Record<string, unknown>))} draft={{ kind: 'customer', id: c.id }} />}
+          </div>
+        ))}</div>
         <div className="mt-4"><AddCustomers productId={product.id} /></div>
       </Card>
     </div>

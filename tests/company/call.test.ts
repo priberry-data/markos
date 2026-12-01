@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { readdirSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { repoRel } from '../repo-rel'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -9,6 +9,7 @@ import { generateText } from '@/lib/company/llm'
 import { db } from '@/lib/db'
 import { pause, resume } from '@/lib/company/controls'
 import { resetControls } from './controls-helpers'
+import { readSource } from '../source'
 
 // Every AI call runs under caps: at most 3 provider attempts and a deadline.
 let attempts = 0
@@ -122,7 +123,7 @@ describe('guarded AI calls', () => {
       if (statSync(p).isDirectory()) return f === 'node_modules' ? undefined : walk(p)
       const r = repoRel(repo, p)
       if (!/\.tsx?$/.test(f) || r.startsWith('lib/llm/') || r.startsWith('lib/company/') || pending.has(r)) return
-      const src = readFileSync(p, 'utf8')
+      const src = readSource(p)
       for (const m of src.matchAll(/import\s*\{([^}]*)\}\s*from\s*'@\/lib\/llm'/g)) {
         if (/\b(generateText|generateObject|researchThenShape)\b/.test(m[1])) hits.push(r)
       }

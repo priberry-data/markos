@@ -41,6 +41,8 @@ export async function editContent(id: string, patch: Record<string, unknown>) {
   const { error } = await db().from('content_items')
     .update({ ...update, edited: true, updated_at: nowIso() }).eq('id', id)
   if (error) throw new Error(error.message)
+  // Your own words: code checks again, the Checker doesn't (5a-2, D39).
+  if ('title' in update || 'body' in update || 'hashtags' in update) { const { afterFounderEdit } = await import('@/lib/company/checker'); await afterFounderEdit('post', id) }
 }
 
 export const APPROVE_RELOAD = 'Reload the page and approve again: MarkOS approves only the version on your screen.'
@@ -52,12 +54,20 @@ export const APPROVE_CHANGED = 'This changed since the page loaded (rewritten, e
  * words moves it, so a rewrite that lands after the page loaded is never approved unseen. Only a
  * draft is approved, in one conditional write.
  */
+/** Approve refused because code's blocking checks fail on the stored words (the route answers 409). */
+export class CodeFailed extends Error { readonly status = 409 }
+
 export async function approveContent(id: string, version: string) {
   if (!version) throw new Error(APPROVE_RELOAD)
-  const { data: item } = await db().from('content_items').select('title, body').eq('id', id).single()
+  const { data: item } = await db().from('content_items').select('title, body, hashtags, platform').eq('id', id).single()
   if (!item) throw new Error('Item not found')
   const gap = findPlaceholder(item.body) ?? findPlaceholder(item.title)
   if (gap) throw new Error(`This piece still contains ${gap}. Edit it first.`)
+  // Code's blocking checks (on the text that will be posted, hashtags included) (Slice 5a-2), re-run on the stored words so a stale check can't block a
+  // fixed draft or pass a broken one: Approve waits until an edit makes code pass (409).
+  const { codeFailedText, firstBlock } = await import('@/lib/company/checker')
+  const blocked = firstBlock('post', item)
+  if (blocked) throw new CodeFailed(codeFailedText(blocked))
   // approved_at from the app's clock, not the trigger's now(), so the expiry runs on one clock.
   const stamp = nowIso()
   const { data, error } = await db().from('content_items').update({ status: 'approved', approved_at: stamp, updated_at: stamp })
@@ -76,12 +86,36 @@ export async function setContentStatus(id: string, status: 'posted' | 'draft') {
     const gap = findPlaceholder(item.body) ?? findPlaceholder(item.title)
     if (gap) throw new Error(`This piece still contains ${gap}. Edit it first.`)
   }
-  const { error } = await db().from('content_items').update({
+  // Back to draft (Undo after an Approve, 5a-4) works only until the post goes out: from approved.
+  let q = db().from('content_items').update({
     status,
     ...(status === 'posted' ? { published_at: nowIso() } : {}),
     updated_at: nowIso(),
   }).eq('id', id)
+  if (status === 'draft') q = q.eq('status', 'approved')
+  const { data, error } = await q.select('id')
   if (error) throw new Error(error.message)
+  if (status === 'draft' && !data?.length) throw new Error(UNDO_TOO_LATE)
+}
+
+export const UNDO_TOO_LATE = 'Too late to undo: it isn’t waiting to go out any more.'
+export const SNOOZE_DRAFTS_ONLY = 'Only a draft waiting for you can be snoozed.'
+
+/**
+ * S on Review (5a-4): hide a draft until tomorrow at the Not-now hour. A draft only (a post in
+ * draft, an outreach message not yet approved). No status and no updated_at change, so the
+ * version on screen and its check stay as they were.
+ */
+export async function snoozeItem(table: ItemTable, id: string): Promise<string> {
+  const [{ tomorrowAt }, { NOT_NOW_HOUR }, { localZone, nowMs }] = await Promise.all([
+    import('@/lib/company/night-health'), import('@/lib/company/decisions'), import('@/lib/utils/clock'),
+  ])
+  const until = new Date(tomorrowAt(nowMs(), NOT_NOW_HOUR, localZone())).toISOString()
+  const { data, error } = await db().from(table).update({ snoozed_until: until }).eq('id', id)
+    .eq('status', table === 'content_items' ? 'draft' : 'identified').select('id')
+  if (error) throw new Error(error.message)
+  if (!data?.length) throw new Error(SNOOZE_DRAFTS_ONLY)
+  return until
 }
 
 // ── outreach drafts ─────────────────────────────────────────────────────────
@@ -95,6 +129,7 @@ export async function editOutreach(id: string, patch: Record<string, unknown>) {
   if (typeof update.handle_or_email === 'string') extra.contact_confirmed = update.handle_or_email.includes('@')
   const { error } = await db().from('outreach_targets').update({ ...update, ...extra }).eq('id', id)
   if (error) throw new Error(error.message)
+  if ('draft_subject' in update || 'outreach_draft' in update) { const { afterFounderEdit } = await import('@/lib/company/checker'); await afterFounderEdit('outreach', id) }
 }
 
 export async function confirmContact(id: string) {
@@ -215,6 +250,9 @@ ${how}`,
     })
     const { version } = await snapshot('content_items', id, `refined: ${how.slice(0, 200)}`)
     const needsApproval = await saveUnapproved('content_items', item, { ...data, edited: true }, version)
+    // Rewritten by the AI: the Checker reads the new words (by day, behind your asks).
+    const { requestCheck } = await import('@/lib/company/checker')
+    await requestCheck(`post:${id}`)
     return { ...data, needsApproval }
   }
 
@@ -236,6 +274,8 @@ ${how}`,
   })
   const { version } = await snapshot('outreach_targets', id, `refined: ${how.slice(0, 200)}`)
   const needsApproval = await saveUnapproved('outreach_targets', item, { draft_subject: data.draft_subject, outreach_draft: data.draft_message }, version)
+  const { requestCheck } = await import('@/lib/company/checker')
+  await requestCheck(`outreach:${id}`)
   return { ...data, needsApproval }
 }
 

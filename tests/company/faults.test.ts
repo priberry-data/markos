@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest'
-import fs from 'node:fs'
 import path from 'node:path'
 import { InvalidOutputError } from '@/lib/llm'
 import { ProviderError } from '@/lib/llm/types'
@@ -7,6 +6,7 @@ import { CapReached } from '@/lib/company/call'
 import { LocalOnlyRefused } from '@/lib/company/local'
 import { NOTHING_USABLE, OLLAMA_TEXT, aiCauseOf, faultOf } from '@/lib/company/faults'
 import { aiCause } from '@/lib/company/ai-health'
+import { readSource } from '../source'
 
 // Failure sorting (Slice 4a-2): whose fault a failure is, from the error alone.
 describe('faultOf', () => {
@@ -42,7 +42,7 @@ describe('the AI’s cause in one line', () => {
   })
 
   it('every string matched is still in lib/llm/providers/ollama.ts (a change there fails here, not silently)', () => {
-    const src = fs.readFileSync(path.join(__dirname, '..', '..', 'lib', 'llm', 'providers', 'ollama.ts'), 'utf8')
+    const src = readSource(path.join(__dirname, '..', '..', 'lib', 'llm', 'providers', 'ollama.ts'))
     for (const [k, text] of Object.entries(OLLAMA_TEXT)) expect(src, k).toContain(text)
   })
 

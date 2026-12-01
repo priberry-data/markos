@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { nowIso } from '@/lib/utils/clock'
+import { afterFounderEdit } from '@/lib/company/checker'
 
 const STAGES = ['identified', 'contacted', 'replied', 'meeting', 'won', 'lost', 'dropped']
 const EDITABLE = ['stage', 'next_step', 'notes', 'pitch_subject', 'pitch_body', 'contact', 'contact_confirmed'] as const
@@ -16,5 +17,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   if (patch.stage === 'contacted') patch.last_contacted_at = nowIso()
   const { error } = await db().from('pipeline').update(patch).eq('id', id)
   if (error) return NextResponse.json({ error: error.message }, { status: 400 })
+  // Your own words: code checks again, the Checker doesn't (Slice 5a-2, D39).
+  if ('pitch_subject' in body || 'pitch_body' in body) await afterFounderEdit('pitch', id)
   return NextResponse.json({ ok: true })
 }

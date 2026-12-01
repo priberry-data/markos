@@ -30,6 +30,11 @@ describe('who writes the seats table', () => {
       const callers = files.filter(f => f.path !== 'lib/company/seats.ts' && f.src.includes(fn)).map(f => f.path)
       expect(callers.every(p => p === 'app/api/settings/models/route.ts'), `${fn} ${callers.join(', ')}`).toBe(true)
     }
+    // Slice 5a-5: inside seats.ts, setSeatStatus is called only by the two founder-click handlers.
+    const seatsSrc = files.find(f => f.path === 'lib/company/seats.ts')!.src
+    const callsIn = (name: string) => { const i = seatsSrc.indexOf(`export async function ${name}(`); return seatsSrc.slice(i, seatsSrc.indexOf('\n}\n', i)).split('setSeatStatus(').length - 1 }
+    expect(seatsSrc.split('setSeatStatus(').length - 1).toBe(1 + callsIn('turnSeatOff') + callsIn('turnSeatOn'))
+    expect([callsIn('turnSeatOff'), callsIn('turnSeatOn')]).toEqual([1, 1])
     const clear = files.filter(f => f.path !== 'lib/company/seats.ts' && f.src.includes('clearSeatModels(')).map(f => f.path)
     expect(clear).toEqual(['app/api/settings/ai/route.ts'])
   })

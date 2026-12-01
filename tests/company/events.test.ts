@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 
@@ -19,6 +18,7 @@ import { setClockForTests } from '@/lib/utils/clock'
 import { setStatus } from '@/lib/company/work'
 import { answer } from '@/lib/company/decisions'
 import { newDirective, taskIn } from './work-helpers'
+import { readSource } from '../source'
 
 // Slice 3b-1: what happened, as rows. Every event is redacted before it is stored.
 const ids: string[] = []
@@ -252,7 +252,7 @@ describe('status moves and founder clicks', () => {
 
 describe('backups', () => {
   it('neither backup path copies the event log', () => {
-    expect(readFileSync('scripts/backup-data.sh', 'utf8')).toContain('--exclude-table=public.run_events')
-    expect(readFileSync('scripts/native-db.mjs', 'utf8')).toMatch(/tablename not in \([^)]*'run_events'/)
+    expect(readSource('scripts/backup-data.sh')).toContain('--exclude-table=public.run_events')
+    expect(readSource('scripts/native-db.mjs')).toMatch(/tablename not in \([^)]*'run_events'/)
   })
 })

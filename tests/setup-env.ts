@@ -2,13 +2,14 @@ import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { readSource } from './source'
 
 // Tests run against a SEPARATE test database (test-db/, ports 563xx), never the
 // founder's live data. scripts/test-db.sh starts it if needed and prints its keys.
 const repo = path.resolve(__dirname, '..')
 const file = path.join(repo, '.env.local')
 if (fs.existsSync(file)) {
-  for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+  for (const line of readSource(file).split('\n')) {
     const m = line.match(/^([A-Z0-9_]+)=(.*)$/)
     if (m && !(m[1] in process.env)) process.env[m[1]] = m[2]
   }

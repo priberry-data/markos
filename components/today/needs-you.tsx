@@ -84,12 +84,13 @@ function DecisionCard({ d }: { d: InboxItem }) {
     : d.kind === 'health'
       ? <HealthActions itemKey={d.key} title={d.title} seat={d.healthSeat ?? null} href={d.href} />
     : d.kind === 'question'
-      ? <QuestionActions itemKey={d.key} exec={d.exec ?? null} title={d.title} directiveId={d.directiveId ?? null} tainted={tainted} />
+      ? <QuestionActions itemKey={d.key} exec={d.exec ?? null} title={d.title} directiveId={d.directiveId ?? null} tainted={tainted} options={d.options} recommended={d.recommendedIndex ?? null} />
       : <DecisionActions itemKey={d.key} recommendation={d.recommendation ?? ''} exec={d.exec ?? null} question={d.title} tainted={tainted} />
   return (
     <article aria-label="A decision for you" className="space-y-3 rounded-2xl border border-mk-line bg-mk-card px-5 py-4">
       <p className="text-sm text-mk-muted">{DECISION_LABEL[d.kind] ?? 'Decision'}{who ? ` · ${who}` : ''}{d.product ? ` · ${d.product.name}` : ''}</p>
       <h3 className="font-medium leading-snug text-mk-text">{d.title}</h3>
+      {d.source && <p className="text-sm text-mk-muted">From: <Link href={d.source.href} className={linkCls}>{d.source.label}</Link></p>}
       {(d.kind === 'gap' || d.kind === 'health') && d.detail && <p className="text-sm text-mk-body">{d.detail}</p>}
       {d.countdown && d.decisionId && <Countdown itemKey={d.key} decisionId={d.decisionId} label={d.countdown.label} kept={d.countdown.kept} />}
       {d.recommendation && (

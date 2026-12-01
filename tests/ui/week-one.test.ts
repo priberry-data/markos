@@ -1,7 +1,6 @@
 // The week-one surface (design §9): a fresh install shows only the first column. Today is
 // rendered from a fresh-install view (one product, no nights, no asks) and its regions are
 // read from data-surface; anything outside WEEK_ONE fails.
-import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -14,6 +13,7 @@ import { statusLine, type TodayView } from '@/lib/ui/today'
 import { surfacesIn, TODAY_REQUIRED, WEEK_ONE } from '@/lib/ui/surfaces'
 import { AskBar } from '@/components/shell/ask-bar'
 import { priceText } from '@/lib/company/price-text'
+import { readSource } from '../source'
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: () => {}, refresh: () => {}, replace: () => {}, back: () => {}, prefetch: () => {} }),
@@ -121,19 +121,19 @@ describe('week one', () => {
     // Shown only while there is text, so an empty bar says nothing about price.
     expect(html).not.toContain(price.line)
     // The empty bar can't render it, so read the element that does: no region of its own.
-    const src = readFileSync(join(process.cwd(), 'components/shell/ask-bar.tsx'), 'utf8')
+    const src = readSource(join(process.cwd(), 'components/shell/ask-bar.tsx'))
     const el = src.split('\n').filter(l => l.includes('{price.line}'))
     expect(el).toHaveLength(1)
     expect(el[0]).not.toMatch(/data-surface/)
   })
 
-  it('Team on a fresh install: only week-one regions, the Chief of Staff and “9 more”', () => {
+  it('Team on a fresh install: only week-one regions, the Chief of Staff and “10 more”', () => {
     const view = rosterFrom({ paused: false, status: {}, failed: {}, callsToday: {}, activeThisWeek: [], needs: {} })
     const html = renderToStaticMarkup(createElement(TeamScreen, { view }))
     const got = surfacesIn(html)
     for (const s of got) expect(WEEK_ONE as readonly string[], s).toContain(s)
     expect(got).toEqual(expect.arrayContaining(['team-working', 'team-more']))
-    expect(html).toContain('9 more join when there’s work')
+    expect(html).toContain('10 more join when there’s work')
     for (const gone of [/open roles/i, /Scoreboard/i, /notification/i]) expect(html).not.toMatch(gone)
   })
 })

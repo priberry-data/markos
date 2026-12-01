@@ -28,7 +28,8 @@ export class Preempted extends Error {
 /** Said in the night's log for a step moved aside by Stop it. */
 export const MOVED_ASIDE = 'Moved aside for your ask; it runs again after it.'
 
-export type WakeKind = 'route' | 'task'
+// 'check' (Slice 5a-2): the Checker reading a group of drafts by day, behind everything else.
+export type WakeKind = 'route' | 'task' | 'check'
 
 /** 0 routing your ask · 1 your asks' and decisions' tasks · 2 repeats · 3 the team's own work. */
 export type Priority = 0 | 1 | 2 | 3
@@ -37,6 +38,7 @@ export const CLOUD_SLOTS = 3
 
 export function priorityOf(kind: WakeKind | 'step', origin?: string | null): Priority {
   if (kind === 'route') return 0
+  if (kind === 'check') return 3
   if (origin === 'founder' || origin === 'decision') return 1
   if (origin === 'routine') return 2
   return 3
@@ -143,7 +145,7 @@ function enqueue(w: Omit<Waiter, 'seq' | 'admit' | 'drop'>, signal?: AbortSignal
  */
 export function wake(kind: WakeKind, id: string): void {
   if (pausedFlag()) throw new PausedError()
-  const key = kind === 'task' ? `task:${id}` : `directive:${id}`
+  const key = kind === 'task' ? `task:${id}` : kind === 'check' ? `check:${id}` : `directive:${id}`
   const s = state()
   s.again ??= new Set()
   // Already waiting for its place: that wake will read the task as it is now.
@@ -170,6 +172,7 @@ export function wake(kind: WakeKind, id: string): void {
     try {
       job = scope.runInAsyncScope(() => startJob(key, async signal => {
         if (kind === 'task') { const { executeTask } = await import('@/lib/engine/execs/tasks'); return executeTask(id, signal) }
+        if (kind === 'check') { const { runCheck } = await import('./checker'); return runCheck(id, signal) }
         const { routeAsk } = await import('./router'); return routeAsk(id, signal)
       }))
     } catch (err) {
@@ -192,8 +195,16 @@ export function wake(kind: WakeKind, id: string): void {
   })()
 }
 
+/** A check that is waiting for its place or running now (lib/company/checker.ts re-queue skips it). */
+export function checkInHand(groupId: string): boolean {
+  const key = `check:${groupId}`
+  const s = state()
+  return s.pending.has(key) || s.holding.has(key) || s.waiting.some(w => w.key === key)
+}
+
 async function metaOf(kind: WakeKind, id: string): Promise<{ priority: Priority; local: boolean; seat: string | null }> {
   if (kind === 'route') return { priority: 0, local: await isLocalSeat('chief_of_staff'), seat: 'chief_of_staff' }
+  if (kind === 'check') return { priority: 3, local: await isLocalSeat('director'), seat: 'gate' }
   const { data } = await db().from('tasks').select('exec, origin, root_id').eq('id', id).maybeSingle()
   let origin = (data?.origin as string | null) ?? null
   // Work handed on from your ask carries your ask's place in the queue.

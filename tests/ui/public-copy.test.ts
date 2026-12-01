@@ -1,14 +1,14 @@
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { readSource } from '../source'
 
 // The README, the site and the changelog say only what the code does (Slice 3b-4/3b-5): the
 // team room, the meeting room and the COO are gone, so the README and the site don't name them,
 // and the changelog's Unreleased section names them only to say they are gone or retired. Read
 // with Windows line endings turned into plain ones, so a checkout on any system reads the same.
 
-const read = (f: string) => readFileSync(join(process.cwd(), f), 'utf8').replace(/\r\n?/g, '\n')
+const read = (f: string) => readSource(join(process.cwd(), f))
 const GONE = [/\bCOO\b/, /\bteam room\b/i, /\bmeeting room\b/i, /\bthe room\b/i]
 
 /**
@@ -167,6 +167,47 @@ describe('the public copy', () => {
       expectPlain(block, f)
     })
   }
+
+  // Slice 5a: the plan's "What may be said publicly after 5a ships", with only what the code does
+  // (departures-5a). Not "verified", not a second AI on every draft, and no word the screens ban.
+  const AFTER_5A = [
+    /Every draft is checked by code before you see it\./,
+    /A placeholder like \[Name\], anything shaped like a key or password, or an X post over its length limit blocks approval until it’s fixed/,
+    /links to your own site that don’t answer, are flagged/,
+    /Then the Checker, a team member of its own, reads each draft\./,
+    /Each draft says whether a second AI checked it, the same AI that wrote it, or, when MarkOS can’t tell, that it may be the same one/,
+    /When the Checker can’t run, drafts say “Not checked yet” and must be approved one at a time/,
+    /A and X work only on posts that passed their checks; messages to people always need their own click/,
+    /Turn any team member off, except Myra: its open work is cancelled, a call already under way is stopped within seconds, and it starts no new AI calls until you turn it back on/,
+    /Myra can draft it, without tools, when you ask/,
+    /Each team member has a room on Team: what it’s doing right now, and its AI calls and cost this week/,
+    /Team members can bring you a decision, with options and a recommendation\. Nothing is decided without your click/,
+  ]
+  const NOT_5A = [/verif/i, /guaranteed accurate/i, /every draft is checked by a second AI/i, /\bverdict\b/i, /\bgate\b/i, /acting owner/i, /makes sure/i, /how its nights went/i]
+  const checkedOf = (f: string) => {
+    const text = f === 'CHANGELOG.md' ? unreleased() : read(f)
+    const at = text.search(/Checked drafts, team members you can steer/)
+    expect(at, f).toBeGreaterThan(-1)
+    // The README's block ends where the next bold block starts; the site's at its section's end.
+    const end = text.indexOf(f === 'site/index.html' ? '</section>' : f === 'README.md' ? '\n\n**' : '\n\n## ', at + 50)
+    return text.slice(at, end < 0 ? undefined : end).replace(/<\/?b>|\*\*/g, '')
+  }
+  for (const f of ['README.md', 'site/index.html', 'CHANGELOG.md']) {
+    it(`${f} says what 5a made true, in the plan's words, and nothing more`, () => {
+      const block = checkedOf(f)
+      expect(block.length).toBeGreaterThan(800)
+      for (const re of AFTER_5A) expect(block, String(re)).toMatch(re)
+      for (const re of NOT_5A) expect(block, String(re)).not.toMatch(re)
+      expectPlain(block, f)
+    })
+  }
+
+  it('the app’s own 5a words agree with the copy', async () => {
+    const { MYRA_STAYS_ON } = await import('@/lib/company/seats')
+    expect(MYRA_STAYS_ON).toBe('Myra passes every ask on. Use Pause to stop everything.')
+    const { KEY_STRIP } = await import('@/lib/ui/review-keys')
+    expect(KEY_STRIP.map(([k]) => k).join(' ')).toBe('J / K A E C R S X')
+  })
 
   it('the app’s own 4b words agree with the copy', async () => {
     const { attentionLine } = await import('@/lib/company/attention')

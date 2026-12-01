@@ -4,7 +4,6 @@ import { db } from '@/lib/db'
 import { holdState } from '@/lib/company/controls'
 import type { InboxItem } from '@/lib/engine/execs/inbox'
 import { SEATS, teamStatus, type SeatKey, type SeatStatus } from '@/lib/engine/execs/team-status'
-import { AGENT_KEYS } from '@/lib/llm/models'
 import { now } from '@/lib/utils/clock'
 import type { StatusWord } from '@/components/shell/status-word'
 import { needsYou } from './needs-you'
@@ -14,25 +13,9 @@ import { statusWord } from '@/lib/company/words'
 
 // ── Whose work is it ──────────────────────────────────────────────────────────
 
-/** The marketing specialists (and ARIA, who checks their drafts) work for the CMO. */
-const MARKETING_AGENTS = ['research', 'strategy', 'content', 'search', 'distribution', 'creative', 'pr', 'ads', 'review', 'director']
-
-/**
- * The seat an llm_calls row counts toward. Seats count their own calls; the marketing team
- * counts toward Marketing; fundraising (`investor`) toward Money, where its page lives
- * (/team/cfo/fundraising). Product intake and the assistant are nobody's seat: null.
- */
-export function seatForAgent(agent: string): SeatKey | null {
-  if (isSeat(agent)) return agent
-  if (MARKETING_AGENTS.includes(agent)) return 'cmo'
-  if (agent === 'investor') return 'cfo'
-  return null
-}
-
-/** Every agent name whose calls count toward a seat. */
-export function agentsFor(seat: SeatKey): string[] {
-  return [seat, ...AGENT_KEYS.filter(a => a !== seat && seatForAgent(a) === seat)]
-}
+// seatForAgent and agentsFor live in lib/company/seat-of.ts since Slice 5a-5 (the gateway reads them).
+export { agentsFor, seatForAgent } from '@/lib/company/seat-of'
+import { seatForAgent } from '@/lib/company/seat-of'
 
 /**
  * Calls per seat (3b-3): a call made in a seat run counts toward that run's seat; one with no
@@ -106,7 +89,7 @@ export interface RosterInput {
   activeThisWeek: SeatKey[]
   needs: Partial<Record<SeatKey, number>>
   /** Names and status from the seats table; lib/ui/seats.ts fills in anything missing. */
-  seats?: Array<{ key: string; name: string; title: string; status: string }>
+  seats?: Array<{ key: string; name: string; title: string; status: string; reports_to?: string | null }>
 }
 
 export interface SeatTile extends SeatWord {
@@ -130,6 +113,8 @@ export interface TeamView {
   resting: SeatTile[]
   paused: boolean
   bySeat: Record<SeatKey, SeatTile>
+  /** Who works for whom (5a-6), from seats.reports_to. */
+  chart: ChartRow[]
 }
 
 function seatStateOf(status: string | undefined): 'off' | 'retired' | null {
@@ -163,15 +148,62 @@ export function rosterFrom(input: RosterInput): TeamView {
     resting: all.filter(t => !tiles.includes(t)),
     paused: input.paused,
     bySeat,
+    chart: chartFrom(input.seats ?? []),
   }
+}
+
+// ── The org chart (Slice 5a-6, D47) ───────────────────────────────────────────
+
+/** One box: a seat (or You), and whom it reports to. */
+export interface ChartNode { key: string; under: string | null }
+/** One row of boxes, top to bottom. */
+export interface ChartRow { nodes: ChartNode[] }
+
+const OFFICE = ['chief_of_staff', 'gate']
+
+/**
+ * Rows from seats.reports_to: You; then Myra and the Checker; then the seats that report to you
+ * or to Myra; then their teams (seats that report to one of those). Retired seats are left out;
+ * a seat that is off stays (it is still on the team). Order within a row follows SEATS. Pure.
+ */
+export function chartFrom(seats: Array<{ key: string; status: string; reports_to?: string | null }>): ChartRow[] {
+  const order = (k: string) => { const i = (SEATS as readonly string[]).indexOf(k); return i === -1 ? 999 : i }
+  const live = seats.filter(s => s.status !== 'retired' && isSeat(s.key)).sort((a, b) => order(a.key) - order(b.key))
+  const up = (s: { reports_to?: string | null }) => s.reports_to ?? 'founder'
+  const office = live.filter(s => OFFICE.includes(s.key))
+  const leads = live.filter(s => !OFFICE.includes(s.key) && (up(s) === 'founder' || up(s) === 'chief_of_staff'))
+  const leadKeys = new Set(leads.map(s => s.key))
+  const teams = live.filter(s => !OFFICE.includes(s.key) && leadKeys.has(up(s)))
+  const node = (s: { key: string; reports_to?: string | null }): ChartNode => ({ key: s.key, under: up(s) })
+  return [
+    { nodes: [{ key: 'founder', under: null }] },
+    { nodes: office.map(node) },
+    { nodes: leads.map(node) },
+    { nodes: teams.map(node) },
+  ].filter(r => r.nodes.length > 0)
+}
+
+/** The chart as an indented list (below 1024px): each box, then the boxes under it. */
+export function chartList(rows: ChartRow[]): Array<{ key: string; depth: number }> {
+  const all = rows.flatMap(r => r.nodes)
+  const out: Array<{ key: string; depth: number }> = []
+  const walk = (key: string, depth: number) => {
+    out.push({ key, depth })
+    for (const n of all.filter(x => x.under === key)) walk(n.key, depth + 1)
+  }
+  walk('founder', 0)
+  return out
 }
 
 // ── Reading it ────────────────────────────────────────────────────────────────
 
 const DAY = 24 * 60 * 60 * 1000
 
-/** Exact call counts per seat since `since`: grouped in the database (markos_calls_by_seat), so no row limit applies. */
-async function countCalls(since: string, until: string): Promise<Partial<Record<SeatKey, number>>> {
+/**
+ * Exact call counts per seat since `since`: grouped in the database (markos_calls_by_seat), so no
+ * row limit applies. The unit is one try with the AI (an llm_calls row), as the night's cap counts.
+ */
+export async function countCalls(since: string, until: string): Promise<Partial<Record<SeatKey, number>>> {
   const { data, error } = await db().rpc('markos_calls_by_seat', { p_since: since, p_until: until })
   if (error) throw new Error(`Could not count AI calls: ${error.message}`)
   return callsBySeat(((data ?? []) as Array<{ seat: string | null; agent: string; n: number | string }>).map(r => ({ ...r, n: Number(r.n) })))

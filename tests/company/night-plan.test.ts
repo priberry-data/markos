@@ -5,13 +5,13 @@ import type { ProviderRequest } from '@/lib/llm/types'
 import { WAITING_STEP, fallbackBrief, startNight, type LogEntry } from '@/lib/engine/execs/night'
 import { createTasks } from '@/lib/engine/execs/tasks'
 import { setSeatModelsForTests } from '@/lib/company/llm'
-import { readFileSync } from 'node:fs'
 import { MOVED, REPEAT_SKIPPED, planNames, type NightPlan } from '@/lib/company/planner'
 import { resetControls } from './controls-helpers'
 import { currentSpendScopes } from '@/lib/company/call'
 import { nextMorning } from '@/lib/company/fallback'
 import { ZERO_BILLED } from '@/lib/company/call'
 import { cancelJob } from '@/lib/utils/jobs'
+import { readSource } from '../source'
 
 // A scripted night on the fake AI (Slice 4a-7): the planner's plan is kept on the night, and a
 // marketing pass that doesn't fit is logged as moved to tomorrow night, with no AI call for it.
@@ -146,7 +146,7 @@ describe('the night follows its plan', () => {
     expect(brief.overnight[0].summary).toContain('Marketing · TEST: night plan')
     expect(fallbackBrief(log, 'x').headline).toMatch(/cut short/)
     // The night shift passes onlyBrief for a refused brief only, never when the night stopped.
-    const src = readFileSync('lib/engine/execs/night.ts', 'utf8')
+    const src = readSource('lib/engine/execs/night.ts')
     expect(src).toMatch(/const onlyBrief = !stopped && err instanceof CapReached && err\.cap === 'dollars'/)
   })
 })

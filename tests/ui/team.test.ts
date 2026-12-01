@@ -10,7 +10,7 @@ import { TeamScreen } from '@/components/team/roster'
 import { surfacesIn, WEEK_ONE } from '@/lib/ui/surfaces'
 import { problems, textOf } from './plain-words'
 import {
-  agentsFor, callsBySeat, rosterFrom, seatForAgent, seatForItem, seatWord, teamView, todayCallsLabel,
+  agentsFor, callsBySeat, chartFrom, chartList, rosterFrom, seatForAgent, seatForItem, seatWord, teamView, todayCallsLabel,
   type RosterInput, type SeatWordInput,
 } from '@/lib/ui/team'
 
@@ -49,9 +49,11 @@ describe('the word on a seat', () => {
 })
 
 describe('whose AI calls are whose', () => {
-  it('seats count their own; the marketing team and ARIA count toward Marketing; fundraising toward Money', () => {
+  it('seats count their own; the marketing team counts toward Marketing, ARIA toward the Checker; fundraising toward Money', () => {
     for (const s of SEATS) expect(seatForAgent(s)).toBe(s)
-    for (const a of ['research', 'strategy', 'content', 'search', 'distribution', 'creative', 'pr', 'ads', 'review', 'director']) expect(seatForAgent(a), a).toBe('cmo')
+    for (const a of ['research', 'strategy', 'content', 'search', 'distribution', 'creative', 'pr', 'ads', 'review']) expect(seatForAgent(a), a).toBe('cmo')
+    // Slice 5a-2 (D37): ARIA's key runs the Checker, a seat of its own.
+    expect(seatForAgent('director')).toBe('gate')
     expect(seatForAgent('investor')).toBe('cfo')
   })
 
@@ -60,14 +62,14 @@ describe('whose AI calls are whose', () => {
   })
 
   it('agentsFor is the same table read backwards', () => {
-    expect(agentsFor('cmo').sort()).toEqual(['ads', 'cmo', 'content', 'creative', 'director', 'distribution', 'pr', 'research', 'review', 'search', 'strategy'])
+    expect(agentsFor('cmo').sort()).toEqual(['ads', 'cmo', 'content', 'creative', 'distribution', 'pr', 'research', 'review', 'search', 'strategy'])
     expect(agentsFor('cfo').sort()).toEqual(['cfo', 'investor'])
     expect(agentsFor('chief_of_staff')).toEqual(['chief_of_staff'])
   })
 
   it('callsBySeat tallies and leaves out what is nobody’s', () => {
     expect(callsBySeat(['content', 'director', 'cmo', 'investor', 'intake', 'chief_of_staff', 'chief_of_staff'].map(agent => ({ seat: null, agent }))))
-      .toEqual({ cmo: 3, cfo: 1, chief_of_staff: 2 })
+      .toEqual({ cmo: 2, gate: 1, cfo: 1, chief_of_staff: 2 })
   })
 
   it('callsBySeat (3b-3): a call in a seat run counts toward that seat, whatever agent made it', () => {
@@ -95,13 +97,13 @@ describe('whose AI calls are whose', () => {
 describe('the roster', () => {
   const render = (input: RosterInput) => renderToStaticMarkup(createElement(TeamScreen, { view: rosterFrom(input) }))
 
-  it('a fresh install: 0 active seats, the Chief of Staff, and 9 more join when there’s work (3b-5: the COO is gone)', () => {
+  it('a fresh install: 0 active seats, the Chief of Staff, and 10 more join when there’s work (3b-5: the COO is gone; 5a-2: the Checker)', () => {
     const v = rosterFrom(EMPTY)
     expect(v.activeCount).toBe(0)
     expect(v.tiles.map(t => t.seat)).toEqual(['chief_of_staff'])
-    expect(v.resting).toHaveLength(9)
+    expect(v.resting).toHaveLength(10)
     const html = render(EMPTY)
-    expect(html).toContain('9 more join when there’s work')
+    expect(html).toContain('10 more join when there’s work')
     expect(html).toContain('Chief of Staff')
     expect(html).toContain('today: 0 AI calls')
     // No open-roles row: hiring comes later.
@@ -119,7 +121,7 @@ describe('the roster', () => {
     })
     expect(v.tiles.map(t => t.seat)).toEqual(['chief_of_staff', 'cmo', 'sales', 'cfo', 'data', 'qa'])
     expect(v.activeCount).toBe(5)
-    expect(v.resting).toHaveLength(4)
+    expect(v.resting).toHaveLength(5)
     expect(v.bySeat.cmo).toMatchObject({ name: 'Marketing', role: 'CMO', callsToday: 4, word: null })
     expect(v.bySeat.sales).toMatchObject({ word: 'Working', detail: '2 queued' })
     expect(v.bySeat.cfo).toMatchObject({ name: 'Money', word: 'Needs you', detail: '1 waiting' })
@@ -144,6 +146,38 @@ describe('the roster', () => {
     const got = surfacesIn(render(EMPTY))
     for (const s of got) expect(WEEK_ONE as readonly string[], s).toContain(s)
     expect(got).toEqual(expect.arrayContaining(['team-working', 'team-more']))
+  })
+})
+
+describe('the org chart (5a-6)', () => {
+  const seats = [
+    ['chief_of_staff', 'founder'], ['gate', 'founder'], ['cmo', 'founder'], ['sales', 'founder'], ['cfo', 'founder'], ['data', 'founder'],
+    ['cpo', 'founder'], ['cto', 'founder'], ['qa', 'cto'], ['platform', 'cto'], ['cx', 'chief_of_staff'], ['ea', 'founder'],
+  ].map(([key, reports_to]) => ({ key, reports_to, status: key === 'ea' ? 'retired' : key === 'data' ? 'off' : 'active' }))
+
+  it('puts the Checker beside Myra, QA and Platform under Engineering, and the Customer team under Myra', () => {
+    const rows = chartFrom(seats)
+    expect(rows.map(r => r.nodes.map(n => n.key))).toEqual([
+      ['founder'], ['chief_of_staff', 'gate'], ['cmo', 'sales', 'cfo', 'data', 'cpo', 'cto', 'cx'], ['qa', 'platform'],
+    ])
+    expect(rows[3].nodes.map(n => n.under)).toEqual(['cto', 'cto'])
+    expect(rows[2].nodes.find(n => n.key === 'cx')!.under).toBe('chief_of_staff')
+  })
+
+  it('below 1024px it is an indented list: each box, then the boxes under it', () => {
+    expect(chartList(chartFrom(seats)).map(n => `${n.depth}:${n.key}`)).toEqual([
+      '0:founder', '1:chief_of_staff', '2:cx', '1:gate', '1:cmo', '1:sales', '1:cfo', '1:data', '1:cpo', '1:cto', '2:qa', '2:platform',
+    ])
+  })
+
+  it('Team draws it as boxes at 1024px and wider and as a list below; only /team/more reads ROLES.reportsTo', async () => {
+    const html = renderToStaticMarkup(createElement(TeamScreen, { view: rosterFrom({ ...EMPTY, seats: seats.map(s => ({ ...s, name: '', title: '' })) }) }))
+    expect(html).toContain('Who works for whom')
+    expect(html).toMatch(/data-chart="boxes" class="hidden[^"]*lg:block/)
+    expect(html).toMatch(/data-chart="list" class="[^"]*lg:hidden/)
+    const { read, rel, sourceFiles } = await import('./source')
+    const readers = sourceFiles('app', 'components', 'lib/ui').filter(f => /\.reportsTo\b/.test(read(f).replace(/\/\/.*$/gm, ''))).map(rel)
+    expect(readers).toEqual(['app/(dashboard)/team/more/page.tsx'])
   })
 })
 
@@ -179,7 +213,8 @@ describe('today’s calls are counted per seat (database)', () => {
     ids.push(...data!.map(r => r.id as string))
 
     const v = await teamView()
-    expect(v.bySeat.cmo.callsToday).toBe(4)
+    expect(v.bySeat.cmo.callsToday).toBe(3)
+    expect(v.bySeat.gate.callsToday).toBe(1)
     expect(v.bySeat.cfo.callsToday).toBe(1)
     expect(v.bySeat.cmo.active).toBe(true)
     expect(v.tiles.map(t => t.seat)).toContain('cmo')

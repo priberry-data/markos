@@ -14,7 +14,8 @@ const SLOW_MS = 3000
 
 export interface Check { url: string; status: number | null; ms: number; ok: boolean; problem: string | null }
 
-async function check(url: string): Promise<Check> {
+/** One page fetched by this computer (also the Checker's own-site link check, Slice 5a-2). */
+export async function check(url: string): Promise<Check> {
   const started = nowMs()
   try {
     const res = await fetch(url, { headers: { 'user-agent': UA, accept: 'text/html' }, redirect: 'follow', signal: AbortSignal.timeout(15_000) })

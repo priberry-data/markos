@@ -34,7 +34,7 @@ const progress = (g: Goal) =>
   g.target ? `${g.current ?? '?'} of ${g.target}${g.unit ? ` ${g.unit}` : ''}` : g.current !== null ? `${g.current}${g.unit ? ` ${g.unit}` : ''}` : 'not measured yet'
 
 /** The goals, as every agent sees them. */
-export async function renderGoals(productId: string | null = null): Promise<string> {
+export async function renderGoals(productId: string | null = null, opts: { tag?: (g: Goal) => string } = {}): Promise<string> {
   const goals = await listGoals()
   if (goals.length === 0) return ''
   const { data: products } = await db().from('products').select('id, name')
@@ -44,7 +44,7 @@ export async function renderGoals(productId: string | null = null): Promise<stri
   const relevant = productId ? shown.filter(g => !g.product_id || g.product_id === productId) : shown
   return `## WHAT WE'RE WORKING TOWARD${confirmed ? '' : ' (proposed — the founder hasn’t confirmed these yet)'}
 Every recommendation you make should move one of these. Say which.
-${relevant.map(g => `- ${g.product_id ? name.get(g.product_id) ?? 'product' : 'COMPANY'}: ${g.title} — ${progress(g)}${g.due ? `, by ${g.due}` : ''}${g.owner ? ` (owner: ${EXECS[g.owner as keyof typeof EXECS]?.title ?? g.owner})` : ''}`).join('\n')}`
+${relevant.map(g => `- ${opts.tag ? `[${opts.tag(g)}] ` : ''}${g.product_id ? name.get(g.product_id) ?? 'product' : 'COMPANY'}: ${g.title} — ${progress(g)}${g.due ? `, by ${g.due}` : ''}${g.owner ? ` (owner: ${EXECS[g.owner as keyof typeof EXECS]?.title ?? g.owner})` : ''}`).join('\n')}`
 }
 
 /** The Chief of Staff drafts goals from the products' own docs. They wait for the founder. */

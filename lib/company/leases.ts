@@ -205,6 +205,9 @@ export function startLeaseSweep(onInterrupted?: (r: SweepReport) => Promise<void
     .then(async r => { if (r.interrupted.length && onInterrupted) await onInterrupted(r) })
     // The outbox (Slice 4b-3): a send still claimed after 10 minutes becomes unsure.
     .then(async () => { const { sweepOutbox } = await import('./outbox'); await sweepOutbox() })
+    // Drafts not checked yet go back to the Checker when it can read them (5a review): a new day
+    // for its daily ten, a call that failed (at most 3 tries a draft).
+    .then(async () => { const { requeueChecks } = await import('./checker'); await requeueChecks() })
     .catch(err => console.error('[markos] lease sweep:', (err as Error).message))
   shared.__markosLeaseSweep = setInterval(tick, 60_000)
   shared.__markosLeaseSweep.unref?.()

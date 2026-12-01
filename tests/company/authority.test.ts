@@ -1,8 +1,9 @@
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { readdirSync, statSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { db } from '@/lib/db'
 import { createTasks, originOf } from '@/lib/engine/execs/tasks'
+import { readSource } from '../source'
 
 // Founder authority comes only from the founder's click: a directive they typed.
 let productId = ''
@@ -30,7 +31,7 @@ describe('founder authority only from clicks', () => {
     const walk = (d: string) => readdirSync(d).forEach(f => {
       const p = join(d, f)
       if (statSync(p).isDirectory()) return walk(p)
-      if (/\.tsx?$/.test(f) && /createTasks\([^)]*origin:\s*'founder'/.test(readFileSync(p, 'utf8'))) hits.push(relative(repo, p))
+      if (/\.tsx?$/.test(f) && /createTasks\([^)]*origin:\s*'founder'/.test(readSource(p))) hits.push(relative(repo, p))
     })
     walk(join(repo, 'lib')); walk(join(repo, 'app'))
     expect(hits).toEqual([])

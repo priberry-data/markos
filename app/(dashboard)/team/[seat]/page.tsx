@@ -12,11 +12,15 @@ import type { ExecReport, TaskResult } from '@/lib/engine/schemas'
 import { hrefFor } from '@/lib/ui/route-map'
 import { SEAT_NAMES, askExecFor, isSeat, plainRole, retiredSeatPage } from '@/lib/ui/seats'
 import { teamView, todayCallsLabel } from '@/lib/ui/team'
+import { listSeats } from '@/lib/company/seats'
+import { CALLS_UNIT, liveRun, seatWeek, switchFor } from '@/lib/ui/seat-room'
+import { LiveRun } from '@/components/team/live-run'
+import { SeatSwitch } from '@/components/team/seat-switch'
 
 export const dynamic = 'force-dynamic'
 
-// One seat's desk: what it is doing, what is on its desk, what it reported and finished,
-// and what it does. "Ask <seat>" fills the Ask bar; nothing is sent until you press Enter.
+// One seat's room (5a-6): what it is doing now (live), what is on its desk, its week in AI calls
+// and money, its switch, what it reported and finished, and what it does. "Ask <seat>" fills the Ask bar; nothing is sent until you press Enter.
 
 const card = 'rounded-2xl border border-mk-line bg-mk-card px-5 py-4'
 const linkCls = 'rounded font-medium text-mk-accent-soft underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-mk-accent'
@@ -30,14 +34,15 @@ export default async function DeskPage({ params }: { params: Promise<{ seat: str
   const role = ROLES.find(r => r.key === seat)!
   const caps = CAPABILITIES[seat]
   const names = SEAT_NAMES[seat]
-  const leads = seat === 'cmo' ? 'CMO' : seat === 'cto' ? 'CTO' : seat === 'chief_of_staff' ? 'Chief of Staff' : null
-  const team = leads ? ROLES.filter(r => (r.group === 'teams' || r.group === 'marketing') && r.reportsTo === leads) : []
-  const [{ data: products }, { data: open }, { data: done }, { data: reports }, view] = await Promise.all([
+  const [{ data: products }, { data: open }, { data: done }, { data: reports }, view, seats, live, week] = await Promise.all([
     supabase.from('products').select('id, name'),
     supabase.from('tasks').select('*').eq('exec', seat).in('status', [...OPEN_STATUSES, 'failed', 'cannot_do']).order('created_at', { ascending: false }).limit(20),
     supabase.from('tasks').select('*').eq('exec', seat).eq('status', 'done').order('finished_at', { ascending: false }).limit(10),
     supabase.from('exec_reports').select('product_id, report, created_at').eq('exec', seat).order('created_at', { ascending: false }).limit(30),
     teamView(),
+    listSeats(),
+    liveRun(seat),
+    seatWeek(seat),
   ])
   const name = new Map((products ?? []).map(p => [p.id as string, p.name as string]))
   const task = (t: Record<string, unknown>): TaskView => ({
@@ -49,7 +54,14 @@ export default async function DeskPage({ params }: { params: Promise<{ seat: str
   const latest = new Map<string, { product_id: string | null; report: ExecReport; created_at: string }>()
   for (const r of reports ?? []) if (!latest.has(String(r.product_id))) latest.set(String(r.product_id), r as never)
   const tile = view.bySeat[seat]
-  const under = role.reportsTo === 'You' ? 'works for you' : `under ${SEAT_NAMES[role.reportsTo.toLowerCase() as keyof typeof SEAT_NAMES]?.name ?? role.reportsTo}`
+  // Who it reports to, from seats.reports_to (5a-6); ROLES.reportsTo is only for /team/more.
+  const row = seats.find(r => r.key === seat)
+  const boss = row?.reports_to ?? 'founder'
+  const under = boss === 'founder' ? 'works for you' : `under ${isSeat(boss) ? SEAT_NAMES[boss].name : boss}`
+  const sw = switchFor(seat, row)
+  // Its team: the seats that report to it (seats.reports_to), and for Marketing its specialists.
+  const underIt = new Set(seats.filter(r => r.status !== 'retired' && r.reports_to === seat).map(r => r.key))
+  const team = ROLES.filter(r => (r.group === 'teams' && underIt.has(r.key)) || (seat === 'cmo' && r.group === 'marketing'))
 
   return (
     <div className="mx-auto max-w-5xl space-y-8 px-4 py-8 md:px-8">
@@ -68,6 +80,11 @@ export default async function DeskPage({ params }: { params: Promise<{ seat: str
           Ask {names.short}
         </FillAskBar>
       </header>
+
+      <section aria-labelledby="now-heading" className="space-y-3">
+        <h2 id="now-heading" className="text-lg font-semibold text-mk-text">Now</h2>
+        <LiveRun seat={seat} name={names.short} initial={live} />
+      </section>
 
       <section aria-labelledby="desk-heading" className="space-y-3">
         <h2 id="desk-heading" className="text-lg font-semibold text-mk-text">On the desk</h2>
@@ -119,6 +136,24 @@ export default async function DeskPage({ params }: { params: Promise<{ seat: str
           </ul>
         </section>
       )}
+
+      <section aria-labelledby="record-heading" className="space-y-3">
+        <h2 id="record-heading" className="text-lg font-semibold text-mk-text">Its record</h2>
+        <div className={`${card} space-y-2`}>
+          <p className="text-mk-body">{week}</p>
+          {/* Today (above) and this week count the same thing: tries with the AI (5a review). */}
+          <p className="text-sm text-mk-muted">{CALLS_UNIT}</p>
+          <p className="text-sm text-mk-muted">{(open ?? []).filter(t => t.status === 'failed' || t.status === 'cannot_do').length} couldn’t be done lately · {(done ?? []).length} finished lately · <Link href={hrefFor('whatHappened')} className={linkCls}>What happened</Link></p>
+        </div>
+      </section>
+
+      <section aria-labelledby="switch-heading" className="space-y-3">
+        <h2 id="switch-heading" className="text-lg font-semibold text-mk-text">Turn off</h2>
+        <div className={`${card} flex flex-wrap items-center justify-between gap-3`}>
+          <p className="text-mk-body">{sw.line}{sw.href && <> <Link href={sw.href} className={linkCls}>Settings</Link></>}</p>
+          {sw.button && <SeatSwitch seat={seat} name={names.short} on={sw.button === 'off'} />}
+        </div>
+      </section>
 
       <section aria-labelledby="job-heading" className="space-y-3">
         <h2 id="job-heading" className="text-lg font-semibold text-mk-text">What {names.short} does</h2>

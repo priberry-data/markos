@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { db } from '@/lib/db'
-import { startLaunch, describeFailure } from '@/lib/engine/orchestrator'
+import { MarketingOff, startLaunch, describeFailure } from '@/lib/engine/orchestrator'
 
 /** Start a full launch: research → strategy → (your approval) → production. */
 export async function POST(_req: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -12,6 +12,7 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
     const runId = await startLaunch(id)
     return NextResponse.json({ success: true, runId })
   } catch (err) {
+    if (err instanceof MarketingOff) return NextResponse.json({ error: err.message }, { status: 409 })
     return NextResponse.json({ error: describeFailure(err).message }, { status: 500 })
   }
 }

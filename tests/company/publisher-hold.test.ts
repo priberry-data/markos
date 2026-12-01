@@ -7,6 +7,7 @@ import { pause, recordFounderVisit, release, resume, setAway } from '@/lib/compa
 import { publishDue } from '@/lib/social/publish'
 import { setClockForTests } from '@/lib/utils/clock'
 import { resetControls } from './controls-helpers'
+import { readSource } from '../source'
 
 // The publisher's hold (design A6.2 and A6.3): an approval lasts 7 days, nothing posts more
 // than 12 hours late without a fresh click, a hold beats any send time, and a computer left
@@ -260,10 +261,10 @@ describe('boot safety', () => {
 describe('the restore marker', () => {
   it('is written by the restore scripts, in the same support folder the app reads', () => {
     expect(path.basename(restoredMarkerPath())).toBe('restored')
-    const native = fs.readFileSync(path.join(__dirname, '../../scripts/native-db.mjs'), 'utf8')
+    const native = readSource(path.join(__dirname, '../../scripts/native-db.mjs'))
     // After the commit: a restore that fails changes nothing, so it holds nothing either.
     expect(native).toMatch(/async function restore\(file\) \{[\s\S]*'commit'[\s\S]*writeFileSync\(path\.join\(SUPPORT, 'restored'\)/)
-    expect(fs.readFileSync(path.join(__dirname, '../../scripts/restore-data.sh'), 'utf8')).toMatch(/supportDir\(\), "restored"/)
+    expect(readSource(path.join(__dirname, '../../scripts/restore-data.sh'))).toMatch(/supportDir\(\), "restored"/)
   })
 })
 

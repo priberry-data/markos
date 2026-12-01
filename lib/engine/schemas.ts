@@ -395,6 +395,15 @@ export const TaskResultSchema = z.object({
     reason: z.enum(['needs_access', 'write_code', 'policy', 'no_data', 'other']),
     detail: z.string().describe('One plain line: why it can’t be done'),
   }).nullable().default(null).describe('Null unless the task could not be done at all'),
+  // Slice 5a-1 (D35): a decision this seat brings you, with options and a recommendation. Flat and
+  // nullable like cannot_do (sent as anyOf with null). Code trims the options to 2-4, lets
+  // one_way only tighten, keeps one per ask, and never applies it without your click.
+  decision: z.object({
+    question: z.string(),
+    options: z.array(z.string()).describe('Two to four short choices'),
+    recommendation: z.number().int().nullable().describe('The index of the choice you recommend, or null'),
+    one_way: z.boolean().describe('True if the choice is hard to undo'),
+  }).nullable().default(null).describe('Null unless the choice is the founder’s and changes what the team does'),
 })
 export type TaskResult = z.infer<typeof TaskResultSchema>
 
@@ -471,6 +480,8 @@ export const MorningBriefSchema = z.object({
     recommendation: z.string(),
     exec: execKey,
     product: z.string().nullable(),
+    // Slice 5a-3 (A13): the input line it follows from, so the card can say where it came from.
+    source: z.string().nullable().default(null).describe('The [id] of the input this decision follows from, like R1 or T2, or null'),
   })).describe('At most three, most important first'),
   overnight: z.array(z.object({ product: z.string().nullable(), summary: z.string() })),
   per_product: z.array(z.object({

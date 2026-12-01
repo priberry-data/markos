@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { db } from '@/lib/db'
 import { setFakeHandler } from '@/lib/llm/providers/fake'
@@ -8,6 +7,7 @@ import { GET as health } from '@/app/api/health/route'
 import { POST as opened } from '@/app/api/opened/route'
 import { resetControls } from './controls-helpers'
 import { TASK, newDirective, newProduct, status, taskIn } from './work-helpers'
+import { readSource } from '../source'
 
 // Review 4b round 2: work requeued under MARKOS_NO_WAKE (the hourly post check's server) is never
 // stranded. A normal server wakes queued daytime work at boot (must-fix 2a); opening MarkOS on the
@@ -115,12 +115,12 @@ describe('opening MarkOS on the post check\'s server', () => {
     expect(isWaking(`task:${t.mine}`)).toBe(false)
     expect(await status(t.mine)).toBe('queued')
     // markos.mjs night and night-shift.sh both start the server with it.
-    const mjs = readFileSync('scripts/markos.mjs', 'utf8')
+    const mjs = readSource('scripts/markos.mjs')
     const night = mjs.slice(mjs.indexOf('async function night()'))
     expect(night.indexOf("process.env.MARKOS_NIGHT_BOOT = '1'")).toBeGreaterThan(-1)
     expect(night.indexOf("process.env.MARKOS_NIGHT_BOOT = '1'")).toBeLessThan(night.indexOf('await start()'))
     expect(night).toMatch(/await adopt\(\{ night: true \}\)/)
-    const sh = readFileSync('scripts/night-shift.sh', 'utf8')
+    const sh = readSource('scripts/night-shift.sh')
     expect(sh.indexOf('export MARKOS_NIGHT_BOOT=1')).toBeGreaterThan(-1)
     expect(sh.indexOf('export MARKOS_NIGHT_BOOT=1')).toBeLessThan(sh.indexOf('\nensure_server'))
     await db().from('tasks').delete().in('id', [t.mine, t.repeat, t.yours])
@@ -147,13 +147,13 @@ describe('opening MarkOS on the post check\'s server', () => {
   })
 
   it('boot reads the restore marker before the publisher removes it, then wakes the queue (a source check)', () => {
-    const src = readFileSync('instrumentation.ts', 'utf8')
+    const src = readSource('instrumentation.ts')
     const marker = src.indexOf('const restored = existsSync(restoredMarkerPath())')
     expect(marker).toBeGreaterThan(-1)
     expect(marker).toBeLessThan(src.indexOf('await recoverInterruptedWork()'))
     expect(src.indexOf('await wakeAtBoot(restored)')).toBeLessThan(src.indexOf('await startPublisher()'))
     expect(src).toMatch(/noteSkippedNights\(r\.interrupted\)/)
-    const wq = readFileSync('lib/company/leases.ts', 'utf8')
+    const wq = readSource('lib/company/leases.ts')
     const body = wq.slice(wq.indexOf('export async function wakeQueuedDaytime('), wq.indexOf('\n}\n', wq.indexOf('export async function wakeQueuedDaytime(')))
     expect(body).toMatch(/\.neq\('exec', 'founder'\)/)
     expect(body).toMatch(/await runnableQueued\(/)

@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { db } from '@/lib/db'
-import { startLaunch } from '@/lib/engine/orchestrator'
+import { MarketingOff, startLaunch } from '@/lib/engine/orchestrator'
 
 export async function GET() {
   const supabase = db()
@@ -56,11 +56,14 @@ export async function POST(req: Request) {
     .eq('id', 1)
 
   // Start the launch straight away: research → strategy → your approval.
+  // With Marketing off (5a-5) no launch starts, and the answer says why in one line.
+  let launch: string | null = null
   try {
     await startLaunch(product.id)
   } catch (err) {
-    console.error('[markos] could not start the launch for a new product:', err)
+    if (err instanceof MarketingOff) launch = err.message
+    else console.error('[markos] could not start the launch for a new product:', err)
   }
 
-  return NextResponse.json({ product }, { status: 201 })
+  return NextResponse.json({ product, ...(launch ? { launch } : {}) }, { status: 201 })
 }

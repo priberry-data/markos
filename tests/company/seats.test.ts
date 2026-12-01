@@ -1,4 +1,3 @@
-import fs from 'node:fs'
 import path from 'node:path'
 import postgres from 'postgres'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
@@ -15,11 +14,12 @@ import { settingsView } from '@/lib/ui/settings-view'
 import { ensureSeats, listSeats, mergeModels, setSeatModel, setSeatStatus, splitModelChoices, taskSeats } from '@/lib/company/seats'
 import { overlaps, ownerOf, toRegistry, whoCan } from '@/lib/company/registry'
 import { sourceFiles, rel, read } from '../ui/source'
+import { readSource } from '../source'
 
 // The seats table (Slice 3a-1): the seed, the registry rules (R1), the level and capability
 // limits, and seat models that survive every place that loads the founder's model choices.
 
-const SEED = ['chief_of_staff', 'ea', 'cmo', 'sales', 'cfo', 'data', 'cpo', 'cto', 'qa', 'platform', 'cx', 'coo']
+const SEED = ['chief_of_staff', 'ea', 'cmo', 'sales', 'cfo', 'data', 'cpo', 'cto', 'qa', 'platform', 'cx', 'coo', 'gate']
 const repo = path.resolve(__dirname, '../..')
 let sql: ReturnType<typeof postgres>
 
@@ -27,7 +27,7 @@ beforeAll(() => { sql = postgres(process.env.MARKOS_TEST_DB_URL!, { max: 1, onno
 afterAll(async () => { await sql.end() })
 
 describe('the seed', () => {
-  it('holds exactly today\'s 12 seats, and every seat key the code uses is one of them (R1)', async () => {
+  it('holds exactly today\'s 13 seats (5a-2: the Checker), and every seat key the code uses is one of them (R1)', async () => {
     const keys = (await listSeats()).map(s => s.key).sort()
     expect(keys).toEqual([...SEED].sort())
     for (const k of [...EXEC_KEYS, ...SEATS, ...Object.keys(SEAT_NAMES)]) expect(keys, k).toContain(k)
@@ -147,11 +147,54 @@ describe('the seed', () => {
     try {
       expect(await ensureSeats()).toBe(1)
       const seats = await listSeats()
-      expect(seats).toHaveLength(12)
+      expect(seats).toHaveLength(13)
       expect(seats.find(s => s.key === 'cx')!.owns).toEqual(cx.owns)
     } finally {
       await sql`insert into seats ${sql(cx)} on conflict (key) do nothing`
     }
+  })
+})
+
+describe('the Checker (Slice 5a-2, D37)', () => {
+  it('is seeded as gate, runs as the director, owns no words, takes no tasks, and keeps overlaps empty', async () => {
+    const gate = (await listSeats()).find(s => s.key === 'gate')!
+    expect(gate).toMatchObject({ name: 'Checker', runs_as: 'director', owns: [], capabilities: [], level: 'L1', reports_to: 'founder' })
+    expect(EXEC_KEYS as readonly string[]).not.toContain('gate')
+    expect((await taskSeats()).map(s => s.key)).not.toContain('gate')
+    expect(overlaps(await listSeats())).toEqual([])
+    expect(SEAT_NAMES.gate.name).toBe('Checker')
+  })
+
+  it('an existing director pick is copied to it when it is seeded', async () => {
+    const [gate] = await sql`select * from seats where key = 'gate'`
+    const [p] = await sql`select agent_models from profiles where id = 1`
+    const models = (p?.agent_models ?? null) as Record<string, string> | null
+    await sql`delete from agent_runs where seat = 'gate' and task_id is null and directive_id is null`
+    await sql`delete from seats where key = 'gate'`
+    await sql`update profiles set agent_models = ${sql.json({ ...(models ?? {}), director: 'ollama:qwen3:8b' })} where id = 1`
+    try {
+      expect(await ensureSeats()).toBe(1)
+      expect((await listSeats()).find(s => s.key === 'gate')!.model).toBe('ollama:qwen3:8b')
+    } finally {
+      await sql`update profiles set agent_models = ${models === null ? null : sql.json(models)} where id = 1`
+      await sql`delete from seats where key = 'gate'`
+      await sql`insert into seats ${sql(gate)}`
+    }
+  })
+
+  it('a Settings save keeps its model: the director pick lands on the Checker\'s seat, not in profiles', () => {
+    const agents = [{ key: 'director', defaultRef: 'claude-code:sonnet' }, { key: 'cmo', defaultRef: 'claude-code:sonnet' }]
+    const out = splitModelChoices({ director: 'ollama:qwen3:8b', cmo: 'claude-code:sonnet' }, { director: 'claude-code:opus' }, ['gate', 'cmo'], agents, { gate: 'director', cmo: 'cmo' })
+    expect(out).toEqual({ profile: {}, seats: { gate: 'ollama:qwen3:8b', cmo: null } })
+    // And the seat's pick is what the director's calls use.
+    expect(mergeModels({}, [{ runs_as: 'director', model: 'ollama:qwen3:8b' }])).toEqual({ director: 'ollama:qwen3:8b' })
+  })
+
+  it('/team/gate answers: the page knows the seat', () => {
+    const page = read(path.join(repo, 'app/(dashboard)/team/[seat]/page.tsx'))
+    expect(page).toMatch(/if \(!isSeat\(seat\)\) notFound\(\)/)
+    expect(Object.keys(SEAT_NAMES)).toContain('gate')
+    expect(SEATS as readonly string[]).toContain('gate')
   })
 })
 
@@ -282,7 +325,7 @@ describe('who may set the models (source)', () => {
   })
 
   it('the migration reads profiles and never writes it', () => {
-    const m = fs.readFileSync(path.join(repo, 'supabase/migrations/20261214100000_seats.sql'), 'utf8')
+    const m = readSource(path.join(repo, 'supabase/migrations/20261214100000_seats.sql'))
     expect(m).not.toMatch(/(update|insert into|delete from)\s+(public\.)?profiles/i)
   })
 })

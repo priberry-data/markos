@@ -38,6 +38,15 @@ export const ROLES: Role[] = [
     needsYou: ['Anything hard to undo — it brings a recommendation, not a menu'],
     produces: ['Routed tasks', 'The morning brief'],
   },
+  {
+    key: 'gate', name: 'Checker', title: 'Checks drafts before you see them', reportsTo: 'You', group: 'office',
+    purpose: 'Reads every draft before it reaches you, after the automatic checks, and flags what needs a second look.',
+    duties: ['Read each post, message, pitch and customer reply the team drafts', 'Flag claims the facts don’t support, generic filler and broken house rules', 'Ask the writer for one revision, then read the revised version once more'],
+    when: 'After each draft is written, by day and at night.',
+    decidesAlone: ['Whether a draft passes its read or is flagged'],
+    needsYou: ['Every draft still needs your Approve: a pass only lets it into Approve all'],
+    produces: ['A check on each draft: passed, flagged, or not checked yet'],
+  },
 
 
   // ── the executive team ──
@@ -149,6 +158,10 @@ export const ROLES: Role[] = [
 // the roles so the Team page shows the truth. (Tools match roster.ts: web for
 // web search, repo for read-only repo access.)
 export const CAPABILITIES: Record<string, { tools: string[]; actions: string[] }> = {
+  gate: {
+    tools: ['The draft, the product’s public facts and your house rules (no web, no files, no database)'],
+    actions: ['Check drafts', 'Ask the writer for one revision'],
+  },
   chief_of_staff: {
     tools: ['Every report and task', 'Code-counted analytics'],
     actions: ['Route your instructions to the right execs', 'Answer questions about MarkOS’s own records', 'Write the morning brief'],

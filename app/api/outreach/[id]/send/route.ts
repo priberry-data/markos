@@ -4,6 +4,7 @@ import { sendEmail, buildOutreachEmailHtml } from '@/lib/api/resend'
 import { findPlaceholder } from '@/lib/engine/sources'
 import { CHANGED, RELOAD, claimForSend, readShown, refuseIfPaused, sameAsShown, stillShown, unclaim } from '@/lib/engine/send-guard'
 import { outboxAfterSend, outboxClaim } from '@/lib/company/outbox'
+import { codeFailedText, firstBlock } from '@/lib/company/checker'
 import { nowIso } from '@/lib/utils/clock'
 
 /**
@@ -31,6 +32,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   }
   const gap = findPlaceholder(t.outreach_draft) ?? findPlaceholder(t.draft_subject)
   if (gap) return NextResponse.json({ error: `The message still contains ${gap}. Edit it first.` }, { status: 400 })
+  // Code's blocking checks on the words being sent (Slice 5a-2): a key-shaped string or this
+  // install's secret is never sent. Re-run here, never read from a stored check.
+  const blocked = firstBlock('outreach', t)
+  if (blocked) return NextResponse.json({ error: codeFailedText(blocked) }, { status: 409 })
   if (!process.env.RESEND_FROM_EMAIL) {
     return NextResponse.json({ error: 'Set RESEND_FROM_EMAIL in .env.local to an address on a domain verified in Resend.' }, { status: 400 })
   }

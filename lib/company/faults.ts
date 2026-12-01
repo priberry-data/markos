@@ -30,6 +30,8 @@ export const OLLAMA_TEXT = {
 export const NOTHING_USABLE = 'Nothing usable came back.'
 
 export function faultOf(err: unknown): Fault | null {
+  // Turn off (5a-5): a call refused because you turned its seat off is nobody's fault.
+  if (err instanceof Error && err.name === 'SeatOff') return null
   if (err instanceof CapReached) return 'cap'
   if (err instanceof LocalOnlyRefused) return 'provider'
   if (err instanceof InvalidOutputError) return 'model'

@@ -64,6 +64,9 @@ export async function synthesiseNote(productId: string, content: string, custome
     await supabase.from('customers').update({
       draft_subject: synthesis.follow_up.subject, draft_body: synthesis.follow_up.body, draft_purpose: 'follow-up', updated_at: nowIso(),
     }).eq('id', customerId)
+    // The Checker reads it (5a-2) behind your asks; a customer reply is always sent on its own.
+    const { requestCheck } = await import('@/lib/company/checker')
+    await requestCheck(`customer:${customerId}`)
   }
   return synthesis
 }
@@ -92,6 +95,9 @@ export async function draftOutreach(productId: string, signal?: AbortSignal): Pr
       draft_subject: d.subject, draft_body: d.body, draft_purpose: d.purpose, updated_at: nowIso(),
     }).eq('id', d.customer_id)
     saved++
+    // The Checker reads each one (5a-2): at night inside this step, so its calls count in the caps.
+    const { requestCheck } = await import('@/lib/company/checker')
+    await requestCheck(`customer:${d.customer_id}`, { signal })
   }
   return saved
 }

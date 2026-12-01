@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { checkLocalRequest, readLocalToken, type LocalRequest } from '@/lib/utils/local-guard'
+import { readSource } from '../source'
 
 // No database and no server: the guard is a pure decision on the request's headers.
 const TOKEN = 'a'.repeat(64)
@@ -96,7 +97,7 @@ describe('every way to start the server binds this computer only', () => {
   it('the README and the start scripts', () => {
     const files = ['README.md', 'scripts/lib-start.sh', 'scripts/markos.mjs']
     for (const f of files) {
-      const lines = fs.readFileSync(path.join(root, f), 'utf8').split('\n').filter(l => /next\S*,? ['"]?(dev|start)\b/i.test(l) && !l.trim().startsWith('#') && !l.trim().startsWith('//'))
+      const lines = readSource(path.join(root, f)).split('\n').filter(l => /next\S*,? ['"]?(dev|start)\b/i.test(l) && !l.trim().startsWith('#') && !l.trim().startsWith('//'))
       expect(lines.length, f).toBeGreaterThan(0)
       for (const l of lines) expect(l, `${f}: ${l}`).toMatch(/127\.0\.0\.1/)
     }

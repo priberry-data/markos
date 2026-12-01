@@ -2,13 +2,14 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { nextEnv } from '../../scripts/next-env.mjs'
+import { readSource } from '../source'
 
 // Next.js sends anonymous usage telemetry from `next build` and `next start` unless
 // NEXT_TELEMETRY_DISABLED is set. MarkOS runs both on the founder's computer, so every place
 // that starts Next must carry it: markos.mjs (Mac, Windows and Linux, and the Windows and Linux
 // shortcuts, which run `markos.mjs open`) and lib-start.sh (the Mac's Desktop app and night shift).
 const root = path.resolve(__dirname, '../..')
-const read = (f: string) => fs.readFileSync(path.join(root, f), 'utf8')
+const read = (f: string) => readSource(path.join(root, f))
 
 describe('Next.js telemetry is off wherever MarkOS starts Next', () => {
   it('nextEnv adds NEXT_TELEMETRY_DISABLED=1 and keeps everything else', () => {

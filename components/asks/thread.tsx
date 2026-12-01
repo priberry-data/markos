@@ -81,14 +81,14 @@ function AskTurn({ a, products }: { a: ThreadAsk; products: Map<string, string> 
 
       {a.decisions.map(d => (
         <section key={d.id} className="space-y-3 rounded-2xl border border-mk-accent/40 bg-mk-card p-5">
-          <h3 className="font-semibold text-mk-text">{d.kind === 'clarify' ? 'One question first' : d.kind === 'gap' ? 'Only you can do this' : 'Left open'}</h3>
+          <h3 className="font-semibold text-mk-text">{d.kind === 'clarify' ? 'One question first' : d.kind === 'gap' ? 'Only you can do this' : d.options.length ? 'A decision for you' : 'Left open'}</h3>
           <p className="text-mk-body">{d.question}</p>
           {d.kind === 'gap' && d.why && !d.tainted && <p className="text-sm text-mk-body">{d.why}</p>}
           {d.kind === 'clarify'
             ? <ClarifyActions itemKey={decisionKey(d.id)} directiveId={a.id} title={d.question} options={d.options} tainted={d.tainted} />
             : d.kind === 'gap'
               ? <GapActions itemKey={decisionKey(d.id)} title={d.question} options={d.options} optionKeys={d.optionKeys} fix={d.fix} directiveId={a.id} tainted={d.tainted} />
-              : <QuestionActions itemKey={decisionKey(d.id)} exec={a.tasks[0]?.exec ?? a.target_exec} title={d.question} directiveId={a.id} tainted={d.tainted} />}
+              : <QuestionActions itemKey={decisionKey(d.id)} exec={a.tasks[0]?.exec ?? a.target_exec} title={d.question} directiveId={a.id} tainted={d.tainted} options={d.options} recommended={d.recommendation ?? null} />}
         </section>
       ))}
 

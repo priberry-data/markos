@@ -13,6 +13,7 @@ import { loadBrain, webSafeResearch } from '@/lib/engine/brain'
 import { Cite } from '@/components/engine/ui'
 import { aiPolicyFile } from '@/lib/company/privacy'
 import { RESEARCH, SOURCES, STRATEGY } from '../fixtures'
+import { readSource } from '../source'
 
 // The marketing plan without web search (FINAL A7, Slice 4a-6): with Keep everything on this
 // computer on, or no AI that can search, REX works from your site (fetched by this computer), your
@@ -138,7 +139,7 @@ describe('the marketing plan without web search', () => {
     expect(webSafeResearch({ research: RESEARCH as never })).toEqual(RESEARCH)
     // The two agents that put dossier fields into a search prompt read them only through it.
     for (const f of ['lib/engine/agents/distribution.ts', 'lib/engine/agents/investor.ts']) {
-      const src = fs.readFileSync(path.join(process.cwd(), f), 'utf8')
+      const src = readSource(path.join(process.cwd(), f))
       expect(src, f).not.toMatch(/brain\.research\b/)
       expect(src, f).toContain('webSafeResearch(brain)')
     }

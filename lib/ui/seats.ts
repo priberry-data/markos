@@ -20,6 +20,7 @@ export interface SeatName {
 
 export const SEAT_NAMES: Record<SeatKey, SeatName> = {
   chief_of_staff: { name: 'Myra · Chief of Staff', role: 'passes your asks on and writes the morning brief', short: 'Myra' },
+  gate: { name: 'Checker', role: 'checks drafts before you see them', short: 'Checker' },
   cmo: { name: 'Marketing', role: 'CMO', short: 'Marketing' },
   sales: { name: 'Sales', role: 'Sales and partnerships', short: 'Sales' },
   cfo: { name: 'Money', role: 'CFO', short: 'Money' },

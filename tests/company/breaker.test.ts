@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { db } from '@/lib/db'
 import { startNight } from '@/lib/engine/execs/night'
@@ -18,6 +17,7 @@ import type { LogEntry } from '@/lib/engine/execs/night'
 import { POST as modelsPOST } from '@/app/api/settings/models/route'
 import { resetControls } from './controls-helpers'
 import { TASK, newDirective, newProduct, taskIn } from './work-helpers'
+import { readSource } from '../source'
 
 // Slice 4b-4 (F8): the seat breaker and the model card, on real (scripted) nights. A seat whose
 // work came back with nothing usable three nights running is turned off until the founder turns it
@@ -364,7 +364,7 @@ describe('the Customer team on another provider (FINAL A5)', () => {
       process.env.MARKOS_FORCE_MODEL = forcedModel
     }
     // Every team-wide write is behind the check, before anything is written.
-    const src = readFileSync('app/api/settings/ai/route.ts', 'utf8').replace(/\r\n/g, '\n')
+    const src = readSource('app/api/settings/ai/route.ts')
     const calls = [...src.matchAll(/await setTeam\(/g)].map(m => m.index!)
     expect(calls).toHaveLength(3)
     for (const at of calls) expect(src.slice(Math.max(0, at - 400), at)).toMatch(/const ask = await needsCustomerConfirm\(body, [^)]*\)\s*\n\s*if \(ask\) return ask/)
@@ -380,7 +380,7 @@ describe('the Customer team on another provider (FINAL A5)', () => {
     const save = (body: Record<string, unknown>) => aiPOST(new Request('http://localhost/api/settings/ai', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'save', model: 'test-model', ...body }) }))
     const forcedModel = process.env.MARKOS_FORCE_MODEL
     const file = connectionsFile()
-    const had = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null
+    const had = fs.existsSync(file) ? readSource(file) : null
     const before = (await db().from('profiles').select('agent_models').eq('id', 1).single()).data!.agent_models
     process.env.MARKOS_FORCE_MODEL = 'openai-compat:test-model'
     try {
@@ -431,14 +431,14 @@ describe('the Customer team on another provider (FINAL A5)', () => {
 
 describe('the source', () => {
   it('the night runs the breaker before the brief, on full nights only, and adds its lines by code', () => {
-    const src = readFileSync('lib/engine/execs/night.ts', 'utf8').replace(/\r\n/g, '\n')
+    const src = readSource('lib/engine/execs/night.ts')
     expect(src.indexOf('runBreaker(')).toBeGreaterThan(0)
     expect(src.indexOf('runBreaker(')).toBeLessThan(src.indexOf('let brief: MorningBrief | null = null'))
     expect(src).toMatch(/risks: \[\.\.\.breakerLines/)
   })
 
   it('the breaker makes no AI call', () => {
-    const src = readFileSync('lib/company/breaker.ts', 'utf8').replace(/\r\n/g, '\n')
+    const src = readSource('lib/company/breaker.ts')
     expect(src).not.toMatch(/generateObject|generateText|from '\.\/llm'|from '@\/lib\/llm/)
   })
 })

@@ -44,6 +44,10 @@ SAFE="$SAFE_DIR/before-restore-$(date +%Y%m%d-%H%M%S).sql.gz"
 # changed (a guess of "not paused" would let a restore lift it).
 PAUSED="$(docker exec -i "$DB" psql -U postgres -tAq -c "select coalesce(paused_at::text, 'off') from company_controls where id = 1" 2>/dev/null)" \
   || { rm -f "$SAFE"; echo "Couldn't read whether MarkOS is Paused, so nothing was changed."; exit 1; }
+# A backup never turns a seat back on (Restore rule 16): the seats off or tripped now stay so.
+SEATS_OFF="$(docker exec -i "$DB" psql -U postgres -tAq -c "select coalesce(jsonb_agg(jsonb_build_object('key', key, 'status', status, 'tripped_at', tripped_at, 'tripped_reason', tripped_reason)) filter (where status = 'off' or tripped_at is not null), '[]'::jsonb)::text from seats" 2>/dev/null)" \
+  || { rm -f "$SAFE"; echo "Couldn't read which team members are off, so nothing was changed."; exit 1; }
+SEATS_SQL=${SEATS_OFF//"'"/"''"}
 load() {
   supabase db reset || return 1
   {
@@ -58,6 +62,7 @@ load() {
     if [ "$2" = hold ]; then
       cat "$REPO/scripts/restore-hold.sql"
       echo "select public.markos_after_restore(nullif('${PAUSED//[^0-9:+. -]/}', '')::timestamptz);"
+      echo "select public.markos_keep_seat_controls('${SEATS_SQL}'::jsonb);"
     fi
   } | docker exec -i "$DB" psql -U supabase_admin -d postgres -q -v ON_ERROR_STOP=1 --single-transaction
 }

@@ -195,9 +195,23 @@ export async function reviewAndRevise(
   const brief = renderBrief(brain)
   const outcomes: ReviewOutcome[] = []
 
+  const { checkRunDrafts, checkerOn, fenceRunDrafts, whyNotChecked } = await import('@/lib/company/checker')
+  // Which drafts each agent's output makes (Slice 5a-2): its review is their check.
+  const draftKind = (a: AgentKey): 'post' | 'outreach' | null => (a === 'content' ? 'post' : a === 'distribution' ? 'outreach' : null)
+  const currentOutput = async (agent: AgentKey) => (await supabase.from('agent_outputs')
+    .select('id, content_json').eq('product_id', productId).eq('agent_name', agent)
+    .eq('run_id', runId).eq('status', 'current').order('version', { ascending: false }).limit(1).maybeSingle()).data
+
   for (const agent of agents) {
     const spec = REVIEWABLE[agent]
     if (!spec) continue
+    const kind = draftKind(agent)
+    // The Checker off: no review (it is the Checker's read), and the drafts say "Not checked yet".
+    if (!(await checkerOn())) {
+      const out = kind ? await currentOutput(agent) : null
+      if (kind && out) await checkRunDrafts(kind, out.id as string, agent, null, 'The Checker is off')
+      continue
+    }
     const { data: row } = await supabase.from('agent_outputs')
       .select('id, content_json, sources').eq('product_id', productId).eq('agent_name', agent)
       .eq('run_id', runId).eq('status', 'current').order('version', { ascending: false }).limit(1).maybeSingle()
@@ -210,8 +224,12 @@ export async function reviewAndRevise(
     // 1. What code can prove.
     const found = spec.checks(current, brain)
 
-    // 2. What needs judgement.
-    const { data: notes } = await generateObject(ctxFor('director'), {
+    // 2. What needs judgement. Each draft as it is now (round 3): if a check or an edit changes it
+    // while this review reads, the review's verdict isn't stored on it.
+    const fences = kind ? await fenceRunDrafts(kind, row.id as string) : undefined
+    let notes: ReviewNotes
+    try {
+      notes = (await generateObject(ctxFor('director'), {
       system: REVIEW_SYSTEM,
       schema: ReviewNotesSchema,
       maxOutputTokens: 3000,
@@ -223,7 +241,16 @@ ${spec.summarize(current)}
 ${found.length ? `\n## ALREADY FOUND BY AUTOMATIC CHECKS (include these as must_fix)\n${found.map(i => `- ${i.problem}`).join('\n')}` : ''}
 
 Review this work against the brief. Return your verdict and issues.`,
-    })
+      })).data
+    } catch (err) {
+      // The Checker couldn't read it (a refusal, a cap, a failed call): its drafts aren't checked.
+      if (kind) await checkRunDrafts(kind, row.id as string, agent, null, whyNotChecked(err), fences)
+      // The Checker turned off in the middle of its read (5a review, round 2): that read stops and
+      // the run goes on; the next outputs' drafts read "Not checked yet" (the off branch above, or
+      // the gateway's refusal caught here again), so they stay out of Approve all and are re-queued.
+      if (err instanceof Error && err.name === 'SeatOff' && (err as { seat?: string }).seat === 'gate') continue
+      throw err
+    }
 
     // Never let the model wave through something code proved is broken.
     const issues = mergeIssues(found, notes.issues)
@@ -244,6 +271,28 @@ Review this work against the brief. Return your verdict and issues.`,
       run_id: runId, product_id: productId, agent, verdict, issues, revised: outcome.revised, revision_error: outcome.error ?? null,
     })
     outcomes.push(outcome)
+
+    // The drafts' check (5a-2): a pass is the verdict; a revised output is read once more, and
+    // that read is the verdict, never the first one's pass or must-fix.
+    if (kind) {
+      if (!outcome.revised) await checkRunDrafts(kind, row.id as string, agent, { issues }, null, fences)
+      else {
+        const out = await currentOutput(agent)
+        const again = out ? spec.schema.safeParse(out.content_json) : null
+        if (out && again?.success) {
+          const fences2 = await fenceRunDrafts(kind, out.id as string)
+          try {
+            const { data: second } = await generateObject(ctxFor('director'), {
+              system: REVIEW_SYSTEM, schema: ReviewNotesSchema, maxOutputTokens: 3000, purpose: `review:${agent}:revised`,
+              prompt: `${brief}\n\n## REVISED WORK TO REVIEW — ${AGENTS[agent].name} (${AGENTS[agent].title})\n${spec.summarize(again.data)}\n\nReview this revised work against the brief. Return your verdict and issues.`,
+            })
+            await checkRunDrafts(kind, out.id as string, agent, { issues: mergeIssues(spec.checks(again.data, brain), second.issues) }, null, fences2)
+          } catch (err) {
+            await checkRunDrafts(kind, out.id as string, agent, null, whyNotChecked(err), fences2)
+          }
+        }
+      }
+    }
   }
   return outcomes
 }

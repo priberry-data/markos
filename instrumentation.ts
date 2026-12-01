@@ -27,6 +27,15 @@ export async function register() {
   // Daytime work left queued starts again (review 4b round 2, must-fix 2a): not after a restore,
   // while Paused, or in the post check's server.
   await wakeAtBoot(restored).catch(err => console.error('[markos] could not restart queued work:', (err as Error).message))
+  // Drafts from before the Checker (Slice 5a-2): up to 10 a day queued behind everything else.
+  // Not after a restore, under the post check's server, a night boot, or while Paused.
+  if (!restored && process.env.MARKOS_NO_WAKE !== '1' && process.env.MARKOS_NIGHT_BOOT !== '1') {
+    const { isPaused } = await import('@/lib/company/controls')
+    if (!(await isPaused().catch(() => true))) {
+      const { queueUnchecked } = await import('@/lib/company/checker')
+      await queueUnchecked().catch(err => console.error('[markos] could not queue drafts for the Checker:', (err as Error).message))
+    }
+  }
   // Then every minute: a frozen run's lease runs out and its work goes back.
   startLeaseSweep(pickUp)
   // Approved posts go out at their scheduled time while MarkOS is running. startPublisher

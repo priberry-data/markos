@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import {
-  APPROVE_CHANGED, APPROVE_RELOAD, approveContent, confirmContact, editContent, editOutreach, refineItem, rejectItem, setContentStatus, setOutreachStatus,
+  APPROVE_CHANGED, APPROVE_RELOAD, CodeFailed, approveContent, confirmContact, editContent, editOutreach, refineItem, rejectItem, setContentStatus, setOutreachStatus, snoozeItem,
+  SNOOZE_DRAFTS_ONLY, UNDO_TOO_LATE,
 } from '@/lib/engine/items'
 import { describeFailure } from '@/lib/engine/orchestrator'
 
@@ -29,6 +30,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ kind: 
  *   { action: 'reject', reason? }                         reason becomes a house rule
  *   { action: 'refine', instruction }                     rewrite with an instruction
  *   { action: 'confirm_contact' }                         allow sending to this address
+ *   { action: 'snooze' }                                  hide a draft on Review until tomorrow morning (5a-4)
  */
 export async function POST(req: Request, { params }: { params: Promise<{ kind: string; id: string }> }) {
   const { kind, id } = await params
@@ -59,6 +61,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ kind: s
       case 'confirm_contact':
         await confirmContact(id)
         break
+      case 'snooze':
+        return NextResponse.json({ success: true, until: await snoozeItem(table, id) })
       default:
         return NextResponse.json({ error: 'Unknown action' }, { status: 400 })
     }
@@ -66,7 +70,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ kind: s
   } catch (err) {
     const message = describeFailure(err).message
     // An Approve refused because the card was out of date is a 409: the page then shows what's there now.
-    const stale = message === APPROVE_CHANGED || message === APPROVE_RELOAD
-    return NextResponse.json({ error: message }, { status: stale ? 409 : 400 })
+    // Undo too late and snoozing a non-draft are 409 too: the item moved on.
+    const stale = message === APPROVE_CHANGED || message === APPROVE_RELOAD || message === UNDO_TOO_LATE || message === SNOOZE_DRAFTS_ONLY
+    // Code's blocking checks failed on the stored words (5a-2): 409, fix it first.
+    return NextResponse.json({ error: message }, { status: stale || err instanceof CodeFailed ? 409 : 400 })
   }
 }

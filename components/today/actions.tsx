@@ -219,12 +219,19 @@ export function GapDraft({ draft }: { draft: string }) {
 }
 
 /** A question a finished ask left open: Edit (answer it in the Ask bar, in that ask's thread), Not now, No. */
-export function QuestionActions({ itemKey, exec, title, directiveId = null, tainted = false }: { itemKey: string; exec: string | null; title: string; directiveId?: string | null; tainted?: boolean }) {
+export function QuestionActions({ itemKey, exec, title, directiveId = null, tainted = false, options = [], recommended = null }: { itemKey: string; exec: string | null; title: string; directiveId?: string | null; tainted?: boolean; options?: string[]; recommended?: number | null }) {
   const { busy, answer } = useAnswer(itemKey)
-  const edit = () => fillAskBar({ text: tainted ? title : '', exec, markKey: itemKey, threadId: directiveId }, tainted)
+  const edit = (text = tainted ? title : '') => fillAskBar({ text, exec, markKey: itemKey, threadId: directiveId }, tainted)
+  // A seat's decision (5a-1): each option is a button, the recommended one first in weight. A
+  // marked one only fills the Ask bar, marked, to send in your own words.
+  const first = recommended !== null && recommended >= 0 && recommended < options.length ? recommended : 0
   return (
     <div role="group" aria-label={`Your answer: ${title}`} className="flex flex-wrap items-center gap-2">
-      <button type="button" className={plain} disabled={busy !== null} onClick={edit}>{tainted ? WRITE_IT : 'Edit'}</button>
+      {options.map((o, i) => (
+        <button key={i} type="button" className={i === first ? primary : plain} disabled={busy !== null}
+          onClick={() => (tainted ? edit(o) : answer('approve', i))}>{busy === 'approve' && <Dot />}{o}</button>
+      ))}
+      <button type="button" className={options.length ? quiet : plain} disabled={busy !== null} onClick={() => edit()}>{tainted ? WRITE_IT : options.length ? 'Write your own' : 'Edit'}</button>
       <button type="button" className={quiet} disabled={busy !== null} onClick={() => answer('not_now')}>{busy === 'not_now' && <Dot />}Not now</button>
       <button type="button" className={quiet} disabled={busy !== null} onClick={() => answer('no')}>{busy === 'no' && <Dot />}No</button>
     </div>

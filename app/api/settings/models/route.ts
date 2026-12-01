@@ -49,6 +49,7 @@ export async function POST(req: Request) {
       (profile?.agent_models ?? {}) as Record<string, string>,
       seats.map(s => s.key),
       AGENT_KEYS.map(k => ({ key: k, defaultRef: refToString(AGENTS[k].model) })),
+      Object.fromEntries(seats.map(s => [s.key, s.runs_as])),
     )
     for (const s of seats) {
       if ((s.model ?? null) !== split.seats[s.key]) await setSeatModel(s.key, split.seats[s.key])

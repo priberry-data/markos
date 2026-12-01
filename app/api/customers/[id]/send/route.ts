@@ -4,6 +4,7 @@ import { buildOutreachEmailHtml, sendEmail } from '@/lib/api/resend'
 import { findPlaceholder } from '@/lib/engine/sources'
 import { CHANGED, RELOAD, claimForSend, readShown, refuseIfPaused, sameAsShown, stillShown, unclaim } from '@/lib/engine/send-guard'
 import { outboxAfterSend, outboxClaim } from '@/lib/company/outbox'
+import { codeFailedText, firstBlock } from '@/lib/company/checker'
 import { nowIso, nowMs } from '@/lib/utils/clock'
 
 /**
@@ -24,6 +25,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (!c.draft_body?.trim()) return NextResponse.json({ error: 'There is no draft to send.' }, { status: 400 })
   const gap = findPlaceholder(c.draft_body) ?? findPlaceholder(c.draft_subject)
   if (gap) return NextResponse.json({ error: `The draft still contains ${gap}. Edit it first.` }, { status: 400 })
+  // Code's blocking checks on the words being sent (Slice 5a-2): a key-shaped string or this
+  // install's secret is never sent. Re-run here, never read from a stored check.
+  const blocked = firstBlock('customer', c)
+  if (blocked) return NextResponse.json({ error: codeFailedText(blocked) }, { status: 409 })
   if (!shown.force && c.last_contacted_at && nowMs() - Date.parse(c.last_contacted_at) < 14 * 86400_000) {
     return NextResponse.json({ error: `You wrote to ${c.name} less than two weeks ago.`, canForce: true }, { status: 409 })
   }

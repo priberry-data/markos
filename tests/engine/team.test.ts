@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { readdirSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { systemFor } from '@/lib/engine/execs/roster'
@@ -19,7 +19,7 @@ describe('who’s the boss', () => {
     const walk = (d: string) => readdirSync(d).forEach(f => { const p = join(d, f); statSync(p).isDirectory() ? walk(p) : p.endsWith('.ts') && files.push(p) })
     walk(root)
     const offenders = files.filter(f => {
-      const src = readFileSync(f, 'utf8')
+      const src = readSource(f)
       // A prompt is `system:` followed by text or a constant — not an object like `system: { … }`.
       return /^\s*system:\s*[^{\s]/m.test(src) && !/CHARTER|systemFor\(/.test(src)
     })
@@ -48,6 +48,7 @@ describe('roles', () => {
 import { CAPABILITIES } from '@/lib/engine/execs/roles'
 import { EXECS } from '@/lib/engine/execs/roster'
 import { db } from '@/lib/db'
+import { readSource } from '../source'
 
 describe('capabilities match the code', () => {
   it('every agent that searches the web or reads repos says so, and nothing claims a tool it lacks', () => {

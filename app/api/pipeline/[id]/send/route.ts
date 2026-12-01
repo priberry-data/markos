@@ -4,6 +4,7 @@ import { sendEmail, buildOutreachEmailHtml } from '@/lib/api/resend'
 import { findPlaceholder } from '@/lib/engine/sources'
 import { CHANGED, RELOAD, claimForSend, readShown, refuseIfPaused, sameAsShown, stillShown, unclaim } from '@/lib/engine/send-guard'
 import { outboxAfterSend, outboxClaim } from '@/lib/company/outbox'
+import { codeFailedText, firstBlock } from '@/lib/company/checker'
 import { nowIso } from '@/lib/utils/clock'
 
 /**
@@ -28,6 +29,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (!row.pitch_body?.trim()) return NextResponse.json({ error: 'There is no pitch to send yet.' }, { status: 400 })
   const gap = findPlaceholder(row.pitch_body) ?? findPlaceholder(row.pitch_subject)
   if (gap) return NextResponse.json({ error: `The pitch still contains ${gap}. Edit it first.` }, { status: 400 })
+  // Code's blocking checks on the words being sent (Slice 5a-2): a key-shaped string or this
+  // install's secret is never sent. Re-run here, never read from a stored check.
+  const blocked = firstBlock('pitch', row)
+  if (blocked) return NextResponse.json({ error: codeFailedText(blocked) }, { status: 409 })
   if (!shown.force && row.last_contacted_at) {
     return NextResponse.json({ error: `You already contacted ${row.name}, on ${String(row.last_contacted_at).slice(0, 10)}.`, canForce: true }, { status: 409 })
   }

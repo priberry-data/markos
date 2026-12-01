@@ -1,6 +1,6 @@
 import Link from 'next/link'
 import { hrefFor } from '@/lib/ui/route-map'
-import { todayCallsLabel, type SeatTile, type TeamView } from '@/lib/ui/team'
+import { chartList, todayCallsLabel, type SeatTile, type TeamView } from '@/lib/ui/team'
 import { SeatWord } from './seat-word'
 
 // Team from a view: the seats working this week as tiles (a list below 1024px), the
@@ -34,6 +34,8 @@ export function TeamScreen({ view }: { view: TeamView }) {
       </section>
 
       <section data-surface="team-more" aria-label="The rest of the team" className="space-y-3">
+        {/* Who works for whom (5a-6): folded, inside the rest-of-the-team region, so week one is unchanged. */}
+        <OrgChart view={view} />
         {n > 0 && (
           <details className="group rounded-2xl border border-mk-line bg-mk-card">
             <summary className="cursor-pointer list-none rounded-2xl px-5 py-4 text-mk-text focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-mk-accent">
@@ -78,5 +80,45 @@ function Tile({ t }: { t: SeatTile }) {
         </span>
       </Link>
     </li>
+  )
+}
+
+/**
+ * Who works for whom (5a-6): boxes in rows with a line down between them at 1024px and wider,
+ * an indented list below that. From seats.reports_to (lib/ui/team.ts chartFrom).
+ */
+function OrgChart({ view }: { view: TeamView }) {
+  if (!view.chart.length) return null
+  const label = (key: string) => key === 'founder' ? 'You' : view.bySeat[key as SeatTile['seat']]?.name ?? key
+  const box = 'block rounded-xl border border-mk-line bg-mk-card px-3 py-2 text-sm font-medium text-mk-text hover:border-mk-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-mk-accent'
+  const cell = (key: string) => key === 'founder'
+    ? <span className={box}>You</span>
+    : <Link href={`/team/${key}`} className={box}>{label(key)}</Link>
+  return (
+    <details className="group rounded-2xl border border-mk-line bg-mk-card">
+      <summary className="cursor-pointer list-none rounded-2xl px-5 py-4 font-medium text-mk-text focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-mk-accent">Who works for whom</summary>
+      <div className="space-y-3 border-t border-mk-line px-5 py-4">
+      <div data-chart="boxes" className="hidden space-y-0 lg:block">
+        {view.chart.map((row, i) => (
+          <div key={i}>
+            {i > 0 && <div aria-hidden="true" className="mx-auto h-4 w-px bg-mk-line" />}
+            <ul className="flex flex-wrap justify-center gap-3 border-t border-mk-line pt-3 first:border-t-0 first:pt-0">
+              {row.nodes.map(n => (
+                <li key={n.key} className="text-center">
+                  {cell(n.key)}
+                  {i > 2 && n.under && <span className="mt-1 block text-xs text-mk-muted">under {label(n.under)}</span>}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </div>
+      <ul data-chart="list" className="space-y-1 lg:hidden">
+        {chartList(view.chart).map(n => (
+          <li key={n.key} style={{ paddingLeft: `${n.depth * 1.25}rem` }}>{cell(n.key)}</li>
+        ))}
+      </ul>
+      </div>
+    </details>
   )
 }

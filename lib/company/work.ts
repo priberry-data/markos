@@ -14,7 +14,7 @@ export { OPEN_STATUSES, isOpen }
 export type { ItemStatus }
 
 /** Who makes a move. Each edge in the table names who may make it. */
-export type Mover = 'start' | 'finish' | 'item' | 'cancel' | 'requeue' | 'recover' | 'retry' | 'reroute' | 'founder_done' | 'resume' | 'trip'
+export type Mover = 'start' | 'finish' | 'item' | 'cancel' | 'requeue' | 'recover' | 'retry' | 'reroute' | 'founder_done' | 'resume' | 'trip' | 'turn_off'
 
 const ALL_BUT: (except: ItemStatus[]) => ItemStatus[] = except =>
   (['queued', 'running', 'waiting', 'in_review', 'done', 'cannot_do', 'rejected', 'cancelled', 'failed'] as ItemStatus[]).filter(s => !except.includes(s))
@@ -41,6 +41,8 @@ export const EDGES: ReadonlyArray<{ from: readonly ItemStatus[]; to: ItemStatus;
   { from: ['queued'], to: 'done', by: 'founder_done' },
   // The seat breaker (Slice 4b-4): a tripped seat's queued and waiting work is Couldn't do it.
   { from: ['queued', 'waiting'], to: 'cannot_do', by: 'trip' },
+  // Turn off (5a-5): you said no to that seat's open work, running work included.
+  { from: ['queued', 'running', 'in_review', 'waiting'], to: 'cancelled', by: 'turn_off' },
 ]
 
 export function edgeAllowed(from: ItemStatus, to: ItemStatus, by: Mover): boolean {

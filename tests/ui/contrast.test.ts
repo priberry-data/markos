@@ -2,12 +2,12 @@
 // light (:root) and dark (:root[data-theme="dark"]), and checks every text colour against both
 // backgrounds, and white on the accent buttons. mk-faint fails this in both themes, so
 // tests/ui/look.test.ts keeps it off text on the new screens.
-import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { repo } from './pages'
+import { readSource } from '../source'
 
-const css = readFileSync(join(repo, 'app/globals.css'), 'utf8')
+const css = readSource(join(repo, 'app/globals.css'))
 
 /** The --mk-* tokens of the first block whose selector is exactly `selector` and that defines --mk-bg. */
 function tokens(selector: string): Record<string, string> {

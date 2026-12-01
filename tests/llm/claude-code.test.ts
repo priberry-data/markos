@@ -1,10 +1,11 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { claudeCode, classifyFailure, ruleDir } from '@/lib/llm/providers/claude-code'
 import { ProviderError, type ProviderRequest } from '@/lib/llm/types'
 import { supportDir } from '@/lib/utils/app-dirs'
+import { readSource } from '../source'
 
 // Claude Code is driven as a child process, so these tests point the provider
 // at a fake `claude` that replays real-shaped stream-json and records how it
@@ -30,7 +31,7 @@ afterEach(() => {
 const base: ProviderRequest = { model: 'sonnet', system: 'You are REX.', prompt: 'Research X', maxOutputTokens: 1000 }
 
 function lastCall(): { args: string[]; stdin: string; cwd: string; hasApiKey: boolean } {
-  const lines = readFileSync(log, 'utf8').trim().split('\n')
+  const lines = readSource(log).trim().split('\n')
   return JSON.parse(lines[lines.length - 1])
 }
 const flag = (args: string[], name: string) => args[args.indexOf(name) + 1]

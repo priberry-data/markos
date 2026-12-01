@@ -17,6 +17,16 @@ an API key from Gemini, OpenAI, OpenRouter, Groq, DeepSeek, Mistral and others, 
 on your own computer with Ollama or LM Studio. See [Choosing your AI](#choosing-your-ai), and
 [Privacy](#privacy-what-leaves-your-computer) for everything that does leave your computer.
 
+**Checked drafts, team members you can steer:**
+
+- **Every draft is checked by code before you see it.** A placeholder like [Name], anything shaped like a key or password, or an X post over its length limit blocks approval until it’s fixed. Numbers MarkOS can’t find in what the team was given, and links to your own site that don’t answer, are flagged.
+- **Then the Checker, a team member of its own, reads each draft.** Each draft says whether a second AI checked it, the same AI that wrote it, or, when MarkOS can’t tell, that it may be the same one. When the Checker can’t run, drafts say “Not checked yet” and must be approved one at a time. Only drafts that passed go in Approve all.
+- **Review is one list across your products, and you can work it from the keyboard:** J and K move between drafts; A approves, E edits, C asks for changes, R rejects, S snoozes until tomorrow morning and X selects. A and X work only on posts that passed their checks; messages to people always need their own click. After A, Undo works while the post is still waiting to go out.
+- **Turn any team member off, except Myra:** its open work is cancelled, a call already under way is stopped within seconds, and it starts no new AI calls until you turn it back on. Work that would go to it becomes a card, where Myra can draft it, without tools, when you ask. Restoring a backup doesn’t turn it back on. While Marketing is off, no launch starts.
+- **Each team member has a room on Team:** what it’s doing right now, and its AI calls and cost this week. Team also shows who works for whom.
+- **Team members can bring you a decision, with options and a recommendation.** Nothing is decided without your click.
+- **A decision in the morning brief names the report, task or goal it follows from, with a link.** On a night when a customer’s words fed the brief, MarkOS asks once more using only the other inputs, so some decisions can still be approved with one click.
+
 **Nights you can predict, on any AI:**
 
 - **One switch, Keep everything on this computer:** MarkOS then uses only an AI running on this computer, with no web search, no cloud AI, no outside page reader and no morning email. Still going out: emails and posts you choose to send, this computer's own visits to your site, databases you connected, and dictation in Chrome. Backups stay on this computer too (on a Mac, not in iCloud Drive, unless you set MARKOS_BACKUP_DIR). It turns on by itself when every seat runs on this computer, and then stays on until you turn it off.

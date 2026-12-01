@@ -11,6 +11,8 @@ import { db } from '@/lib/db'
 import { EXEC_KEYS, RETIRED_SEAT_KEYS, type ExecKey } from '@/lib/engine/schemas'
 import { AGENT_KEYS, DEFAULT_KEY, allowedRef, modelFor, setModelOverrides, type AgentKey } from '@/lib/llm/models'
 import { nowIso } from '@/lib/utils/clock'
+import { marketingRuns } from '@/lib/engine/runs'
+import { OPEN_STATUSES } from './words'
 import { overlaps } from './registry'
 import { noteModelsLoaded } from './privacy'
 
@@ -53,6 +55,9 @@ async function readSeats(): Promise<Seat[]> {
 
 /** Every seat, once per request (React's cache only holds within one server render). */
 export const listSeats = cache(readSeats)
+
+/** Every seat, read now: for work that must see a Turn off made a moment ago (a night's steps, a task's start). */
+export const listSeatsNow = readSeats
 
 /** The seats taking work: active and not tripped (a tripped seat's words are nobody's). */
 export async function activeSeats(): Promise<Seat[]> {
@@ -131,15 +136,20 @@ export function splitModelChoices(
   profileModels: Record<string, string> | null | undefined,
   seatKeys: string[],
   agents: Array<{ key: string; defaultRef: string }>,
+  /** Seat key -> the agent it runs as, where they differ (the Checker runs as `director`, 5a-2). */
+  runsAs: Record<string, string> = {},
 ): { profile: Record<string, string>; seats: Record<string, string | null> } {
   const team = (profileModels ?? {})[DEFAULT_KEY]
   const profile: Record<string, string> = team ? { [DEFAULT_KEY]: team } : {}
   const seats: Record<string, string | null> = {}
   for (const k of seatKeys) seats[k] = null
+  // Each agent's pick goes to the seat that runs as it: its own key, or one whose runs_as names it.
+  const seatOf = (agent: string) => seatKeys.find(k => (runsAs[k] ?? k) === agent) ?? null
   for (const { key, defaultRef } of agents) {
     const v = body[key]
     const pick = typeof v === 'string' && allowedRef(v) && v !== (team ?? defaultRef) ? v : null
-    if (seatKeys.includes(key)) seats[key] = pick
+    const seat = seatOf(key)
+    if (seat) seats[seat] = pick
     else if (pick) profile[key] = pick
   }
   return { profile, seats }
@@ -168,6 +178,81 @@ export async function setSeatStatus(key: string, status: SeatStatusValue): Promi
   }
   const { error } = await db().from('seats').update({ status }).eq('key', key)
   if (error) throw new Error(`Could not save the seat: ${error.message}`)
+}
+
+/** Turning Myra off is refused: every ask passes through her (D43). */
+export const MYRA_STAYS_ON = 'Myra passes every ask on. Use Pause to stop everything.'
+/** The text a task cancelled by Turn off carries. */
+export const turnedOffText = (name: string) => `You turned ${name} off`
+
+/**
+ * Turn off (a founder click, only from app/api/team/[seat]/route.ts; Slice 5a-5, D43): the seat
+ * makes no AI calls until you turn it back on (lib/company/seat-of.ts refuses them at the
+ * gateway, and every try of a call already in flight reads the seat again). In this order:
+ *   1. this process refuses the seat's calls at once, before anything is written;
+ *   2. what it is doing now stops: every AI call in flight for it, a task it runs (in its own
+ *      job or inside a night), a night step of its, a check the Checker is reading, a marketing
+ *      run, each with the SeatOff as the reason, so each ends cancelled, never failed;
+ *   3. the switch is written;
+ *   4. its queued, waiting and running tasks are marked cancelled ("You turned <name> off"), a
+ *      repeat's task gives back its period, and the asks they belonged to settle.
+ * Returns how many tasks ended cancelled.
+ */
+export async function turnSeatOff(key: string): Promise<number> {
+  if (key === 'chief_of_staff') throw new Error(MYRA_STAYS_ON)
+  if (!(EXEC_KEYS as readonly string[]).includes(key) && key !== 'gate') throw new Error('That seat can’t be turned off here.')
+  // setSeatStatus's own refusals, checked before anything is stopped.
+  if (!(await readSeats()).some(s => s.key === key)) throw new Error('There is no such seat.')
+  if (RETIRED_SEAT_KEYS.includes(key)) throw new Error('That seat was retired.')
+  const [{ SeatOff, forgetSeatStates, holdSeatOff, stopSeatWork }, { cancelJob, runningJobIds }, { setStatus }, { settleAsk }, { seatName }] = await Promise.all([
+    import('./seat-of'), import('@/lib/utils/jobs'), import('./work'), import('@/lib/engine/execs/tasks'), import('@/lib/ui/seats'),
+  ])
+  const text = turnedOffText(seatName(key) ?? key)
+  const reason = new SeatOff(key, text)
+  // 1 and 2: refuse, then stop.
+  holdSeatOff(key)
+  stopSeatWork(key, reason)
+  const { data: open } = await db().from('tasks').select('id, status, origin, directive_id, root_id').eq('exec', key).in('status', [...OPEN_STATUSES])
+  for (const t of open ?? []) cancelJob(`task:${t.id}`, reason)
+  if (key === 'gate') for (const id of runningJobIds().filter(j => j.startsWith('check:'))) cancelJob(id, reason)
+  if (key === 'cmo') {
+    // The marketing runs (lib/engine/orchestrator.ts): a launch, a strategy revision, one agent's run, the weekly review.
+    const { data: runs } = await marketingRuns(db().from('agent_runs').select('id, run_type')).eq('status', 'running')
+    for (const r of runs ?? []) {
+      const type = String(r.run_type ?? '')
+      if (['launch', 'strategy_revision', 'weekly_review'].includes(type) || type.startsWith('agent:')) cancelJob(String(r.id), reason)
+    }
+  }
+  // 3: the switch. Should the write fail, this process lets the seat's calls start again.
+  try { await setSeatStatus(key, 'off') } catch (err) { forgetSeatStates(key); throw err }
+  forgetSeatStates(key)
+  // 4: the work, cancelled. A running task may have cancelled itself first (its own catch): counted too.
+  let n = 0
+  for (const t of open ?? []) {
+    const mine = await setStatus(String(t.id), [...OPEN_STATUSES], 'cancelled', { by: 'turn_off', patch: { error_message: text, finished_at: nowIso() } })
+    if (mine) {
+      if (t.origin === 'routine' && t.directive_id) {
+        const { releaseRunOf } = await import('./routines')
+        await releaseRunOf(String(t.directive_id)).catch(() => {})
+      }
+      await settleAsk(t as { directive_id: string | null; root_id: string | null }).catch(() => {})
+    }
+    const { data: now } = mine ? { data: null } : await db().from('tasks').select('status').eq('id', t.id).maybeSingle()
+    if (mine || now?.status === 'cancelled') n++
+  }
+  return n
+}
+
+/** Turn on (a founder click): word clashes are checked again; a seat the breaker turned off is refused. */
+export async function turnSeatOn(key: string): Promise<void> {
+  const seat = (await readSeats()).find(s => s.key === key)
+  if (!seat) throw new Error('There is no such seat.')
+  if (seat.tripped_at) throw new Error('This seat was turned off after failed nights. Use Turn it back on, which runs the Test first.')
+  await setSeatStatus(key, 'active')
+  const { forgetSeatStates } = await import('./seat-of')
+  forgetSeatStates(key)
+  // The Checker back on: drafts it couldn't read while off go back to it (never throws).
+  if (key === 'gate') { const { requeueChecks } = await import('./checker'); await requeueChecks() }
 }
 
 /** The words on a seat the seat breaker turned off (Slice 4b-4). */
@@ -205,5 +290,8 @@ export async function clearTrip(key: string): Promise<boolean> {
   const { error } = await db().from('seats').update({ tripped_at: null, tripped_reason: null, trip_cleared_at: nowIso() })
     .eq('key', key).not('tripped_at', 'is', null)
   if (error) throw new Error(`Could not turn the seat back on: ${error.message}`)
+  const { forgetSeatStates } = await import('./seat-of')
+  forgetSeatStates(key)
+  if (key === 'gate') { const { requeueChecks } = await import('./checker'); await requeueChecks() }
   return true
 }

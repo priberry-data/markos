@@ -367,6 +367,15 @@ async function restore(file) {
     } catch (err) {
       die(`Couldn't read whether MarkOS is Paused, so nothing was restored: ${err.message}`)
     }
+    // A backup never turns a seat back on (Restore rule 16, Slice 5a-5): read the seats that are
+    // off or tripped now, and keep them so after the load. If they can't be read, nothing changes.
+    let seatControls = '[]'
+    try {
+      const live = await conn`select coalesce(jsonb_agg(jsonb_build_object('key', key, 'status', status, 'tripped_at', tripped_at, 'tripped_reason', tripped_reason)) filter (where status = 'off' or tripped_at is not null), '[]'::jsonb)::text as p from public.seats`
+      seatControls = live[0]?.p ?? '[]'
+    } catch (err) {
+      die(`Couldn't read which team members are off, so nothing was restored: ${err.message}`)
+    }
     await conn.unsafe('begin')
     try {
       await conn.unsafe('set local session_replication_role = replica')
@@ -389,6 +398,7 @@ async function restore(file) {
       await conn.unsafe('set local session_replication_role = origin')
       await conn.unsafe(hold)
       await conn`select public.markos_after_restore(${pausedAt})`
+      await conn`select public.markos_keep_seat_controls(${seatControls}::text::jsonb)`
       await conn.unsafe('commit')
     } catch (err) {
       await conn.unsafe('rollback').catch(() => {})

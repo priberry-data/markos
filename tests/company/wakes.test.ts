@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { db } from '@/lib/db'
 import { setFakeHandler } from '@/lib/llm/providers/fake'
@@ -16,6 +15,7 @@ import { GET as lineRoute } from '@/app/api/wakes/route'
 import { resetControls } from './controls-helpers'
 import { TASK, newProduct, status, taskIn } from './work-helpers'
 import { sourceFiles, read, rel } from '../ui/source'
+import { readSource } from '../source'
 
 // Slice 4b-2: the priority scheduler. Your ask goes first, one job at a time on this computer,
 // up to three elsewhere, and Stop it moves the job on this computer aside. Test database, fake AI
@@ -120,6 +120,9 @@ describe('admission', () => {
     process.env.MARKOS_FORCE_MODEL = 'fake:local'
     const hold = gate()
     const step = withPlace({ name: 'held', seat: 'cmo' }, () => hold.p)
+    // The held step must have the place before the task is woken: on a slow runner (Windows CI, 5a)
+    // the task could take it first, finish, and leave nothing waiting to look at.
+    await until(() => wakeState().holding.length === 1)
     const id = await taskIn('queued', { exec: 'cmo', product_id: productId, task: 'TEST: wakes twice' })
     wake('task', id)
     wake('task', id)
@@ -305,9 +308,9 @@ describe('the source', () => {
   })
 
   it('every night step waits for its place, and Pause drops the queue', () => {
-    const night = readFileSync('lib/engine/execs/night.ts', 'utf8')
+    const night = readSource('lib/engine/execs/night.ts')
     expect(night).toMatch(/withPlace\(/)
-    const controls = readFileSync('lib/company/controls.ts', 'utf8')
+    const controls = readSource('lib/company/controls.ts')
     expect(controls).toMatch(/drainWaiting\(/)
   })
 })

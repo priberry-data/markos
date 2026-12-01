@@ -6,6 +6,7 @@ import { executeTask } from '@/lib/engine/execs/tasks'
 import { NOT_RUN, runTask } from '@/lib/engine/execs/night'
 import { Preempted } from '@/lib/company/wakes'
 import { TASK, newProduct, status, taskIn } from './work-helpers'
+import { readSource } from '../source'
 
 // Review 4b, should-fix 4: a pre-empt or a stop that lands while the run checks its claim (after
 // the deliver call, before anything is kept) never leaves the task in review holding its lease;
@@ -61,8 +62,7 @@ describe('the night and a task that didn\'t run', () => {
   })
 
   it('the step logs it as skipped with no fault (a source check)', async () => {
-    const { readFileSync } = await import('node:fs')
-    const src = readFileSync('lib/engine/execs/night.ts', 'utf8')
+    const src = readSource('lib/engine/execs/night.ts')
     expect(src).toMatch(/if \(err instanceof TaskNotRun\) \{ log\.push\(entry\('skipped', NOT_RUN\)\)/)
   })
 })

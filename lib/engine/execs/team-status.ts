@@ -6,7 +6,8 @@ import { now as clockNow } from '@/lib/utils/clock'
 // What each member of the team is doing right now — for their card on Home
 // and their own page. Everything here is read from real records.
 
-export const SEATS = ['chief_of_staff', 'cmo', 'sales', 'cfo', 'data', 'cpo', 'cto', 'qa', 'platform', 'cx'] as const
+// 'gate' is the Checker (Slice 5a-2): a seat of its own, beside Myra, that runs as `director`.
+export const SEATS = ['chief_of_staff', 'gate', 'cmo', 'sales', 'cfo', 'data', 'cpo', 'cto', 'qa', 'platform', 'cx'] as const
 export type SeatKey = (typeof SEATS)[number]
 
 export interface SeatStatus {

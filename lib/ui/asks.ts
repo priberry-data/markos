@@ -195,7 +195,7 @@ export function askedAt(iso: string): string {
 // ── threads (Slice 3a-5): an ask and its follow-ups, read top to bottom like a chat ─────────────
 
 /** An open question for an ask, shown in its thread. */
-export interface ThreadDecision { id: string; kind: 'clarify' | 'question' | 'gap'; question: string; options: string[]; /** A gap card: each option's key, sent by its button. */ optionKeys?: string[]; tainted: boolean; /** A gap card's written fix, to copy. */ fix?: string; /** A gap card: why nobody on the team can do it. */ why?: string }
+export interface ThreadDecision { id: string; kind: 'clarify' | 'question' | 'gap'; question: string; options: string[]; /** A seat's decision (5a-1): the option it recommends, by its place. */ recommendation?: number | null; /** A gap card: each option's key, sent by its button. */ optionKeys?: string[]; tainted: boolean; /** A gap card's written fix, to copy. */ fix?: string; /** A gap card: why nobody on the team can do it. */ why?: string }
 
 export interface ThreadAsk extends Ask {
   /** How the Chief of Staff read it. */
@@ -253,7 +253,7 @@ export async function getThread(id: string): Promise<Thread | null> {
   const ids = (rows ?? []).map(r => r.id as string)
   const [{ tasks, gaps }, { data: open }] = await Promise.all([
     workOf(ids),
-    supabase.from('decisions').select('id, key, kind, directive_id, question, options, tainted')
+    supabase.from('decisions').select('id, key, kind, directive_id, question, options, recommendation, tainted')
       .in('directive_id', ids).in('kind', ['clarify', 'question', 'gap']).in('state', ['open', 'not_now']).order('created_at'),
   ])
   // A gap card shows while its gap is open, with its options worked out by code (gaps.ts).
@@ -282,6 +282,7 @@ export async function getThread(id: string): Promise<Thread | null> {
           id: d.id as string, kind: d.kind as ThreadDecision['kind'], question: String(d.question),
           options: card ? card.options : Array.isArray(d.options) ? (d.options as unknown[]).map(String) : [],
           ...(card ? { optionKeys: card.optionKeys } : {}),
+          ...(d.kind === 'question' && typeof d.recommendation === 'number' ? { recommendation: d.recommendation as number } : {}),
           tainted: card ? card.tainted : d.tainted === true, ...(card?.fix ? { fix: card.fix } : {}), ...(card ? { why: card.why } : {}),
         }
       }),

@@ -1,7 +1,7 @@
 // Claude Code gets the system prompt and the JSON schema on its command line, and Windows caps a
 // command line at 32,767 characters (FINAL §5, Slice 4a-3). Like the router's
 // (router-prompt-size.test.ts), the task deliver call, the exec report and the brief keep their
-// system prompt plus schema under 24,000 characters with all 12 seats and 10 products.
+// system prompt plus schema under 24,000 characters with all 13 seats (5a-2: the Checker) and 10 products.
 import { describe, expect, it } from 'vitest'
 import { listSeats } from '@/lib/company/seats'
 import { renderPortfolio } from '@/lib/engine/execs/context'
@@ -21,8 +21,8 @@ const products = renderPortfolio(Array.from({ length: 10 }, (_, i) => ({
 })) as Parameters<typeof renderPortfolio>[0])
 
 describe('every night call fits a Windows command line', () => {
-  it('has all 12 seats to test against', async () => {
-    expect(await listSeats()).toHaveLength(12)
+  it('has all 13 seats to test against', async () => {
+    expect(await listSeats()).toHaveLength(13)
   })
 
   it('a task’s deliver call and an exec report, for every seat, in full and small shapes', () => {

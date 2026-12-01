@@ -1,7 +1,8 @@
 // Source files under some folders, for tests that read the code itself.
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { readdirSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { repo } from './pages'
+import { readSource } from '../source'
 
 export function sourceFiles(...dirs: string[]): string[] {
   const out: string[] = []
@@ -18,4 +19,4 @@ export function sourceFiles(...dirs: string[]): string[] {
 
 /** Repo-relative, always with forward slashes (Windows CI too). */
 export const rel = (p: string) => relative(repo, p).split('\\').join('/')
-export const read = (p: string) => readFileSync(p, 'utf8')
+export const read = (p: string) => readSource(p)

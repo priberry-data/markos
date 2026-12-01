@@ -84,7 +84,7 @@ describe('plain words', () => {
   it('founder-facing text in scope uses none of the banned words', () => {
     expect(files.length).toBeGreaterThan(5)
     // Every screen is in scope (3b-7).
-    for (const f of ['app/(dashboard)/team/[seat]/pr/page.tsx', 'components/engine/product-form.tsx', 'lib/company/gaps.ts']) expect(files.map(rel), f).toContain(f)
+    for (const f of ['app/(dashboard)/team/[seat]/pr/page.tsx', 'components/engine/product-form.tsx', 'lib/company/gaps.ts', 'components/review/checked-panel.tsx', 'components/review/keys.tsx', 'lib/ui/review-keys.ts']) expect(files.map(rel), f).toContain(f)
     const found = files.flatMap(f => shownText(f, read(f)).flatMap(t => problems(t).map(p => `${rel(f)}: "${t}" (${p})`)))
     expect(found).toEqual([])
   })

@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { recordTarget, resetRuntime, runtimeTarget } from '../../scripts/runtime-target.mjs'
+import { readSource } from '../source'
 
 // The database runtime follows the system it runs on: an Intel Node under Rosetta used to get the
 // x64 runtime and now gets the arm64 one, so the x64 PostgREST must not be kept.
@@ -45,7 +46,7 @@ describe('the database runtime’s system', () => {
     expect(runtimeTarget(d, 'darwin-arm64', PKGS)).toEqual({ mismatch: false, from: null })
   })
   it('native-db.mjs checks it in install and start', () => {
-    const src = fs.readFileSync(path.join(__dirname, '../../scripts/native-db.mjs'), 'utf8')
+    const src = readSource(path.join(__dirname, '../../scripts/native-db.mjs'))
     expect(src.slice(src.indexOf('async function install()'), src.indexOf('async function migrate()'))).toMatch(/runtimeTarget\(/)
     expect(src.slice(src.indexOf('async function start()'), src.indexOf('function stop()'))).toMatch(/runtimeTarget\(/)
   })

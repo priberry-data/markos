@@ -10,7 +10,7 @@
 import { routedTier } from './tiers'
 import { db } from '@/lib/db'
 import { CHARTER } from '@/lib/engine/charter'
-import { RecordAnswerSchema, RouterSchema, type ExecKey, type RouterOutput } from '@/lib/engine/schemas'
+import { EXEC_KEYS, RETIRED_SEAT_KEYS, RecordAnswerSchema, RouterSchema, type ExecKey, type RouterOutput } from '@/lib/engine/schemas'
 import { wake } from './wakes'
 import { randomUUID } from 'node:crypto'
 import { LEASE, LeaseLost, leaseUntil } from './work'
@@ -20,7 +20,7 @@ import { generateObject } from './llm'
 import { FROM_CUSTOMER, PASTED, shown } from './marks'
 import { repeatsMarkedText } from './marked-text'
 import { toRegistry, whoCan, type RegistryEntry } from './registry'
-import { isTaskSeat, listSeats, type Seat } from './seats'
+import { isTaskSeat, isWorking, listSeats, type Seat } from './seats'
 import { recordGap, unownedText } from './gaps'
 import { closeSeatRun, isOpen, openSeatRun } from './work'
 import { OPEN_STATUSES, statusWord, type ItemStatus } from './words'
@@ -139,7 +139,7 @@ export async function submitAsk(input: {
 
 // ── the router's prompt ──────────────────────────────────────────────────────────────────────
 
-export function routerSystem(reg: RegistryEntry[], taskSeatKeys: readonly string[]): string {
+export function routerSystem(reg: RegistryEntry[], taskSeatKeys: readonly string[], offSeatKeys: readonly string[] = []): string {
   const seats = reg.filter(r => taskSeatKeys.includes(r.seat))
   // The Chief of Staff answers record questions; its phrases name them (3b-5: the COO's "what is
   // stuck or overdue", "what is waiting on the founder" and "deadlines" moved here).
@@ -149,7 +149,7 @@ export function routerSystem(reg: RegistryEntry[], taskSeatKeys: readonly string
 You are the founder's Chief of Staff. You pass every ask to the seat that owns it. Asks come in any language.
 
 THE TEAM (seat: what it owns · what it can use):
-${seats.map(r => `- ${r.seat}: ${r.owns.join(', ') || '(nothing listed)'} · ${r.capabilities.join(', ') || 'no tools'}`).join('\n')}
+${seats.map(r => `- ${r.seat}: ${r.owns.join(', ') || '(nothing listed)'} · ${r.capabilities.join(', ') || 'no tools'}`).join('\n')}${offSeatKeys.map(k => `\n- ${k}: (off) still route its work here; the founder decides what happens`).join('')}
 - chief_of_staff: questions about MarkOS's own records (what ran, what it cost, what is waiting${records.length ? `; ${records.join(', ')}` : ''}). Set record_question true and give a part with needs ["records"]; never give it other work.
 
 HOW TO ROUTE:
@@ -263,7 +263,7 @@ const CAPS = ['web', 'files', 'sql', 'calendar'] as const
  * active seats' registry, `taskSeatKeys` the seats that take tasks, `follow` the seats a
  * follow-up stays with (the thread's last parts), when the founder didn't pick one.
  */
-export function decide(out: RouterOutput, ctx: { tainted: boolean; reg: RegistryEntry[]; taskSeatKeys: readonly string[]; follow?: string[] }): Routed {
+export function decide(out: RouterOutput, ctx: { tainted: boolean; reg: RegistryEntry[]; taskSeatKeys: readonly string[]; follow?: string[]; offSeats?: readonly string[] }): Routed {
   const isRecord = (p: RouterPart) => (p.needs.length > 0 && p.needs.every(n => n === 'records')) || (p.seat === 'chief_of_staff' && out.record_question)
   const parts0 = out.kind === 'route' ? out.parts : []
   const recordAsk = parts0.some(isRecord) || (out.record_question && parts0.length === 0 && out.kind !== 'unowned')
@@ -298,6 +298,8 @@ export function decide(out: RouterOutput, ctx: { tainted: boolean; reg: Registry
     // A follow-up stays with the seat that did the last part, unless the founder chose one.
     if (ctx.follow?.length === 1) p.seat = ctx.follow[0]
     else if (ctx.follow && ctx.follow.length > 1 && !ctx.follow.includes(p.seat)) return clarifyWith(WHO_SHOULD, ctx.follow.slice(0, 3))
+    // 2b. A part for a seat that is off (5a-5, D44) becomes a gap card: Myra can draft it.
+    if (ctx.offSeats?.includes(p.seat)) { gaps.push({ capability: `seat_off:${p.seat}`, why: p.task }); continue }
     // 3. A seat not taking work, or lacking a tool another task seat has, is replaced when
     //    exactly one task seat can do it; otherwise the founder is asked.
     const needed = p.needs.filter(n => (CAPS as readonly string[]).includes(n))
@@ -393,19 +395,21 @@ export async function routeAsk(id: string, signal?: AbortSignal): Promise<Routed
     const [products, seats] = await Promise.all([portfolio(), listSeats()])
     const reg = toRegistry(seats)
     const taskSeatKeys = seats.filter(s => isTaskSeat(seats, s.key)).map(s => s.key)
+    // Off or tripped (5a-5): still named, so their work becomes a card Myra can draft, never lost.
+    const offSeats = seats.filter(s => (EXEC_KEYS as readonly string[]).includes(s.key) && s.status !== 'retired' && !RETIRED_SEAT_KEYS.includes(s.key) && !isWorking(s)).map(s => s.key)
     const asks = await threadAsks(d)
     const tasks = await tasksOf(asks.map(a => a.id))
     const follow = d.target_exec ? undefined : lastSeats(asks, tasks).filter(s => taskSeatKeys.includes(s))
     const thread = threadText(asks, tasks, d.tainted)
     const { data: out } = await generateObject<RouterOutput>({ agent: 'chief_of_staff', signal, runId }, {
-      system: routerSystem(reg, taskSeatKeys),
+      system: routerSystem(reg, taskSeatKeys, offSeats),
       prompt: `PRODUCTS:\n${renderPortfolio(products) || '(none yet)'}
 ${thread ? `\n${thread}\n` : ''}${follow?.length ? `\nThis follows up on work by ${follow.join(', ')}: keep it with ${follow.length === 1 ? 'that seat' : 'one of them'}.\n` : ''}
 ${askBlock(d, nowIso().slice(0, 10))}`,
       schema: RouterSchema,
       purpose: 'route',
     })
-    const routed = decide(out, { tainted: d.tainted, reg, taskSeatKeys, follow: follow?.length ? follow : undefined })
+    const routed = decide(out, { tainted: d.tainted, reg, taskSeatKeys, follow: follow?.length ? follow : undefined, offSeats })
     if (own.signal.reason instanceof LeaseLost) throw own.signal.reason
     await settleRouted(d, routed, out, products, runId, signal, token)
     await closeSeatRun(runId, 'completed')

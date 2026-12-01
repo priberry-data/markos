@@ -1,10 +1,10 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
-import fs from 'node:fs'
 import path from 'node:path'
 import { SafetyBanners } from '@/components/company/safety'
 import { nightHealth, nightNeedsBanner } from '@/lib/company/night-health'
+import { readSource } from '../source'
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: () => {}, push: () => {} }) }))
 
@@ -24,7 +24,7 @@ describe('the failed-night banner', () => {
     // render shows none; the component has one alert slot, fed one verdict.
     const html = renderToStaticMarkup(createElement(SafetyBanners, { initial: { kind: 'none', until: null, since: null, held: 0 }, night }))
     expect((html.match(/role="alert"/g) ?? []).length).toBeLessThanOrEqual(1)
-    const src = fs.readFileSync(path.join(__dirname, '..', '..', 'components', 'company', 'safety.tsx'), 'utf8')
+    const src = readSource(path.join(__dirname, '..', '..', 'components', 'company', 'safety.tsx'))
     expect(src.match(/role="alert"/g)).toHaveLength(1)
     expect(night.message).toBe('Last night\'s shift did part of its work. Your AI: Ollama isn’t running on this computer.')
     expect(night.message).not.toMatch(/Product/)

@@ -6,6 +6,7 @@ import { nowMs } from '@/lib/utils/clock'
 import { settingsHref } from '@/lib/ui/settings'
 import { hrefFor } from '@/lib/ui/route-map'
 import { outboxSettleItem } from '@/lib/company/outbox'
+import { postText } from './post-text'
 
 // Posting to X and LinkedIn — only ever what the founder approved.
 //
@@ -172,12 +173,8 @@ export async function postTo(platform: SocialPlatform, text: string): Promise<{ 
   return { id, url: id ? `https://www.linkedin.com/feed/update/${id}` : null }
 }
 
-/** The text that goes out: the body, with hashtags if the piece has them and they aren't already in it. */
-export function postText(item: { body: string | null; hashtags?: string[] | null }): string {
-  const body = (item.body ?? '').trim()
-  const tags = (item.hashtags ?? []).map(h => (h.startsWith('#') ? h : `#${h}`)).filter(h => !body.includes(h))
-  return tags.length ? `${body}\n\n${tags.join(' ')}` : body
-}
+/** The text that goes out (lib/social/post-text.ts): the body, with hashtags not already in it. */
+export { postText }
 
 /** A row exactly as its claim returned it (approved -> posting). */
 interface ClaimedPost {

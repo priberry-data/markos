@@ -1,7 +1,8 @@
-import { readdirSync, readFileSync } from 'node:fs'
+import { readdirSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { repoRel, toPosix } from '../repo-rel'
+import { readSource } from '../source'
 
 // Source-scanning tests compare paths with 'lib/llm/' and the like. On Windows (the CI matrix
 // runs windows-latest) node:path gives back slashes, so every such path goes through repoRel.
@@ -19,7 +20,7 @@ describe('repo-relative paths in tests', () => {
       const p = path.join(d, e.name)
       if (e.isDirectory()) return walk(p)
       if (!e.name.endsWith('.ts')) return
-      const src = readFileSync(p, 'utf8')
+      const src = readSource(p)
       if (/\brelative\(repo,/.test(src) && /startsWith\('(lib|app|components)\/|=== '(lib|app|components)\/|\.has\(r\)/.test(src)) hits.push(path.relative(dir, p))
     })
     walk(dir)

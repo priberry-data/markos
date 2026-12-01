@@ -14,7 +14,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { configureAccounting, type CallContext, type CallRecord } from '@/lib/llm'
 import { aiLimiter, localLimiter } from '@/lib/llm/limiter'
 import { modelFor } from '@/lib/llm/models'
-import type { ModelRef } from '@/lib/llm/types'
+import { ProviderError, type ModelRef } from '@/lib/llm/types'
 import { trackCall } from '@/lib/utils/jobs'
 import { nowMs } from '@/lib/utils/clock'
 import { billsPerCall, priceUnknown } from './spend'
@@ -202,7 +202,18 @@ interface Scope {
   provider: string | null; model: string | null
   /** The billed estimate this call holds until it ends (4a-7). */
   reservation: Reservation | null
+  /** The seats whose off switch stops this call (its own, and any nested call's): re-checked before every try. */
+  gates: CallGate[]
 }
+
+/**
+ * A call's seat (lib/company/seat-of.ts seatGate): `track` registers the call so Turn off stops it
+ * in this process; `recheck` reads the seat again (cached for a second) before every try, repair
+ * and limiter turn, so a Turn off made in another process stops the next one too.
+ */
+export interface CallGate { seat: string; track: (stop: (reason: Error) => void) => () => void; recheck: () => Promise<Error | null> }
+
+const offByName = (e: unknown): e is Error => e instanceof Error && e.name === 'SeatOff'
 // On globalThis: the limiter wrapper (installed once) must see the store of whichever module
 // copy started the call.
 const scopeShared = globalThis as { __markosCallScopes?: AsyncLocalStorage<Scope> }
@@ -233,6 +244,11 @@ const nightScopes = (nightShared.__markosNightScopes ??= new AsyncLocalStorage<s
 
 export function withNight<T>(nightId: string, fn: () => Promise<T>): Promise<T> {
   return nightScopes.run(nightId, fn)
+}
+
+/** The night this call runs in, or null by day (the Checker runs inside the night's step, 5a-2). */
+export function currentNight(): string | null {
+  return nightScopes.getStore() ?? null
 }
 
 /**
@@ -324,10 +340,25 @@ export function measureQueueWait(limiter: Runner) {
   l.run = <T>(fn: () => Promise<T>, signal?: AbortSignal) => {
     const asked = performance.now()
     const scope = scopes.getStore()
-    return run(() => {
-      if (scope) scope.queueMs += Math.round(performance.now() - asked)
+    return run(async () => {
+      if (scope) {
+        scope.queueMs += Math.round(performance.now() - asked)
+        // Turn off (5a-5): the seat is read again at every turn, so no try, retry, JSON repair or
+        // second half starts once it is off. The call's own abort carries why; lib/llm sees a
+        // cancel, which it never records or retries.
+        for (const g of scope.gates) {
+          const off = await g.recheck()
+          if (off && !scope.controller.signal.aborted) scope.controller.abort(off)
+        }
+        if (scope.controller.signal.aborted) throw new ProviderError('Cancelled.', 'aborted')
+      }
       return fn()
-    }, signal)
+    }, signal).catch(err => {
+      // Stopped while waiting for a turn: lib/llm's limiter rejects with the abort's reason, which
+      // lib/llm would record as a failed try and retry. A cancel it is.
+      if (signal?.aborted && !(err instanceof ProviderError)) throw new ProviderError('Cancelled.', 'aborted')
+      throw err
+    })
   }
 }
 
@@ -381,7 +412,7 @@ export function deadlineFor(ctx: CallContext): number {
  * A budget on a call with no run (lib/llm enforces one only on a run) gets its own scope,
  * unless a task or report scope already holds it.
  */
-export async function guarded<T>(ctx: CallContext, fn: (ctx: CallContext) => Promise<T>, opts: { deadlineMs?: number; model?: ModelRef; billed?: BilledHold | null } = {}): Promise<T> {
+export async function guarded<T>(ctx: CallContext, fn: (ctx: CallContext) => Promise<T>, opts: { deadlineMs?: number; model?: ModelRef; billed?: BilledHold | null; gate?: CallGate | null } = {}): Promise<T> {
   installCallCaps()
   // Every billed model the call can reach (./llm.ts works it out); a bare model is its only one.
   const hold = opts.billed !== undefined ? opts.billed : opts.model ? billedHold([[opts.model]]) : null
@@ -391,10 +422,15 @@ export async function guarded<T>(ctx: CallContext, fn: (ctx: CallContext) => Pro
     if (hit) throw hit
     // A nested call to another billed model holds its own estimate too, until it ends.
     const nested = hold ? reserveBilled(hold.usd) : null
+    // A nested call for another seat: Turn off on that seat stops the outer call too, while it runs.
+    const gate = opts.gate && !outer.gates.some(g => g.seat === opts.gate!.seat) ? opts.gate : null
+    const untrack = gate ? gate.track(r => { if (!outer.controller.signal.aborted) outer.controller.abort(r) }) : null
+    if (gate) outer.gates.push(gate)
     try {
       return await fn({ ...inItem(ctx), signal: outer.signal })
     } finally {
       releaseBilled(nested)
+      if (gate) { outer.gates.splice(outer.gates.indexOf(gate), 1); untrack?.() }
     }
   }
   if (ctx.budgetUsd !== undefined && !ctx.runId && !currentSpendScopes().some(s => s.scope === 'run')) {
@@ -412,12 +448,26 @@ export async function guarded<T>(ctx: CallContext, fn: (ctx: CallContext) => Pro
   const untrack = trackCall(() => { if (!controller.signal.aborted) controller.abort(new CapReached('paused', PAUSED_MESSAGE)) })
   const timer = setTimeout(() => controller.abort(new CapReached('minutes', 'This took longer than its time limit, so it was stopped.')), opts.deadlineMs ?? deadlineFor(ctx))
   const signal = ctx.signal ? AbortSignal.any([ctx.signal, controller.signal]) : controller.signal
-  const scope: Scope = { attempts: 0, controller, signal, queueMs: 0, latencyMs: 0, calls: 0, costUsd: 0, priced: true, purpose: null, provider: null, model: null, reservation }
+  const scope: Scope = { attempts: 0, controller, signal, queueMs: 0, latencyMs: 0, calls: 0, costUsd: 0, priced: true, purpose: null, provider: null, model: null, reservation, gates: opts.gate ? [opts.gate] : [] }
+  // Turn off (5a-5) stops this call even mid-flight, as Pause does, with why. In this process at
+  // once (track); made in another process (a night run on its own), within about a second: while
+  // the call runs, its seats are read again every second (one cached read a second per process).
+  const untrackSeat = opts.gate ? opts.gate.track(r => { if (!controller.signal.aborted) controller.abort(r) }) : null
+  const watch = opts.gate ? setInterval(() => {
+    for (const g of scope.gates) {
+      g.recheck().then(off => { if (off && !controller.signal.aborted) controller.abort(off) }, () => undefined)
+    }
+  }, 1000) : null
+  watch?.unref?.()
   let outcome = 'ok'
   let fault: string | null = null
   try {
     return await scopes.run(scope, () => fn({ ...ctx, signal }))
   } catch (err) {
+    // Turned off (5a-5), by this call's own seat or by the work it belongs to: the SeatOff itself
+    // comes back, so every caller can end the work as cancelled. Nobody's fault.
+    const off = [err, controller.signal.reason, ctx.signal?.reason].find(offByName)
+    if (off) { outcome = 'seat_off'; throw off }
     // The founder's Stop (the parent signal) keeps its own error; a cap says which cap.
     const capped = !ctx.signal?.aborted && controller.signal.aborted && controller.signal.reason instanceof CapReached
     outcome = ctx.signal?.aborted ? 'stopped' : capped ? `cap:${(controller.signal.reason as CapReached).cap}` : 'error'
@@ -429,6 +479,8 @@ export async function guarded<T>(ctx: CallContext, fn: (ctx: CallContext) => Pro
     releaseBilled(reservation)
     clearTimeout(timer)
     untrack()
+    untrackSeat?.()
+    if (watch) clearInterval(watch)
     await recordCallEvent(ctx, scope, outcome, fault).catch(() => {})
   }
 }

@@ -1,4 +1,5 @@
 import { db } from '@/lib/db'
+import { readSourceRef, sourceHref } from '@/lib/company/brief-sources'
 import { NO_SEARCH_DETAIL } from '../agents/research'
 import { chipDue, openDecisions, rankDecisions, withdrawLabel, type DecisionRow } from '@/lib/company/decisions'
 import { gapFix, gapIdOf, gapOptions, gapsByIds, type GapRow } from '@/lib/company/gaps'
@@ -24,9 +25,11 @@ export interface InboxItem {
   recommendation?: string
   /** An ask waiting for your answer: its id, so the Ask bar can answer it. */
   directiveId?: string
-  /** Decisions (brief, clarify, question): the row, and a clarify's answers as buttons. */
+  /** Decisions (brief, clarify, question): the row, and a clarify's or a seat decision's answers as buttons. */
   decisionId?: string
   options?: string[]
+  /** A seat's decision (5a-1): the option it recommends, by its place. */
+  recommendedIndex?: number | null
   /** A gap card: each option's key (gaps.ts GapAction), sent by its button instead of the index. */
   optionKeys?: string[]
   /** Built from a customer's words or pasted text: no one-click answer, only "write it in your words". */
@@ -39,6 +42,8 @@ export interface InboxItem {
   healthSeat?: string | null
   /** Slice 4b-5: the countdown chip, from day 4 of 7 ("Withdraws Fri 18 Dec"); kept: Keep it was used. */
   countdown?: { label: string; kept: boolean }
+  /** A brief decision (5a-3): the input it follows from, as "From: <label>" linking to it. */
+  source?: { label: string; href: string }
 }
 
 /** Decisions shown at the top of Needs you; the rest wait under "(n) more waiting". */
@@ -72,8 +77,9 @@ export async function inboxItems(): Promise<InboxItem[]> {
     supabase.from('products').select('id, name, intake_status').eq('status', 'active').order('created_at'),
     openDecisions(),
     supabase.from('product_brains').select('product_id, strategy_status, unconfirmed:research->unconfirmed'),
-    supabase.from('content_items').select('product_id').eq('status', 'draft'),
-    supabase.from('outreach_targets').select('product_id').eq('status', 'identified'),
+    // A draft snoozed with S on Review (5a-4) leaves the count until its morning, as it leaves Review.
+    supabase.from('content_items').select('product_id').eq('status', 'draft').or(`snoozed_until.is.null,snoozed_until.lte.${new Date(nowMs()).toISOString()}`),
+    supabase.from('outreach_targets').select('product_id').eq('status', 'identified').or(`snoozed_until.is.null,snoozed_until.lte.${new Date(nowMs()).toISOString()}`),
     supabase.from('pipeline').select('product_id').eq('stage', 'identified').not('pitch_body', 'is', null),
     supabase.from('customers').select('product_id').not('draft_body', 'is', null),
     // A to-do you said Not now to stays hidden until its time (lib/company/work.ts snooze).
@@ -104,11 +110,22 @@ export async function inboxItems(): Promise<InboxItem[]> {
     const ask = d.directive_id ? askHref(d.directive_id) : hrefFor('asks')
     if (d.kind === 'brief') {
       const recommendation = (d.recommendation === null ? '' : d.options[d.recommendation] ?? '').trim()
-      items.push({ ...common, kind: 'decision', title: d.question, detail: recommendation ? `Recommended: ${recommendation}` : 'A question for you: answer it in your own words', href: d.night_id ? nightHref(d.night_id, 'brief') : hrefFor('today'), recommendation })
+      const src = readSourceRef(d.source)
+      items.push({
+        ...common, kind: 'decision', title: d.question, detail: recommendation ? `Recommended: ${recommendation}` : 'A question for you: answer it in your own words',
+        href: d.night_id ? nightHref(d.night_id, 'brief') : hrefFor('today'), recommendation,
+        ...(src ? { source: { label: src.label, href: sourceHref(src) } } : {}),
+      })
     } else if (d.kind === 'clarify') {
       items.push({ ...common, kind: 'clarify', title: d.question || 'Your Chief of Staff needs one answer first', detail: 'Pick an answer, or write your own', href: ask, directiveId: d.directive_id ?? undefined, options: d.options })
     } else if (d.kind === 'question') {
-      items.push({ ...common, kind: 'question', title: d.question, detail: 'Your ask left this open. Answer it in your own words, or say No', href: ask, directiveId: d.directive_id ?? undefined })
+      // A seat's decision (5a-1) brings its options and a recommendation; an open question has none.
+      const recommendation = d.options.length && d.recommendation !== null ? (d.options[d.recommendation] ?? '').trim() : ''
+      items.push({
+        ...common, kind: 'question', title: d.question, href: ask, directiveId: d.directive_id ?? undefined,
+        detail: d.options.length ? 'A decision from the team: pick one, write your own, or say No' : 'Your ask left this open. Answer it in your own words, or say No',
+        ...(d.options.length ? { options: d.options, recommendation, recommendedIndex: d.recommendation } : {}),
+      })
     } else if (d.kind === 'gap') {
       const g = shownGap(d)!
       const marked = d.tainted || g.tainted

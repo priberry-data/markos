@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { NextRequest } from 'next/server'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -19,6 +18,7 @@ import { proxy } from '@/proxy'
 import { problems, textOf } from '../ui/plain-words'
 import { sourceFiles, rel } from '../ui/source'
 import { resetControls } from './controls-helpers'
+import { readSource } from '../source'
 
 // The morning brief emailed to yourself (Slice 2 step 5). The AI is fake, and fetch is stubbed
 // on api.resend.com only: every other request (the test database) passes through. No real email
@@ -111,7 +111,7 @@ function brief(headline: string, decisions: Array<[string, string]> = []): Morni
     headline,
     the_one_thing: { product: null, focus: 'Ship', why: 'Because' },
     moves: [],
-    top_decisions: decisions.map(([question, recommendation]) => ({ question, recommendation, exec: 'cmo', product: null })),
+    top_decisions: decisions.map(([question, recommendation]) => ({ question, recommendation, exec: 'cmo', product: null, source: null })),
     overnight: [], per_product: [], risks: [], today_focus: [],
   }
 }
@@ -246,10 +246,10 @@ describe('the morning brief by email', () => {
   it('5. a GET of the confirm page writes nothing (its code has no database call)', () => {
     const files = [join(repo, 'app/brief-email/confirm/page.tsx'), join(repo, 'components/settings/confirm-brief-email.tsx')]
     for (const f of files) {
-      const src = readFileSync(f, 'utf8')
+      const src = readSource(f)
       expect(src, rel(f)).not.toMatch(/@\/lib\/db|\bdb\(\)|supabase|['"]use server['"]|@\/lib\/company\/brief-email/)
     }
-    const client = readFileSync(files[1], 'utf8')
+    const client = readSource(files[1])
     // The only POST is inside the Confirm click's handler.
     expect(client.match(/send\(/g)).toHaveLength(1)
     expect(client).toMatch(/async function confirm\(\)[\s\S]*send\('\/api\/brief-email', 'POST', \{ action: 'confirm', token \}\)/)
@@ -492,16 +492,16 @@ describe('the morning brief by email', () => {
 
   it('15. sendEmail( is called only from the three send routes and the morning email, which takes only a night id', () => {
     const callers = sourceFiles('app', 'lib', 'components', 'scripts')
-      .filter(f => /(^|[^\w.])sendEmail\(/.test(readFileSync(f, 'utf8').replace(/export async function sendEmail\(/, '')))
+      .filter(f => /(^|[^\w.])sendEmail\(/.test(readSource(f).replace(/export async function sendEmail\(/, '')))
       .map(rel).sort()
     expect(callers).toEqual([
       'app/api/customers/[id]/send/route.ts', 'app/api/outreach/[id]/send/route.ts', 'app/api/pipeline/[id]/send/route.ts', 'lib/company/brief-email.ts',
     ])
     expect(sendMorningEmail.length).toBe(1)
-    const src = readFileSync(join(repo, 'lib/company/brief-email.ts'), 'utf8')
+    const src = readSource(join(repo, 'lib/company/brief-email.ts'))
     expect(src).toMatch(/export async function sendMorningEmail\(nightId: string\): Promise<SendOutcome>/)
     // The night passes only its id.
-    expect(readFileSync(join(repo, 'lib/engine/execs/night.ts'), 'utf8')).toMatch(/sendMorningEmail\(nightId\)/)
+    expect(readSource(join(repo, 'lib/engine/execs/night.ts'))).toMatch(/sendMorningEmail\(nightId\)/)
   })
 
   it('17. Pause pressed while the email is being put together still holds it', async () => {
@@ -549,7 +549,7 @@ describe('the morning brief by email', () => {
     const confirm = buildConfirmEmail('http://localhost:3001/brief-email/confirm#t=x')
     const words = [...textOf(built.html), ...built.text.split('\n'), built.subject, ...textOf(confirm.html), confirm.subject]
     expect(words.flatMap(problems)).toEqual([])
-    const glossary = readFileSync(join(repo, 'tests/ui/glossary.test.ts'), 'utf8')
+    const glossary = readSource(join(repo, 'tests/ui/glossary.test.ts'))
     expect(glossary).toContain("'lib/company/brief-email.ts'")
     // The confirm page is under app/, all of which the glossary reads (3b-7).
     expect(glossary).toMatch(/const SCOPE_DIRS = \[[^\]]*'app'[,\]]/)

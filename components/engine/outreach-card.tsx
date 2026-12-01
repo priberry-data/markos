@@ -167,9 +167,9 @@ export function OutreachCard({ target, canEmail }: { target: OutreachTarget; can
           )}
           {target.sent_at && <span className="text-xs text-mk-ok px-2">Sent {new Date(target.sent_at).toLocaleDateString()}</span>}
           <CopyButton text={[target.draft_subject ? `Subject: ${target.draft_subject}` : null, target.outreach_draft].filter(Boolean).join('\n\n')} />
-          <button onClick={() => { setDraft(draftOf()); setMode('edit') }} className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs text-mk-muted hover:text-mk-text hover:bg-mk-line"><Pencil className="w-3.5 h-3.5" /> Edit</button>
-          <button onClick={() => setMode(mode === 'refine' ? null : 'refine')} className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs text-mk-muted hover:text-mk-text hover:bg-mk-line"><Sparkles className="w-3.5 h-3.5" /> Rewrite…</button>
-          <button onClick={() => setMode(mode === 'reject' ? null : 'reject')} className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs text-mk-muted hover:text-mk-bad hover:bg-mk-bad/10 ml-auto"><X className="w-3.5 h-3.5" /> Remove</button>
+          <button data-key="edit" onClick={() => { setDraft(draftOf()); setMode('edit') }} className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs text-mk-muted hover:text-mk-text hover:bg-mk-line"><Pencil className="w-3.5 h-3.5" /> Edit</button>
+          <button data-key="changes" onClick={() => setMode(mode === 'refine' ? null : 'refine')} className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs text-mk-muted hover:text-mk-text hover:bg-mk-line"><Sparkles className="w-3.5 h-3.5" /> Rewrite…</button>
+          <button data-key="reject" onClick={() => setMode(mode === 'reject' ? null : 'reject')} className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs text-mk-muted hover:text-mk-bad hover:bg-mk-bad/10 ml-auto"><X className="w-3.5 h-3.5" /> Remove</button>
         </div>
       )}
     </div>

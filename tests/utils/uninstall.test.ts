@@ -4,6 +4,7 @@ import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { DELETE_PHRASE, uninstall } from '../../scripts/uninstall.mjs'
 import { nightSchedule } from '../../scripts/night-schedule.mjs'
+import { readSource } from '../source'
 
 // `markos.mjs uninstall` on each system, run against temp folders and a fake scheduler (launchd,
 // Task Scheduler, systemd, cron), a fake process table and a fake prompt. Nothing here touches a
@@ -83,7 +84,7 @@ function setup(o: Opts) {
     if (args[0]?.endsWith('native-db.mjs') && args[1] === 'stop') {
       if (o.dbStops === false) return no
       const pm = path.join(support, 'native', 'data', 'postmaster.pid')
-      if (fs.existsSync(pm)) { live.delete(Number(fs.readFileSync(pm, 'utf8').split('\n')[0])); fs.rmSync(pm) }
+      if (fs.existsSync(pm)) { live.delete(Number(readSource(pm).split('\n')[0])); fs.rmSync(pm) }
       fs.rmSync(path.join(support, 'native', 'postgrest.pid'), { force: true })
       return ok()
     }

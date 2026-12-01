@@ -44,7 +44,19 @@ const CAPABILITY_WORDS: Record<string, string> = {
 }
 /** A gap in plain words. The SQL markos_gap_question says the same (a test checks every code). */
 export function unownedText(capability: string): string {
+  const off = seatOffKey(capability)
+  if (off) return `${SEAT_OFF_NAMES[off] ?? off} is off. Turn it back on in its room on Team, or have Myra draft it.`
   return `No one on the team can ${CAPABILITY_WORDS[capability] ?? capability.replace(/_/g, ' ')} yet.`
+}
+
+/** The seat a `seat_off:<key>` gap names (5a-5, D44), or null. */
+export function seatOffKey(capability: string): string | null {
+  return capability.startsWith('seat_off:') ? capability.slice('seat_off:'.length) || null : null
+}
+// The SQL question (markos_gap_question) spells these out too, so both say the same.
+const SEAT_OFF_NAMES: Record<string, string> = {
+  gate: 'Checker', cmo: 'Marketing', sales: 'Sales', cfo: 'Money', data: 'Analytics', cpo: 'Product',
+  cto: 'Engineering', qa: 'Quality checks', platform: 'Platform', cx: 'Customers',
 }
 
 // ── the options, fixed by code ────────────────────────────────────────────────────────────────
@@ -66,6 +78,9 @@ export const DO_IT_MYSELF = 'I’ll do it myself'
  * write_code card offers doing it yourself or a draft checklist.
  */
 export function gapOptions(capability: string, hasFix: boolean): GapOption[] {
+  // A seat that is off (5a-5): Myra drafts it, or you own it. Turning the seat back on is its
+  // room's switch, named in the card's question, never run from the card.
+  if (seatOffKey(capability)) return [{ action: 'draft', label: AS_DRAFT }, { action: 'own', label: OWN_IT }]
   if (capability === 'legal_filing') return [{ action: 'own', label: OWN_IT }, { action: 'draft', label: FILING_PACK }]
   if (capability === 'write_code') {
     return hasFix
@@ -207,6 +222,9 @@ export const DRAFT_END = 'This is a draft. Check it with the right office or a p
 export const FILING_END = 'Classification is your call. Check it with the trademark office’s tools or a professional.'
 export const MAX_DRAFT_STEPS = 12
 
+/** Myra's draft of an off seat's work (5a-5, D44). */
+const ActingDraftSchema = z.object({ title: z.string(), body: z.string() })
+
 const DraftSchema = z.object({
   title: z.string().describe('What the draft is for, in a few words'),
   steps: z.array(z.string()).describe('The checklist, in order: what to prepare, what to check, where it goes'),
@@ -252,6 +270,24 @@ async function writeDraft(g: GapRow, signal?: AbortSignal): Promise<string> {
     const { ask, productId } = await ownAsk(g)
     const facts = await publicContext(productId)
     runId = await openSeatRun({ seat: 'chief_of_staff', directiveId: g.directive_id, productId })
+    const off = seatOffKey(g.capability)
+    if (off) {
+      // Myra's draft of an off seat's work (D44): no tools, no web, no files. Nothing is applied.
+      const name = SEAT_OFF_NAMES[off] ?? off
+      const { data: a } = await generateObject<z.infer<typeof ActingDraftSchema>>({ agent: 'chief_of_staff', runId, signal }, {
+        system: `${name} is off. Write a first draft of this work from the facts given. You have no tools: mark anything that needs data or the web as not confirmed.`,
+        prompt: `${facts.text}\n\n${ask ? `The founder's ask: ${ask}` : 'The founder did not say more.'}`,
+        schema: ActingDraftSchema,
+        purpose: 'gap-acting-draft',
+      })
+      const body = String(a.body ?? '').trim()
+      if (!body) throw new Error('The draft came back empty. Try again.')
+      const title = String(a.title ?? '').replace(/\s+/g, ' ').trim().slice(0, 120)
+      const draft = `${title ? `${title}\n\n` : ''}${body.slice(0, 6000)}\n\nA first draft by Myra while ${name} is off. Nothing was sent or changed.`
+      if (!(await moveGap(g.id, 'drafting', 'owned_by_founder', { draft }))) throw new Error('That one changed while the draft was written.')
+      await closeSeatRun(runId, 'completed')
+      return draft
+    }
     const filing = g.capability === 'legal_filing'
     const { data } = await generateObject<z.infer<typeof DraftSchema>>({ agent: 'chief_of_staff', runId, signal }, {
       system: `You are the Chief of Staff of a small company. No one on the team can ${CAPABILITY_WORDS[g.capability] ?? g.capability.replace(/_/g, ' ')}, so the founder will do it. Write a short, practical checklist the founder can follow${filing ? ' to prepare the filing (what to gather, the classes to consider, the checks to run before filing)' : ''}. Do not claim anything is filed, sent, booked or paid. Do not invent facts about the company beyond the ones given.`,

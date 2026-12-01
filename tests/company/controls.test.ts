@@ -11,6 +11,7 @@ import { POST as minuteRoute } from '@/app/api/presence/minute/route'
 import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { resetControls } from './controls-helpers'
+import { readSource } from '../source'
 
 // Pause and Away (design §9, A6.1): any hold beats any send time, a visit after three days
 // away holds what was approved BEFORE it counts, and only Release lets held sends go.
@@ -178,11 +179,11 @@ describe('the attention meter is never a visit (Slice 4b-6, D33)', () => {
   it('the minute route and the meter write no founder event (a source check)', () => {
     for (const f of ['app/api/presence/minute/route.ts', 'lib/company/attention.ts', 'components/shell/attention.tsx']) {
       // Code only: the comments say what it doesn't do.
-      const src = readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '').replace(/\{\/\*[\s\S]*?\*\/\}/g, '')
+      const src = readSource(f).replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '').replace(/\{\/\*[\s\S]*?\*\/\}/g, '')
       expect(src, f).not.toMatch(/founder_events|recordFounderVisit|record_founder_visit|stampCountdowns|from\(['"]founder/)
     }
     // The client pings its own route, never the visit route.
-    expect(readFileSync('components/shell/attention.tsx', 'utf8')).toMatch(/'\/api\/presence\/minute'/)
+    expect(readSource('components/shell/attention.tsx')).toMatch(/'\/api\/presence\/minute'/)
   })
 })
 

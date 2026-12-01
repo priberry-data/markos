@@ -10,6 +10,7 @@
 // founder's own, a draft saved on the gap, or the written fix to copy. A decision built
 // from a customer's words or pasted text can't be answered with one click at all: the founder
 // rewrites it in the Ask bar, where the whole text arrives marked as pasted.
+import { refFor, type SourceMap, type SourceRef } from './brief-sources'
 import { db } from '@/lib/db'
 import type { MorningBrief } from '@/lib/engine/schemas'
 import { localZone, nowIso, nowMs } from '@/lib/utils/clock'
@@ -20,6 +21,7 @@ import { repeatsMarkedText } from './marked-text'
 import { fixOptions, submitAsk } from './router'
 import { draftForGap, founderTodoFor, gapFix, gapIdOf, gapMarked, gapOptions, getGap, moveGap, type GapAction } from './gaps'
 import { addFounderTodo } from './work'
+import { fixDecisionOptions, tightenDoor } from './actions'
 
 export type DecisionKind = 'brief' | 'clarify' | 'question' | 'gap' | 'health'
 export type DecisionState = 'open' | 'approved' | 'edited' | 'not_now' | 'declined' | 'answered' | 'withdrawn'
@@ -47,6 +49,17 @@ export interface DecisionRow {
   countdown_shown_at: string | null
   /** When Keep it was clicked (it shows once). */
   kept_at: string | null
+  /** Slice 5a-3 (A13): the input a brief decision follows from, or null. */
+  source?: unknown
+}
+
+/** A decision from the clean decisions call (5a-3): its source is always a clean input. */
+export interface CleanDecision {
+  question: string
+  recommendation: string
+  exec: string | null
+  product: string | null
+  source: SourceRef
 }
 
 /** Brief decisions kept per local day (D17). Clarify and open questions are counted apart. */
@@ -55,7 +68,7 @@ export const BRIEF_PER_DAY = 3
 export const NOT_NOW_HOUR = 6
 export const MAX_OPTIONS = 4
 
-const COLS = 'id, key, kind, directive_id, night_id, seat, question, options, recommendation, door, tainted, state, answer, answer_directive_id, until, created_at, withdraw_at, countdown_shown_at, kept_at'
+const COLS = 'id, key, kind, directive_id, night_id, seat, question, options, recommendation, door, tainted, state, answer, answer_directive_id, until, created_at, withdraw_at, countdown_shown_at, kept_at, source'
 
 export class DecisionError extends Error {
   constructor(message: string, readonly status = 400) { super(message) }
@@ -80,12 +93,17 @@ const notNowUntil = () => new Date(tomorrowAt(nowMs(), NOT_NOW_HOUR, localZone()
  * A decision is marked when the night's brief was fed by a customer's words or pasted text
  * (`tainted`), when the Customer team recommends it, or when it repeats marked text.
  */
-export async function recordBriefDecisions(nightId: string, brief: MorningBrief | null, opts: { tainted: boolean }): Promise<number> {
+export async function recordBriefDecisions(
+  nightId: string, brief: MorningBrief | null,
+  opts: { tainted: boolean; sources?: SourceMap; clean?: CleanDecision[] },
+): Promise<number> {
   const supabase = db()
   const withdrawEarlier = () => supabase.from('decisions').update({ state: 'withdrawn' }).eq('kind', 'brief').in('state', ['open', 'not_now']).neq('night_id', nightId)
   // Keyed by their place in the brief (as the backfill keys them), skipping empty ones.
   const wanted = (brief?.top_decisions ?? []).map((d, i) => ({ d, i })).filter(({ d }) => typeof d?.question === 'string' && d.question.trim())
-  if (!wanted.length) { await withdrawEarlier(); return 0 }
+  // The clean call's decisions (5a-3) go first, unmarked; keyed apart so a brief's own keys stay put.
+  const clean = (opts.clean ?? []).map((d, i) => ({ d, i })).filter(({ d }) => typeof d?.question === 'string' && d.question.trim() && d.source)
+  if (!wanted.length && !clean.length) { await withdrawEarlier(); return 0 }
   const dayStart = new Date(latestSlot(nowMs(), 0, localZone())).toISOString()
   const dayEnd = new Date(tomorrowAt(nowMs(), 0, localZone())).toISOString()
   const { count } = await supabase.from('decisions').select('id', { count: 'exact', head: true }).eq('kind', 'brief')
@@ -96,16 +114,24 @@ export async function recordBriefDecisions(nightId: string, brief: MorningBrief 
   if (room === 0) return 0
   await withdrawEarlier()
   let n = 0
-  for (const { d, i } of wanted) {
-    if (n >= room) break
-    const tainted = opts.tainted || d.exec === 'cx' || await repeatsMarkedText([d.question, d.recommendation])
+  const keep = async (key: string, d: { question: string; recommendation: string | null; exec?: string | null }, tainted: boolean, source: SourceRef | null) => {
     // No recommendation: a question only, answered in your own words (never "Go ahead: ").
     const rec = String(d.recommendation ?? '').trim()
     const { data } = await supabase.from('decisions').upsert({
-      key: `brief:${nightId}:${i}`, kind: 'brief', night_id: nightId, seat: d.exec ?? null,
-      question: d.question.trim(), options: rec ? [rec] : [], recommendation: rec ? 0 : null, tainted, created_at: nowIso(),
+      key, kind: 'brief', night_id: nightId, seat: d.exec ?? null,
+      question: d.question.trim(), options: rec ? [rec] : [], recommendation: rec ? 0 : null, tainted, source, created_at: nowIso(),
     }, { onConflict: 'key', ignoreDuplicates: true }).select('id')
     if ((data ?? []).length) n++
+  }
+  for (const { d, i } of clean) {
+    if (n >= room) break
+    // Clean by construction; a line that repeats marked text, or the Customer team's, is still marked.
+    await keep(`brief:${nightId}:clean:${i}`, d, d.exec === 'cx' || await repeatsMarkedText([d.question, d.recommendation]), d.source)
+  }
+  for (const { d, i } of wanted) {
+    if (n >= room) break
+    const tainted = opts.tainted || d.exec === 'cx' || await repeatsMarkedText([d.question, d.recommendation])
+    await keep(`brief:${nightId}:${i}`, d, tainted, opts.sources ? refFor(opts.sources, d.source ?? null) : null)
   }
   return n
 }
@@ -120,15 +146,31 @@ export async function recordClarify(directiveId: string, q: { question: string; 
   return (data?.[0]?.id as string | undefined) ?? null
 }
 
+/** A decision a seat brings with its question (Slice 5a-1, D35): options, a recommendation, a door. */
+export interface SeatDecision {
+  options?: string[]
+  recommendation?: number | null
+  door?: 'two_way' | 'one_way'
+  /** Built from a customer's words or pasted text: shown, never answered with one click. */
+  tainted?: boolean
+}
+
 /**
- * The first open question a finished ask left (D18): at most one per ask, no option buttons.
- * Only for an untainted ask the founder typed; the caller passes only lines the model wrote.
+ * The first open question a finished ask left (D18), or the decision its seat brought (5a-1,
+ * D35): at most one per ask (the key is the ask's), so a second is dropped. Options are trimmed
+ * to 2-4 (fewer gives none: answered in your own words), the recommendation must point at one,
+ * and the door can only tighten (one_way stays one_way). A marked one is stored marked and never
+ * answered with one click. Nothing applies by itself: Approve on an option is your click, through
+ * answer(). The caller passes only lines the model wrote.
  */
-export async function recordQuestion(directiveId: string, text: string, seat: string | null): Promise<string | null> {
+export async function recordQuestion(directiveId: string, text: string, seat: string | null, d: SeatDecision = {}): Promise<string | null> {
   const question = text.replace(/\s+/g, ' ').trim()
   if (!question) return null
+  const options = fixDecisionOptions(d.options ?? [])
+  const rec = options.length && typeof d.recommendation === 'number' && Number.isInteger(d.recommendation) && d.recommendation >= 0 && d.recommendation < options.length ? d.recommendation : null
   const { data } = await db().from('decisions').upsert({
-    key: `question:${directiveId}`, kind: 'question', directive_id: directiveId, seat, question: question.slice(0, 500), options: [], created_at: nowIso(),
+    key: `question:${directiveId}`, kind: 'question', directive_id: directiveId, seat, question: question.slice(0, 500),
+    options, recommendation: rec, door: tightenDoor('two_way', d.door ?? 'two_way'), tainted: !!d.tainted, created_at: nowIso(),
   }, { onConflict: 'key', ignoreDuplicates: true }).select('id')
   return (data?.[0]?.id as string | undefined) ?? null
 }
@@ -262,7 +304,9 @@ export async function answer(id: string, verb: DecisionVerb, opts: { option?: un
   }
 
   if (verb !== 'approve') throw new DecisionError('Unknown answer')
-  if (d.kind === 'question') throw new DecisionError('Answer this one in your own words')
+  // A question with no options (an open question an ask left) is answered in your own words. One
+  // a seat brought with options (5a-1) is approved on an option, as a clarify is below.
+  if (d.kind === 'question' && !d.options.length) throw new DecisionError('Answer this one in your own words')
   // A health card's buttons are their own: Turn it back on goes through Settings (the Test first).
   if (d.kind === 'health') throw new DecisionError('Use the buttons on the card')
   // Before anything is written: a Paused click leaves the decision open and makes no ask.
@@ -288,7 +332,9 @@ export async function answer(id: string, verb: DecisionVerb, opts: { option?: un
     return { ok: true, directiveId }
   }
 
-  // A clarify: the option is an index into the stored options; text from the browser is never used.
+  // A clarify, or a seat's decision (5a-1): the option is an index into the stored options; text
+  // from the browser is never used. The chosen option goes out as an ask in the same thread
+  // (optionAsk), the path a brief decision's Approve takes.
   const i = typeof opts.option === 'number' && Number.isInteger(opts.option) ? opts.option : -1
   if (i < 0 || i >= d.options.length) throw new DecisionError('Pick one of the answers shown')
   const option = d.options[i]

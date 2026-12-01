@@ -1,7 +1,7 @@
-import fs from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { applySettings, isOurCronLine, nightSchedule, POST_HOURS, postSchedule, scheduleAtInstall, winTaskSettings } from '../../scripts/night-schedule.mjs'
+import { readSource } from '../source'
 
 // The scheduled night runs without the shell's environment (systemd --user, cron, Task
 // Scheduler), so it carries this install's settings as arguments; a second install gets its own
@@ -65,7 +65,7 @@ describe('the night schedule', () => {
   })
 
   it('markos.mjs schedules with it and applies the settings before working out its folders', () => {
-    const src = fs.readFileSync(path.join(__dirname, '../../scripts/markos.mjs'), 'utf8').replace(/\r\n/g, '\n')
+    const src = readSource(path.join(__dirname, '../../scripts/markos.mjs'))
     expect(src).toMatch(/nightSchedule\(/)
     expect(src.indexOf('applySettings(')).toBeGreaterThan(-1)
     expect(src.indexOf('applySettings(')).toBeLessThan(src.indexOf('const SUPPORT = supportDir()'))
@@ -86,10 +86,10 @@ describe('scheduling at install', () => {
   })
 
   it('markos.mjs install and the Mac installer both use that rule', () => {
-    const src = fs.readFileSync(path.join(__dirname, '../../scripts/markos.mjs'), 'utf8').replace(/\r\n/g, '\n')
+    const src = readSource(path.join(__dirname, '../../scripts/markos.mjs'))
     expect(src).toMatch(/scheduleAtInstall\(process\.env\)/)
     expect(src).not.toMatch(/process\.env\.CI \|\| process\.env\.MARKOS_NO_SCHEDULE/)
-    const mac = fs.readFileSync(path.join(__dirname, '../../scripts/install-mac.sh'), 'utf8').replace(/\r\n/g, '\n')
+    const mac = readSource(path.join(__dirname, '../../scripts/install-mac.sh'))
     expect(mac).toContain('[ -z "$MARKOS_NO_SCHEDULE" ] && { [ -z "$CI" ] || [ -n "$MARKOS_FORCE_SCHEDULE" ]; }')
   })
 
@@ -101,14 +101,14 @@ describe('scheduling at install', () => {
     expect(ps.indexOf("StartBoundary = $n.ToString('s')")).toBeLessThan(ps.indexOf('StartWhenAvailable = $true'))
     expect(ps.indexOf('StartWhenAvailable')).toBeLessThan(ps.indexOf('Set-ScheduledTask'))
     expect(winTaskSettings("it's", 2)).toContain("'it''s'")
-    const src = fs.readFileSync(path.join(__dirname, '../../scripts/markos.mjs'), 'utf8').replace(/\r\n/g, '\n')
+    const src = readSource(path.join(__dirname, '../../scripts/markos.mjs'))
     expect(src).toMatch(/winTaskSettings\(name, NIGHT_HOUR\)/)
     expect(src).not.toMatch(/StartWhenAvailable = \$true/)
   })
 })
 
 describe('a second Mac install (MARKOS_HOME, MARKOS_PORT) keeps to its own', () => {
-  const read = (f: string) => fs.readFileSync(path.join(__dirname, '../../scripts', f), 'utf8').replace(/\r\n/g, '\n')
+  const read = (f: string) => readSource(path.join(__dirname, '../../scripts', f))
   it('its night shift talks to its own port, and logs in its own folder', () => {
     const lib = read('lib-start.sh')
     expect(lib).toContain('PORT="${MARKOS_PORT:-3001}"')
@@ -173,7 +173,7 @@ describe('the hourly post check (Slice 4b-3, F6)', () => {
   })
 
   it('install, night-shift remove, uninstall and the CI check all handle both entries', () => {
-    const src = (f: string) => fs.readFileSync(path.join(__dirname, '..', '..', 'scripts', f), 'utf8').replace(/\r\n/g, '\n')
+    const src = (f: string) => readSource(path.join(__dirname, '..', '..', 'scripts', f))
     expect(src('markos.mjs')).toMatch(/function scheduleNight\(action\) \{\n  const r = scheduleNightEntry\(action\)[\s\S]*schedulePosts\(action\)/)
     expect(src('uninstall.mjs')).toMatch(/name: 'hourly post check', s: postSchedule\(/)
     expect(src('check-night-schedule.mjs')).toMatch(/if \(!postJobExists\(\)\) fail/)

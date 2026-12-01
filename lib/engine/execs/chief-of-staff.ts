@@ -1,3 +1,4 @@
+import { z } from 'zod'
 import { db } from '@/lib/db'
 import { CHARTER } from '../charter'
 import { generateObject } from '@/lib/company/llm'
@@ -16,6 +17,9 @@ import { recordNote } from '@/lib/company/events'
 import { nowIso, nowMs } from '@/lib/utils/clock'
 import { cancelJob, jobPromise } from '@/lib/utils/jobs'
 import { setStatus, type ItemStatus } from '@/lib/company/work'
+import { refFor, sourceIds, type SourceMap } from '@/lib/company/brief-sources'
+import type { CleanDecision } from '@/lib/company/decisions'
+import { seatName } from '@/lib/ui/seats'
 
 // The Chief of Staff passes every ask on (lib/company/router.ts: one router, in any language)
 // and writes the morning brief. The routing is shown so the founder can see (and change) who
@@ -103,17 +107,19 @@ export async function writeBrief(nightId: string, signal?: AbortSignal): Promise
   await applyModelSettings()
   const products = await portfolio()
   const name = new Map(products.map(p => [p.id, p.name]))
-  const { data: founderTodos } = await supabase.from('tasks').select('task, due').eq('exec', 'founder').eq('status', 'queued').order('due')
+  const { data: founderTodos } = await supabase.from('tasks').select('id, task, due').eq('exec', 'founder').eq('status', 'queued').order('due')
   const { renderGoals } = await import('./goals')
-  const goalsText = await renderGoals(null)
+  // Every input line gets an id (5a-3, A13): a decision names the one it follows from.
+  const ids = sourceIds()
+  const goalsText = await renderGoals(null, { tag: g => ids.add('goal', { row: g.id, label: `the goal “${clip(g.title)}”`, marked: false }) })
   const { data: intakes } = await supabase.from('products').select('name, intake').eq('status', 'active')
   const conflictText = (intakes ?? []).flatMap(p => ((p.intake as { conflicts?: Array<{ topic: string; values: string[] }> } | null)?.conflicts ?? [])
     .map(c => `- ${p.name} · ${c.topic}: ${c.values.join(' VS ')}`)).join('\n')
   const since = new Date(nowMs() - 36 * 3600_000).toISOString()
   const [{ data: reports }, { data: night }, { data: tasks }, { count: markedIssues }] = await Promise.all([
-    supabase.from('exec_reports').select('exec, product_id, report').eq('night_id', nightId),
+    supabase.from('exec_reports').select('id, exec, product_id, report').eq('night_id', nightId),
     supabase.from('nights').select('log, paused_reason, started_at').eq('id', nightId).single(),
-    supabase.from('tasks').select('exec, product_id, task, status, result_summary, error_message, tainted, taint_kind').gte('created_at', since),
+    supabase.from('tasks').select('id, directive_id, exec, product_id, task, status, result_summary, error_message, tainted, taint_kind').gte('created_at', since),
     supabase.from('issues').select('id', { count: 'exact', head: true }).eq('tainted', true).gte('created_at', since),
   ])
   const waiting = await Promise.all(products.map(async p => `- ${p.name}: ${JSON.stringify(await pendingCounts(p.id))}`))
@@ -121,8 +127,16 @@ export async function writeBrief(nightId: string, signal?: AbortSignal): Promise
   const [whole, ...each] = await Promise.all([analyse(null), ...products.map(p => analyse(p.id))])
   const scoreboard = [`### Portfolio\n${renderAnalytics(whole)}`, ...products.map((p, i) => `### ${p.name}\n${renderAnalytics(each[i])}`)].join('\n\n')
 
-  const reportText = (reports ?? []).map(r =>
-    `### ${EXECS[r.exec as ExecKey]?.title ?? r.exec} · ${r.product_id ? name.get(r.product_id) : 'portfolio'}\n${JSON.stringify(r.report)}`,
+  const where = (pid: unknown) => (pid ? name.get(pid as string) ?? 'a product' : 'all products')
+  const reportIds = (reports ?? []).map(r => ids.add('report', { row: String(r.id), label: `${who(r.exec)}’s report on ${where(r.product_id)}`, seat: String(r.exec), marked: r.exec === 'cx' }))
+  const taskIds = (tasks ?? []).map(t => ids.add('task', {
+    row: String(t.id), seat: String(t.exec), directive: (t.directive_id as string | null) ?? null, marked: t.tainted === true,
+    // A marked task's words never reach a label either: the card shows this line.
+    label: t.tainted === true ? `a task for ${who(t.exec)} built from a customer’s words` : `${who(t.exec)}’s task “${clip(String(t.task))}”`,
+  }))
+  const todoIds = (founderTodos ?? []).map(t => ids.add('todo', { row: String(t.id), label: `your to-do “${clip(String(t.task))}”`, marked: false }))
+  const reportText = (reports ?? []).map((r, i) =>
+    `[${reportIds[i]}] ### ${EXECS[r.exec as ExecKey]?.title ?? r.exec} · ${r.product_id ? name.get(r.product_id) : 'portfolio'}\n${JSON.stringify(r.report)}`,
   ).join('\n\n')
 
   const briefSystem = `${CHARTER}\n\nYou are the founder's Chief of Staff writing the morning brief. It is the first thing they read.
@@ -134,6 +148,7 @@ ${skillsPrompt('chief_of_staff')}
 - Gather the execs' moves into the company's next moves: deduplicated, conflicts resolved, most important first.
 - Be concrete: product names, counts, what exactly is waiting. No filler, no praise.
 - If the night was cut short or something failed, say so first.
+- Every input line starts with an id like [R1], [T1], [G1] or [F1]. Give each decision's source as the id of the one input it follows from, or null.
 ${CHIEF_OF_STAFF_RULES}`
   const briefPrompt = `PRODUCTS:\n${renderPortfolio(products)}
 
@@ -149,12 +164,12 @@ CONTRADICTIONS IN THE PRODUCTS' OWN FILES (only the founder can settle these —
 ${goalsText || 'THE COMPANY HAS NO GOALS YET — say so, and point the founder to confirm the drafted ones.'}
 (Measure the night against these goals: what moved each one, what didn't.)
 
-THE FOUNDER'S OWN TO-DOS:\n${(founderTodos ?? []).map(t => `- ${t.task}${t.due ? ` (due ${t.due}${String(t.due) < nowIso().slice(0, 10) ? ', OVERDUE' : ''})` : ''}`).join('\n') || '- none'}
+THE FOUNDER'S OWN TO-DOS:\n${(founderTodos ?? []).map((t, i) => `- [${todoIds[i]}] ${t.task}${t.due ? ` (due ${t.due}${String(t.due) < nowIso().slice(0, 10) ? ', OVERDUE' : ''})` : ''}`).join('\n') || '- none'}
 
-TASKS IN THE LAST DAY:\n${(tasks ?? []).map(t => t.tainted
+TASKS IN THE LAST DAY:\n${(tasks ?? []).map((t, i) => `[${taskIds[i]}] ${t.tainted
       // A marked task's words stay out of the brief, whose decisions the founder can approve in one click.
-      ? `- ${t.exec} · ${t.product_id ? name.get(t.product_id) : 'portfolio'} · ${t.status}: ${shown('', true, t.taint_kind as string | null)}`
-      : `- ${t.exec} · ${t.product_id ? name.get(t.product_id) : 'portfolio'} · ${t.status}: ${t.task}${t.result_summary ? ` → ${t.result_summary}` : ''}${t.error_message ? ` (${t.error_message})` : ''}`).join('\n') || '- none'}
+      ? `${t.exec} · ${t.product_id ? name.get(t.product_id) : 'portfolio'} · ${t.status}: ${shown('', true, t.taint_kind as string | null)}`
+      : `${t.exec} · ${t.product_id ? name.get(t.product_id) : 'portfolio'} · ${t.status}: ${t.task}${t.result_summary ? ` → ${t.result_summary}` : ''}${t.error_message ? ` (${t.error_message})` : ''}`}`).map(l => `- ${l}`).join('\n') || '- none'}
 
 EXEC REPORTS:\n${reportText || '(none were written)'}`
   // Small-model mode (Slice 4a-3, D25): headline, overnight and today's focus; no decisions.
@@ -170,13 +185,81 @@ EXEC REPORTS:\n${reportText || '(none were written)'}`
   // fed this brief, every decision in it is marked (assumption A13). A failure here never costs
   // the founder the brief they already have.
   const tainted = briefFedByMarked({ tasks: tasks ?? [], reports: reports ?? [], markedIssues: markedIssues ?? 0 })
+  // On a marked night, one more call made only from clean inputs can bring decisions with
+  // one-click Approve (5a-3, A13). A refusal, an error or a cap: none, as before.
+  let clean: CleanDecision[] = []
+  if (tainted && !answersSimply('chief_of_staff')) {
+    clean = await cleanDecisions({
+      reports: (reports ?? []).filter(r => r.exec !== 'cx'),
+      tasks: (tasks ?? []).filter(t => t.tainted !== true),
+      todos: founderTodos ?? [], products: products.map(p => p.name), name, renderGoals,
+    }, signal).catch(err => {
+      if (signal?.aborted) throw err
+      console.error('[brief] no clean decisions tonight:', (err as Error).message)
+      return []
+    })
+  }
   try {
     const { recordBriefDecisions } = await import('@/lib/company/decisions')
-    await recordBriefDecisions(nightId, brief, { tainted })
+    await recordBriefDecisions(nightId, brief, { tainted, sources: ids.map, clean })
   } catch (err) {
     console.error('[brief] could not record its decisions:', (err as Error).message)
   }
   return brief
+}
+
+const clip = (s: string, n = 60) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s)
+const who = (exec: unknown) => seatName(String(exec)) ?? String(exec)
+
+const CleanDecisionsSchema = z.object({
+  decisions: z.array(z.object({
+    question: z.string(),
+    recommendation: z.string(),
+    exec: z.enum(EXEC_KEYS),
+    product: z.string().nullable(),
+    source: z.string().nullable().describe('The [id] of the one input this decision follows from'),
+  })).describe('At most three, most important first. None is fine.'),
+})
+
+interface CleanInputs {
+  reports: Array<{ id: unknown; exec: unknown; product_id: unknown; report: unknown }>
+  tasks: Array<{ id: unknown; directive_id?: unknown; exec: unknown; product_id: unknown; task: unknown; status: unknown; result_summary?: unknown }>
+  todos: Array<{ id: unknown; task: unknown; due?: unknown }>
+  products: string[]
+  name: Map<unknown, string>
+  renderGoals: (productId: string | null, opts: { tag?: (g: { id: string; title: string }) => string }) => Promise<string>
+}
+
+/**
+ * The clean decisions call (5a-3): one tool-less call as the Chief of Staff, built only from
+ * inputs no customer's words or pasted text reached (no Customer team report, no marked task, not
+ * even a placeholder for one). It has its own ids, and code keeps a decision only when its source
+ * is one of them. The kept ones are recorded unmarked.
+ */
+export async function cleanDecisions(input: CleanInputs, signal?: AbortSignal): Promise<CleanDecision[]> {
+  const ids = sourceIds()
+  const where = (pid: unknown) => (pid ? input.name.get(pid) ?? 'a product' : 'all products')
+  const goals = await input.renderGoals(null, { tag: g => ids.add('goal', { row: g.id, label: `the goal “${clip(g.title)}”`, marked: false }) })
+  const reports = input.reports.map(r => `[${ids.add('report', { row: String(r.id), label: `${who(r.exec)}’s report on ${where(r.product_id)}`, seat: String(r.exec), marked: false })}] ${who(r.exec)} · ${where(r.product_id)}\n${JSON.stringify(r.report)}`)
+  const tasks = input.tasks.map(t => `- [${ids.add('task', { row: String(t.id), label: `${who(t.exec)}’s task “${clip(String(t.task))}”`, seat: String(t.exec), directive: (t.directive_id as string | null) ?? null, marked: false })}] ${t.exec} · ${where(t.product_id)} · ${t.status}: ${t.task}${t.result_summary ? ` → ${t.result_summary}` : ''}`)
+  const todos = input.todos.map(t => `- [${ids.add('todo', { row: String(t.id), label: `your to-do “${clip(String(t.task))}”`, marked: false })}] ${t.task}${t.due ? ` (due ${t.due})` : ''}`)
+  if (!Object.keys(ids.map).length) return []
+  const { data } = await generateObject({ agent: 'chief_of_staff', signal }, {
+    system: `${CHARTER}\n\nYou are the founder's Chief of Staff. From the inputs below, and nothing else, pick at most three decisions only the founder can make today. Every decision must follow from one input line: give that line's id as its source. If no input calls for a decision, return none.`,
+    prompt: `PRODUCTS: ${input.products.join(', ') || '(none yet)'}\n\nREPORTS:\n${reports.join('\n\n') || '- none'}\n\nTASKS IN THE LAST DAY:\n${tasks.join('\n') || '- none'}\n\n${goals || 'GOALS: - none'}\n\nTHE FOUNDER'S OWN TO-DOS:\n${todos.join('\n') || '- none'}`,
+    schema: CleanDecisionsSchema,
+    maxOutputTokens: 1500,
+    purpose: 'brief:clean',
+  })
+  return keepClean(data.decisions, ids.map)
+}
+
+/** Only decisions whose source is a clean input in this call's own map; at most three. Pure. */
+export function keepClean(decisions: Array<{ question: string; recommendation: string; exec: ExecKey; product: string | null; source: string | null }>, map: SourceMap): CleanDecision[] {
+  return decisions.flatMap(d => {
+    const ref = refFor(map, d.source, { cleanOnly: true })
+    return ref && d.question?.trim() ? [{ question: d.question, recommendation: d.recommendation, exec: d.exec, product: d.product, source: ref }] : []
+  }).slice(0, 3)
 }
 
 /** Whether a customer's words or pasted text fed a brief: a marked task, a marked issue or a cx report. */

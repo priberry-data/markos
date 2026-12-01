@@ -16,6 +16,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { billedHold, billedOff, billedRef, deadlineForRef, guarded } from './call'
 import { LocalOnlyRefused, fallbackAllowed, onThisComputer } from './local'
 import { keepEverythingLocal } from './privacy'
+import { refuseIfSeatOff, seatGate } from './seat-of'
 
 export * from '@/lib/llm'
 
@@ -137,21 +138,33 @@ export function pinUnbilled(list: ModelRef[]): ModelRef | null {
 }
 
 export async function generateText(ctx: CallContext, args: Parameters<typeof llm.generateText>[1], opts: { deadlineMs?: number } = {}) {
+  // Turn off (5a-5): a call for a seat that is off never starts, and one in flight stops (the gate:
+  // Turn off aborts it, and every try, repair and limiter turn reads the seat again). Myra and the
+  // full-size Test pass.
+  await refuseIfSeatOff(ctx.agent, (args as { purpose?: string }).purpose)
   const f = inFallback(unbilledSearch(ctx.agent, args), 'text', opts)
   assertAllowed(ctx, f.args, 'text')
-  return guarded(ctx, c => llm.generateText(c, f.args), { ...f.opts, billed: billedHold([reachableModels(ctx.agent, f.args, 'text')]) })
+  return guarded(ctx, c => llm.generateText(c, f.args), { ...f.opts, billed: billedHold([reachableModels(ctx.agent, f.args, 'text')]), gate: seatGate(ctx.agent, (args as { purpose?: string }).purpose) })
 }
 
 export async function generateObject<T>(ctx: CallContext, args: Parameters<typeof llm.generateObject<T>>[1], opts: { deadlineMs?: number } = {}) {
+  // Turn off (5a-5): a call for a seat that is off never starts, and one in flight stops (the gate:
+  // Turn off aborts it, and every try, repair and limiter turn reads the seat again). Myra and the
+  // full-size Test pass.
+  await refuseIfSeatOff(ctx.agent, (args as { purpose?: string }).purpose)
   const f = inFallback(args, 'object', opts)
   assertAllowed(ctx, f.args, 'object')
-  return guarded(ctx, c => llm.generateObject<T>(c, f.args), { ...f.opts, billed: billedHold([reachableModels(ctx.agent, f.args, 'object')]) })
+  return guarded(ctx, c => llm.generateObject<T>(c, f.args), { ...f.opts, billed: billedHold([reachableModels(ctx.agent, f.args, 'object')]), gate: seatGate(ctx.agent, (args as { purpose?: string }).purpose) })
 }
 
 export async function researchThenShape<T>(ctx: CallContext, args: Parameters<typeof llm.researchThenShape<T>>[1]) {
+  // Turn off (5a-5): a call for a seat that is off never starts, and one in flight stops (the gate:
+  // Turn off aborts it, and every try, repair and limiter turn reads the seat again). Myra and the
+  // full-size Test pass.
+  await refuseIfSeatOff(ctx.agent, (args as { purpose?: string }).purpose)
   inFallback({}, 'research', {})
   assertAllowed(ctx, {}, 'research')
   // Two stages: the web search (any AI that can search), then the shape half on the shape tier.
   const billed = billedHold([reachableModels(ctx.agent, {}, 'research'), [targetModel(ctx.agent, { tier: 'shape' })]])
-  return guarded(ctx, c => llm.researchThenShape<T>(c, args), { billed })
+  return guarded(ctx, c => llm.researchThenShape<T>(c, args), { billed, gate: seatGate(ctx.agent, (args as { purpose?: string }).purpose) })
 }

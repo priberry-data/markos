@@ -24,6 +24,7 @@ import { marketingRuns } from '@/lib/engine/runs'
 import { assertNotPaused } from '@/lib/company/controls'
 import { nowIso } from '@/lib/utils/clock'
 import { hrefFor } from '@/lib/ui/route-map'
+import { seatName } from '@/lib/ui/seats'
 
 // ARIA — the orchestrator.
 //
@@ -63,8 +64,54 @@ export function describeFailure(err: unknown): { message: string; actionUrl?: st
   return { message: err instanceof Error ? err.message : String(err) }
 }
 
+/** The seat whose runs these are: only Marketing's own switch stops a run (5a review, round 2). */
+const RUN_SEAT = 'cmo'
+
+type Off = Error & { seat?: string; tripped?: boolean }
+const seatOffOf = (e: unknown): Off | null => (e instanceof Error && e.name === 'SeatOff' ? e as Off : null)
+
+/**
+ * Turned off (5a-5): Marketing's SeatOff, by name, from the error or from why the job was stopped.
+ * Another seat's (Money for the investor notes, the Checker for the review) is not: it ends that
+ * one step, and the run goes on (agentStep).
+ */
+function turnedOff(err: unknown, signal: AbortSignal): Off | null {
+  for (const e of [err, signal.reason]) {
+    const off = seatOffOf(e)
+    if (off && (off.seat ?? RUN_SEAT) === RUN_SEAT) return off
+  }
+  return null
+}
+
+/** A step's line when Marketing is off: "You turned Marketing off" only when you did. */
+function offStepText(off: Off): string {
+  if (off.message.startsWith('You turned')) return off.message
+  return off.tripped ? 'Marketing is off after 3 failed nights' : 'Marketing is off'
+}
+
+/** A run's line when Marketing is off, for its kind: "You turned Marketing off, so the weekly review stopped." */
+export function marketingOffText(off: Off, what: string): string {
+  return `${offStepText(off)}, so ${what} stopped.`
+}
+
+/** What a run is called in those lines. */
+function runLabel(kind: string): string {
+  if (kind === 'strategy_revision') return 'the strategy revision'
+  if (kind === 'weekly_review') return 'the weekly review'
+  if (kind.startsWith('agent:')) return `${AGENTS[kind.slice(6) as AgentKey]?.name ?? 'the agent'}’s run`
+  return 'the launch'
+}
+
+/** Another seat's step, ended because that seat is off: "Money is off, so the investor notes were skipped". */
+export function otherSeatOffText(seat: string, agent: AgentKey, tripped = false): string {
+  const name = `${seatName(seat) ?? seat} is off${tripped ? ' after 3 failed nights' : ''}`
+  if (agent === 'investor') return `${name}, so the investor notes were skipped`
+  if (agent === 'director') return `${name}, so the review stopped: drafts it didn’t read say “Not checked yet”`
+  return `${name}, so ${AGENTS[agent]?.name ?? agent}’s work was skipped`
+}
+
 function isAbort(err: unknown, signal: AbortSignal) {
-  return signal.aborted || (err instanceof ProviderError && err.kind === 'aborted')
+  return signal.aborted || (err instanceof ProviderError && err.kind === 'aborted') || !!turnedOff(err, signal)
 }
 
 /** Run one agent step: status bookkeeping around the agent's own work. */
@@ -75,7 +122,9 @@ async function step<T>(runId: string, agent: AgentKey, fn: () => Promise<T>): Pr
     const result = await fn()
     return result
   } catch (err) {
-    await setStep(runId, agent, 'failed', { detail: describeFailure(err).message }).catch(() => {})
+    // Turned off (5a-5): the step is skipped with why, never failed.
+    const off = seatOffOf(err)
+    await setStep(runId, agent, off ? 'skipped' : 'failed', { detail: off ? offStepText(off) : describeFailure(err).message }).catch(() => {})
     throw err
   }
 }
@@ -87,11 +136,26 @@ async function step<T>(runId: string, agent: AgentKey, fn: () => Promise<T>): Pr
  * signal: the night's Stop. A stopped night starts no launch and writes no run (review 4a, round
  * 5 follow-up), checked here as well as by the caller, after every wait before the run is written.
  */
+/** Said when a launch is refused because Marketing is off (5a-5). */
+export const MARKETING_OFF = 'Marketing is off, so no launch starts. Turn it back on in its room on Team.'
+export class MarketingOff extends Error { override name = 'MarketingOff' }
+
+/** Said instead when the seat breaker turned Marketing off, not you. */
+export const MARKETING_TRIPPED = 'Marketing is off after 3 failed nights, so no launch starts. Turn it back on in Settings.'
+
+async function assertMarketingOn(): Promise<void> {
+  const { seatFor, isWorking } = await import('@/lib/company/seats')
+  const cmo = await seatFor('cmo')
+  if (cmo && !isWorking(cmo)) throw new MarketingOff(cmo.tripped_at ? MARKETING_TRIPPED : MARKETING_OFF)
+}
+
 export async function startLaunch(productId: string, opts: { signal?: AbortSignal } = {}): Promise<string> {
   const stopped = () => { if (opts.signal?.aborted) throw new Error('Stopped by you.') }
   stopped()
   await assertNotPaused()   // Pause: no new AI work, and no run row left stuck at running
   stopped()
+  // Turn off (5a-5): with Marketing off no launch starts, and no run row is left behind.
+  await assertMarketingOn()
   const supabase = db()
 
   const { data: active } = await supabase
@@ -187,9 +251,13 @@ async function saveDraftStrategy(runId: string, productId: string, strategy: Str
   await setStep(runId, 'strategy', 'done', { detail: 'Waiting for your approval', outputId: saved.id })
 }
 
-async function failRun(runId: string, productId: string, err: unknown, signal: AbortSignal) {
+async function failRun(runId: string, productId: string, err: unknown, signal: AbortSignal, kind = 'launch') {
   if (isAbort(err, signal)) {
-    await updateRun(runId, { status: 'cancelled', phase: null, error: 'Stopped by you.' }).catch(() => {})
+    // Turned off: the run says so, for its kind ("You turned Marketing off, so the weekly review
+    // stopped."), cancelled like a Stop, never failed.
+    const off = turnedOff(err, signal)
+    const why = off ? marketingOffText(off, runLabel(kind)) : 'Stopped by you.'
+    await updateRun(runId, { status: 'cancelled', phase: null, error: why }).catch(() => {})
     return
   }
   const { message, actionUrl } = describeFailure(err)
@@ -274,7 +342,7 @@ export async function reviseStrategy(productId: string, notes: string): Promise<
         actionUrl: hrefFor('strategy'),
       })
     } catch (err) {
-      await failRun(run.id, productId, err, signal)
+      await failRun(run.id, productId, err, signal, 'strategy_revision')
     }
   })
   return run.id
@@ -319,6 +387,17 @@ async function agentStep(
     warnings.push(...(r.warnings ?? []))
     return true
   } catch (err) {
+    // Another seat turned off (Money for the investor notes, the Checker for the review): that
+    // step ends with a line naming it, and the run goes on (5a review, round 2).
+    const other = seatOffOf(err)
+    if (other && !turnedOff(err, signal) && !signal.aborted) {
+      const line = otherSeatOffText(other.seat ?? '', agent, other.tripped)
+      await setStep(runId, agent, 'skipped', { detail: line }).catch(() => {})
+      warnings.push(line)
+      return false
+    }
+    const off = turnedOff(err, signal)
+    if (off) await setStep(runId, agent, 'skipped', { detail: offStepText(off) }).catch(() => {})
     if (isAbort(err, signal)) throw err
     const { message } = describeFailure(err)
     await setStep(runId, agent, 'failed', { detail: message })
@@ -421,12 +500,16 @@ async function runAgents(runId: string, productId: string, agents: AgentKey[], s
       const outcomes = await reviewAndRevise(ctx, brain, runId, produced)
       const revised = outcomes.filter(o => o.revised).map(o => AGENTS[o.agent].name)
       const unfixed = outcomes.filter(o => o.verdict === 'revise' && !o.revised)
+      // The Checker turned off during the review (5a review, round 2): the read it was on stopped,
+      // the drafts it didn't read say "Not checked yet", and the run goes on.
+      const { checkerOn } = await import('@/lib/company/checker')
+      const off = !(await checkerOn()) ? ` · ${otherSeatOffText('gate', 'director')}` : ''
       return {
-        detail: outcomes.length === 0
+        detail: (outcomes.length === 0
           ? 'Nothing to review'
           : revised.length
             ? `Reviewed ${outcomes.length}; sent ${revised.join(', ')} back for a revision`
-            : `Reviewed ${outcomes.length}; all passed`,
+            : `Reviewed ${outcomes.length}; all passed`) + off,
         warnings: unfixed.map(o => `ARIA flagged ${AGENTS[o.agent].name}'s work but the revision failed: ${o.error ?? 'unknown error'}`),
       }
     })
@@ -510,7 +593,7 @@ export async function startAgentRun(productId: string, agent: AgentKey): Promise
       const warnings = await runAgents(run.id, productId, [agent], signal)
       await finishRun(run.id, productId, warnings, AGENTS[agent].name)
     } catch (err) {
-      await failRun(run.id, productId, err, signal)
+      await failRun(run.id, productId, err, signal, `agent:${agent}`)
     }
   })
   return run.id
@@ -543,7 +626,7 @@ export async function startWeeklyReview(productId: string): Promise<string> {
         await notify(productId, { type: 'analytics_ready', title: 'Your weekly review is ready', message: 'PULSE reviewed the week from what actually happened.', actionUrl: hrefFor('weekly') })
       }
     } catch (err) {
-      await failRun(run.id, productId, err, signal)
+      await failRun(run.id, productId, err, signal, 'weekly_review')
     }
   })
   return run.id

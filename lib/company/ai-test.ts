@@ -19,6 +19,7 @@ import { systemFor } from '@/lib/engine/execs/roster'
 import { nowIso, nowMs } from '@/lib/utils/clock'
 import { effectiveModel, generateObject, type targetModel } from './llm'
 import { CapReached } from './call'
+import { FULL_SIZE_TEST } from './seat-of'
 import { aiPolicy, updateAiPolicy, type ModelTest } from './privacy'
 
 /** Said in a thread when a task was done in small-model mode. */
@@ -28,7 +29,8 @@ export const NO_DECISIONS = 'Decisions need a larger model'
 /** A small-model item whose answer was unusable twice (FINAL §5): Couldn't do it, the model's fault. */
 export const UNUSABLE_TWICE = 'This model’s answers weren’t usable twice. Try a larger model in Settings.'
 /** What the Test is for, on its llm_calls rows. */
-export const TEST_PURPOSE = 'full-size test'
+// The gateway lets this purpose through while the seat is off (Slice 5a-5), so Turn it back on works.
+export const TEST_PURPOSE = FULL_SIZE_TEST
 
 /** A made-up product: the Test never sends the founder's data. */
 export const TEST_PRODUCT = `PRODUCT (made up for a test; not a real product): Lumen Notes
@@ -89,7 +91,7 @@ export async function fullSizeTest(ref: ModelRef, signal?: AbortSignal): Promise
 export function fromSmallTask(s: TaskResultSmall): TaskResult {
   return {
     summary: s.summary, deliverable: s.deliverable, findings: [], content_drafts: [], pipeline_adds: [],
-    numbers_needed: [], handoffs: [], open_questions: [], cannot_do: s.cannot_do ?? null,
+    numbers_needed: [], handoffs: [], open_questions: [], cannot_do: s.cannot_do ?? null, decision: null,
   }
 }
 

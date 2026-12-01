@@ -6,6 +6,7 @@ import { editContent, refineItem, rejectItem, restoreVersion } from '@/lib/engin
 import { setFakeHandler } from '@/lib/llm/providers/fake'
 import { postTo, publishDue } from '@/lib/social/publish'
 import { resetControls } from '../company/controls-helpers'
+import { readSource } from '../source'
 
 // The publisher posts only what the founder approved, once, when it's due —
 // and puts a failed post back where it can be seen.
@@ -358,7 +359,7 @@ describe('only the publisher posts, and only to X or LinkedIn', () => {
       for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
         const f = path.join(dir, e.name)
         if (e.isDirectory()) walk(f)
-        else if (/\.tsx?$/.test(e.name) && /\b(postTo|postText|postClaimed|claimPost|claim_post|claim_due_post)\b/.test(fs.readFileSync(f, 'utf8'))) hits.push(path.relative(path.resolve(__dirname, '../..'), f))
+        else if (/\.tsx?$/.test(e.name) && /\b(postTo|postText|postClaimed|claimPost|claim_post|claim_due_post)\b/.test(readSource(f))) hits.push(path.relative(path.resolve(__dirname, '../..'), f))
       }
     }
     walk(path.resolve(__dirname, '../../app'))

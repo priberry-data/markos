@@ -1562,12 +1562,20 @@ exports[`every schema sent to an AI > MorningBriefSchema: no oneOf, no $ref, nul
           "recommendation": {
             "type": "string",
           },
+          "source": {
+            "description": "The [id] of the input this decision follows from, like R1 or T2, or null",
+            "type": [
+              "string",
+              "null",
+            ],
+          },
         },
         "required": [
           "question",
           "recommendation",
           "exec",
           "product",
+          "source",
         ],
         "type": "object",
       },
@@ -2870,6 +2878,51 @@ exports[`every schema sent to an AI > TaskResultSchema: no oneOf, no $ref, nulla
       },
       "type": "array",
     },
+    "decision": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "one_way": {
+              "description": "True if the choice is hard to undo",
+              "type": "boolean",
+            },
+            "options": {
+              "description": "Two to four short choices",
+              "items": {
+                "type": "string",
+              },
+              "type": "array",
+            },
+            "question": {
+              "type": "string",
+            },
+            "recommendation": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+              "description": "The index of the choice you recommend, or null",
+            },
+          },
+          "required": [
+            "question",
+            "options",
+            "recommendation",
+            "one_way",
+          ],
+          "type": "object",
+        },
+        {
+          "type": "null",
+        },
+      ],
+      "description": "Null unless the choice is the founder’s and changes what the team does",
+    },
     "deliverable": {
       "description": "The work itself, in Markdown: the analysis, plan, draft or list",
       "type": "string",
@@ -3046,6 +3099,7 @@ exports[`every schema sent to an AI > TaskResultSchema: no oneOf, no $ref, nulla
     "handoffs",
     "open_questions",
     "cannot_do",
+    "decision",
   ],
   "type": "object",
 }

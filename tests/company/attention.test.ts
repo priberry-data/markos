@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import { afterAll, afterEach, describe, expect, it } from 'vitest'
 import { db } from '@/lib/db'
 import { setClockForTests } from '@/lib/utils/clock'
@@ -8,6 +7,7 @@ import {
 import { minutesPerDayLine, minutesTodayLine, shouldPing, PING_MS } from '@/lib/ui/attention'
 import { POST as minuteRoute } from '@/app/api/presence/minute/route'
 import { bootSafety } from '@/lib/company/boot'
+import { readSource } from '../source'
 
 // Slice 4b-6: the attention meter. The clock is pinned far ahead (2102), so these minutes are the
 // only ones in their days, and every row written here is deleted after each test.
@@ -35,10 +35,10 @@ describe('the browser rule (pure)', () => {
   })
 
   it('the client checks the rule before every ping, and pings only the minute route', () => {
-    const src = readFileSync('components/shell/attention.tsx', 'utf8')
+    const src = readSource('components/shell/attention.tsx')
     expect(src).toMatch(/if \(!shouldPing\(\{ visible: document\.visibilityState === 'visible'/)
     expect([...src.matchAll(/fetch\(/g)]).toHaveLength(1)
-    expect(readFileSync('app/(dashboard)/layout.tsx', 'utf8')).toMatch(/<Attention \/>/)
+    expect(readSource('app/(dashboard)/layout.tsx')).toMatch(/<Attention \/>/)
   })
 })
 

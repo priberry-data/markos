@@ -211,11 +211,11 @@ export function ContentPiece({ piece }: { piece: ContentPieceData }) {
             </button>
           )}
           <CopyButton text={fullText} />
-          <button onClick={() => { setDraft(draftOf(piece)); setMode('edit') }} className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs text-mk-muted hover:text-mk-text hover:bg-mk-line"><Pencil className="w-3.5 h-3.5" /> Edit</button>
-          <button onClick={() => setMode(mode === 'refine' ? null : 'refine')} className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs text-mk-muted hover:text-mk-text hover:bg-mk-line"><Sparkles className="w-3.5 h-3.5" /> Rewrite…</button>
+          <button data-key="edit" onClick={() => { setDraft(draftOf(piece)); setMode('edit') }} className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs text-mk-muted hover:text-mk-text hover:bg-mk-line"><Pencil className="w-3.5 h-3.5" /> Edit</button>
+          <button data-key="changes" onClick={() => setMode(mode === 'refine' ? null : 'refine')} className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs text-mk-muted hover:text-mk-text hover:bg-mk-line"><Sparkles className="w-3.5 h-3.5" /> Rewrite…</button>
           <button onClick={openHistory} className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs text-mk-muted hover:text-mk-text hover:bg-mk-line"><History className="w-3.5 h-3.5" /> History</button>
           {piece.status !== 'rejected' && piece.status !== 'posted' && (
-            <button onClick={() => setMode(mode === 'reject' ? null : 'reject')} className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs text-mk-muted hover:text-mk-bad hover:bg-mk-bad/10 ml-auto"><X className="w-3.5 h-3.5" /> Reject</button>
+            <button data-key="reject" onClick={() => setMode(mode === 'reject' ? null : 'reject')} className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs text-mk-muted hover:text-mk-bad hover:bg-mk-bad/10 ml-auto"><X className="w-3.5 h-3.5" /> Reject</button>
           )}
         </div>
       )}
