@@ -7,6 +7,7 @@ import { decisionKey } from '@/lib/engine/execs/inbox'
 import type { TaskResult } from '@/lib/engine/schemas'
 import { askedAt, canRepeat, eventTime, isPastedWork, resendFill, type Thread, type ThreadAsk } from '@/lib/ui/asks'
 import { RepeatThis } from './repeat-this'
+import { WaitingLine } from './waiting-line'
 import { seatName } from '@/lib/ui/seats'
 
 // One thread, read top to bottom like a chat: each ask you sent in it (with the call band the
@@ -123,6 +124,9 @@ function AskTurn({ a, products }: { a: ThreadAsk; products: Map<string, string> 
         </div>
       )}
       {a.tasks.length === 0 && a.status === 'routing' && <p className="px-1 text-sm text-mk-muted">Your Chief of Staff is deciding who takes it.</p>}
+      {(a.status === 'routing' || a.tasks.some(t => t.status === 'queued')) && (
+        <WaitingLine keys={[`directive:${a.id}`, ...a.tasks.filter(t => t.status === 'queued').map(t => `task:${t.id}`)]} />
+      )}
 
       {a.outcome && <p className="whitespace-pre-wrap rounded-xl bg-mk-line/40 px-4 py-3 text-sm text-mk-text">{a.outcome}</p>}
 

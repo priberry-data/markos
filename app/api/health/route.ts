@@ -33,5 +33,8 @@ export async function GET() {
     running: jobs.length,
     night: jobs.some(j => j.startsWith('night:')),
     build: buildId(),
+    // A server the hourly post check started (it posts, and starts no work by itself) until you
+    // open MarkOS on it (POST /api/opened). The check stops only a server that still says true.
+    noWake: process.env.MARKOS_NO_WAKE === '1',
   })
 }

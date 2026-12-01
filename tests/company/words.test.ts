@@ -6,7 +6,7 @@ import { seatWord } from '@/lib/ui/team'
 // The five words (Slice 3a-1): every status maps to exactly one word, and Asks and Team agree.
 
 const TABLE: Record<string, string> = {
-  queued: 'Working', running: 'Working', in_review: 'Working', waiting: 'Needs you',
+  queued: 'Working', running: 'Working', in_review: 'Working', waiting: 'Working',
   done: 'Done', cancelled: 'Done',
   cannot_do: "Couldn't do it", rejected: "Couldn't do it", failed: "Couldn't do it",
   off: 'Off', retired: 'Off', paused: 'Off',

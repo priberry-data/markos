@@ -25,8 +25,10 @@ export function nightDate(iso: string, tz: string): string {
 
 const link = 'rounded font-medium text-mk-accent-soft underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-mk-accent'
 
-export function NightView({ night, rows, calls, nights, exact = false, runMs = 0, tz = localZone() }: {
+export function NightView({ night, rows, calls, nights, exact = false, runMs = 0, tz = localZone(), attention = null }: {
   night: Night; rows: NightRow[]; calls: CallRow[]; nights: NightListItem[]; exact?: boolean; runMs?: number; tz?: string
+  /** The attention meter's line (Slice 4b-6), only when this week's average is above 30 minutes. */
+  attention?: string | null
 }) {
   const time = exact ? runTimeLabel(runMs) : null
   const w = NIGHT_WORD[night.status] ?? { word: 'Done' as const }
@@ -44,6 +46,7 @@ export function NightView({ night, rows, calls, nights, exact = false, runMs = 0
           <span>{[callsLabel(calls.length, exact), time, cost].filter(Boolean).join(' · ')}</span>
         </p>
         {night.paused_reason && <p className="text-sm text-mk-body">Why it stopped: {night.paused_reason}</p>}
+        {attention && <p className="text-sm text-mk-body">{attention}</p>}
       </header>
 
       <section aria-labelledby="steps-heading" className="space-y-3">

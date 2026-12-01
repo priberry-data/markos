@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased: Restarts pick the work back up, your asks first
+
+- **Close MarkOS in the middle of a job:** work that was cut off goes back in the queue and runs again from the start, and an ask you just sent still gets passed on; a post that was mid-send goes to drafts, marked “may have gone out”. Daytime work starts again when MarkOS reopens. A scheduled night shift that was cut off is picked up again if MarkOS starts before 07:00, without redoing the steps it finished; otherwise its work waits for the next night.
+- **Your asks go first.** When the team is busy on a model that does one job at a time, you see how long the current job has left, and you can stop it: when that job is a single task, Stop it moves it aside so your ask goes next.
+- **Approved posts go out within the hour even while MarkOS is closed, between 07:00 and midnight, as long as your computer is on.** A check runs every hour from 07:00 to 23:00, starts MarkOS only when a post is due within the hour, keeps it running while another post is due within the hour, then stops it. The last check is at 23:00: a post due between midnight and 07:00, or one that check didn’t see, goes out at the 07:00 check, or earlier while a night shift is running.
+- **Every post and email has one record: sent, or “may have gone out”.** When MarkOS can't tell whether a send went out, Needs you says so, and MarkOS never retries it by itself. A post the platform refuses goes back to drafts with the reason.
+- **A team member that fails three nights running is turned off until you turn it back on.** A failure caused by your AI provider never counts against it. Turn it back on runs the full-size Test first. When one model's answers aren't usable, a card in Needs you asks you to try a larger model.
+- **Questions you leave unanswered for a week are withdrawn, and you see a countdown first.** From day 4 the card says when, with Keep it for 7 more days, once. Nothing is answered for you.
+- **See how many minutes a day you spend in MarkOS.** Only minutes while MarkOS is open and in use count, and they stay on this computer.
+- **Changing the Customer team's AI provider in Settings now asks you to confirm first,** because customer emails go to that provider.
+
 ## Unreleased: nights you can predict, on any AI
 
 - **One switch, Keep everything on this computer:** MarkOS then uses only an AI running on this computer, with no web search, no cloud AI, no outside page reader and no morning email. Still going out: emails and posts you choose to send, this computer's own visits to your site, databases you connected, and dictation in Chrome. Backups stay on this computer too (on a Mac, not in iCloud Drive, unless you set MARKOS_BACKUP_DIR). It turns on by itself when every seat runs on this computer, and then stays on until you turn it off.

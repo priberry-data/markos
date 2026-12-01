@@ -7,6 +7,9 @@ import { setClockForTests } from '@/lib/utils/clock'
 import { POST as presence } from '@/app/api/presence/route'
 import { POST as pauseRoute } from '@/app/api/controls/pause/route'
 import { POST as resumeRoute } from '@/app/api/controls/resume/route'
+import { POST as minuteRoute } from '@/app/api/presence/minute/route'
+import { readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { resetControls } from './controls-helpers'
 
 // Pause and Away (design §9, A6.1): any hold beats any send time, a visit after three days
@@ -125,6 +128,61 @@ describe('the founder visit', () => {
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ kind: 'none', until: null, since: null, held: 0 })
     expect((await db().from('founder_events').select('at').single()).data!.at).toBeTruthy()
+  })
+})
+
+describe('next-post.json follows the holds (review 4b, must-fix 1)', () => {
+  const file = () => join(process.env.MARKOS_HOME!, 'next-post.json')
+  const held = () => JSON.parse(readFileSync(file(), 'utf8')).held as boolean
+  it('Pause, Resume, Away, the end of Away and Release each rewrite it, so the post check never keeps reading "held"', async () => {
+    await visitAt(new Date())
+    await pause()
+    expect(held()).toBe(true)
+    await resume()
+    expect(held()).toBe(false)
+    await setAway(new Date(Date.now() + 3 * DAY))
+    expect(held()).toBe(true)
+    await endAway()
+    expect(held()).toBe(false)
+    rmSync(file())
+    await release()
+    expect(held()).toBe(false)
+  })
+
+  it('a visit that ends an automatic Away rewrites a file that still says held', async () => {
+    await visitAt(new Date(Date.now() - 4 * DAY))
+    writeFileSync(file(), JSON.stringify({ next_due_at: null, held: true, at: new Date().toISOString() }))
+    await recordFounderVisit('/')
+    expect(held()).toBe(false)
+  })
+})
+
+describe('the attention meter is never a visit (Slice 4b-6, D33)', () => {
+  it('an hour of minute pings and no visit: automatic Away still starts after 3 days', async () => {
+    const last = new Date(T0.getTime() - 3 * DAY - 2 * 3600_000)
+    await visitAt(last)
+    // An hour of pings, one a minute, starting an hour after the last visit.
+    for (let m = 0; m < 60; m++) {
+      setClockForTests(last.getTime() + 3600_000 + m * 60_000)
+      expect((await minuteRoute()).status).toBe(200)
+    }
+    setClockForTests(T0)
+    expect((await holdState()).hold).toEqual({ kind: 'away_auto', since: new Date(last.getTime() + 3 * DAY) })
+    const { data } = await db().from('founder_events').select('at')
+    expect(data).toHaveLength(1)
+    const day = (ms: number) => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
+    const days = [...new Set([0, 59].map(m => day(last.getTime() + 3600_000 + m * 60_000)))]
+    await db().from('attention_minutes').delete().in('day', days)
+  })
+
+  it('the minute route and the meter write no founder event (a source check)', () => {
+    for (const f of ['app/api/presence/minute/route.ts', 'lib/company/attention.ts', 'components/shell/attention.tsx']) {
+      // Code only: the comments say what it doesn't do.
+      const src = readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '').replace(/\{\/\*[\s\S]*?\*\/\}/g, '')
+      expect(src, f).not.toMatch(/founder_events|recordFounderVisit|record_founder_visit|stampCountdowns|from\(['"]founder/)
+    }
+    // The client pings its own route, never the visit route.
+    expect(readFileSync('components/shell/attention.tsx', 'utf8')).toMatch(/'\/api\/presence\/minute'/)
   })
 })
 

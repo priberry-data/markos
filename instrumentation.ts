@@ -7,7 +7,28 @@ export async function register() {
   setPauseCheck(isPaused)
   const { recoverInterruptedRuns, recoverInterruptedWork } = await import('@/lib/utils/recover-runs')
   await recoverInterruptedRuns()
-  await recoverInterruptedWork()
+  // Slice 4b-1: the lease sweep puts back what was cut off when MarkOS stopped (nothing is failed
+  // for it), then an interrupted night is picked up (before 07:00) or briefed by code (after).
+  // Pause is read first, so nothing restarts while Paused.
+  await isPaused().catch(() => true)
+  // Read before the publisher's first tick removes it (lib/company/boot.ts applyRestoreHold).
+  const { restoredMarkerPath } = await import('@/lib/company/boot')
+  const { existsSync } = await import('node:fs')
+  const restored = existsSync(restoredMarkerPath())
+  const swept = await recoverInterruptedWork()
+  const { pickUpInterruptedNight } = await import('@/lib/engine/execs/night')
+  const { noteSkippedNights, startLeaseSweep, wakeAtBoot } = await import('@/lib/company/leases')
+  const pickUp = async (r: { interrupted: Array<{ id: string; trigger: string | null; started_at: string | null }> }) => {
+    // The post check's server picks up nothing by itself: kept for when you open MarkOS on it.
+    noteSkippedNights(r.interrupted)
+    await pickUpInterruptedNight(r.interrupted).catch(err => console.error('[markos] could not pick up the interrupted night:', (err as Error).message))
+  }
+  if (swept?.interrupted.length) await pickUp(swept)
+  // Daytime work left queued starts again (review 4b round 2, must-fix 2a): not after a restore,
+  // while Paused, or in the post check's server.
+  await wakeAtBoot(restored).catch(err => console.error('[markos] could not restart queued work:', (err as Error).message))
+  // Then every minute: a frozen run's lease runs out and its work goes back.
+  startLeaseSweep(pickUp)
   // Approved posts go out at their scheduled time while MarkOS is running. startPublisher
   // first applies expiry, Away and restore holds (lib/company/boot.ts), so nothing stale
   // can post on the first tick after a long time off.

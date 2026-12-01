@@ -16,6 +16,7 @@ import { CLARIFIED } from '@/lib/ui/asks'
 import type { MorningBrief } from '@/lib/engine/schemas'
 import { localZone, setClockForTests } from '@/lib/utils/clock'
 import { cancelJob, isJobRunning } from '@/lib/utils/jobs'
+import { isWaking } from '@/lib/company/wakes'
 import { checkLocalRequest } from '@/lib/utils/local-guard'
 import { needsYou } from '@/lib/ui/needs-you'
 import { resetControls } from '../company/controls-helpers'
@@ -62,7 +63,7 @@ const visibleKeys = async () => (await needsYou()).map(i => i.key)
 async function settle(id: string) {
   directives.push(id)
   cancelJob(`directive:${id}`)
-  for (let i = 0; i < 50 && isJobRunning(`directive:${id}`); i++) await new Promise(r => setTimeout(r, 100))
+  for (let i = 0; i < 50 && (isWaking(`directive:${id}`) || isJobRunning(`directive:${id}`)); i++) await new Promise(r => setTimeout(r, 100))
 }
 
 const nights: string[] = []
@@ -475,7 +476,7 @@ describe('a marked decision takes no one-click answer', () => {
     expect(tasks![0]).toMatchObject({ tainted: true, origin: 'founder' })
     for (const t of tasks!) {
       cancelJob(`task:${t.id}`)
-      for (let i = 0; i < 50 && isJobRunning(`task:${t.id}`); i++) await new Promise(r => setTimeout(r, 100))
+      for (let i = 0; i < 50 && (isWaking(`task:${t.id}`) || isJobRunning(`task:${t.id}`)); i++) await new Promise(r => setTimeout(r, 100))
     }
   })
 })

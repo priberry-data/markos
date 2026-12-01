@@ -19,8 +19,12 @@ export const TOKEN_FILE = path.join(/*turbopackIgnore: true*/ supportDir(), 'loc
 export const TOKEN_HEADER = 'x-markos-token'
 export const NONCE_HEADER = 'x-markos-nonce'
 export const NONCE_COOKIE = 'markos_nonce'
-/** The only paths the local token opens. Everything else needs a click in the window. */
-export const TOKEN_PATHS = ['/api/night']
+/**
+ * The only paths the local token opens: starting the night shift, and turning the post check's
+ * server into a normal one when you open MarkOS (scripts/adopt.mjs). Everything else needs a
+ * click in the window.
+ */
+export const TOKEN_PATHS = ['/api/night', '/api/opened']
 
 const LOCAL_NAMES = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])

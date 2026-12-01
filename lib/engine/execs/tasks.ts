@@ -3,7 +3,7 @@ import { InvalidOutputError, canReadFiles, currentFallback, effectiveModel, gene
 import { LocalOnlyRefused, onThisComputer } from '@/lib/company/local'
 import { madeOnLine } from '@/lib/company/fallback'
 import { ProviderError, type Source } from '@/lib/llm/types'
-import { startJob } from '@/lib/utils/jobs'
+import { Preempted, wake } from '@/lib/company/wakes'
 import { describeFailure } from '../orchestrator'
 import { findPlaceholder, verifySources } from '../sources'
 import { recordSources } from '../store'
@@ -17,11 +17,13 @@ import { EXECS, systemFor } from './roster'
 import { readPathsSafe } from '@/lib/company/read-paths'
 import { CapReached, spendScope, withItem, withSpend } from '@/lib/company/call'
 import { tierAttempts, tierOf } from '@/lib/company/tiers'
-import { nowIso, nowMs } from '@/lib/utils/clock'
-import { OPEN_STATUSES, SupersededError, WIP_LIMIT, canDelegate, closeSeatRun, finishItem, openLoad, reviewItem, setStatus, startItem } from '@/lib/company/work'
+import { now, nowIso, nowMs } from '@/lib/utils/clock'
+import { hhmm } from '@/lib/company/faults'
+import { LEASE, LeaseLost, OPEN_STATUSES, SupersededError, WIP_LIMIT, canDelegate, closeSeatRun, finishItem, heartbeat, openLoad, reviewItem, setStatus, startItem, type ItemStatus, type WaitReason } from '@/lib/company/work'
 import { recordGap } from '@/lib/company/gaps'
 import type { TaintKind } from '@/lib/company/marks'
 import { recordNote } from '@/lib/company/events'
+import { TRIPPED_TEXT, listSeats, seatFor } from '@/lib/company/seats'
 
 export { WIP_LIMIT, openLoad }
 
@@ -48,14 +50,29 @@ export interface TaskRow {
   web?: boolean
 }
 
-export async function createTasks(rows: Array<{
+export type NewTask = {
   exec: ExecKey; productId: string | null; task: string; why?: string | null
   priority?: 'high' | 'normal' | 'low'; due?: string | null; origin?: string
   directiveId?: string | null; nightId?: string | null; tainted?: boolean; taintKind?: TaintKind | null
   parentId?: string | null; rootId?: string | null; checks?: string[]; tier?: 'quick' | 'standard' | 'deep' | null; web?: boolean
-}>): Promise<string[]> {
+  /**
+   * Exactly once (Slice 4b-1, D27): a key that names where this task came from (the task or ask
+   * that made it, the kind, its place). A second insert with the same key adds nothing, so a
+   * replay after a crash can't make the same work twice.
+   */
+  sourceKey?: string | null
+}
+
+/** Saves new tasks; returns the ids of the ones written (a keyed task that already exists isn't). */
+export async function createTasks(rows: NewTask[]): Promise<string[]> {
+  return (await createTasksAligned(rows)).filter((x): x is string => !!x)
+}
+
+/** createTasks, with each input row's new id in its place, or null when its key already existed. */
+export async function createTasksAligned(rows: NewTask[]): Promise<Array<string | null>> {
   if (rows.length === 0) return []
-  const { data, error } = await db().from('tasks').insert(rows.map(r => ({
+  const keyed = rows.some(r => r.sourceKey)
+  const values = rows.map(r => ({
     exec: r.exec,
     product_id: r.productId,
     task: r.task,
@@ -74,9 +91,22 @@ export async function createTasks(rows: Array<{
     checks: (r.checks ?? []).slice(0, 5),
     tier: r.tier ?? null,
     web: r.web ?? false,
-  }))).select('id')
+    source_key: r.sourceKey ?? null,
+  }))
+  const { data, error } = keyed
+    ? await db().from('tasks').upsert(values, { onConflict: 'source_key', ignoreDuplicates: true }).select('id, source_key')
+    : await db().from('tasks').insert(values).select('id, source_key')
   if (error) throw new Error(`Could not save tasks: ${error.message}`)
-  return (data ?? []).map(r => r.id as string)
+  const made = (data ?? []) as Array<{ id: string; source_key: string | null }>
+  if (!keyed) return made.map(r => r.id)
+  const byKey = new Map(made.filter(r => r.source_key).map(r => [r.source_key!, r.id]))
+  let unkeyed = made.filter(r => !r.source_key)
+  return rows.map(r => {
+    if (r.sourceKey) return byKey.get(r.sourceKey) ?? null
+    const [first, ...rest] = unkeyed
+    unkeyed = rest
+    return first?.id ?? null
+  })
 }
 
 function markedRow(r: { tainted?: boolean; origin?: string; directiveId?: string | null }): boolean {
@@ -111,7 +141,7 @@ export interface HandoffParent { id: string; root_id?: string | null; tainted?: 
  */
 export async function queueHandoffs(
   handoffs: Array<{ to: ExecKey; task: string; why: string }>,
-  from: { from: ExecKey; productId: string | null; nightId: string | null; parent?: HandoffParent | null },
+  from: { from: ExecKey; productId: string | null; nightId: string | null; parent?: HandoffParent | null; keyBase?: string },
 ): Promise<{ ids: string[]; refused: RefusedHandoff[] }> {
   if (handoffs.length === 0) return { ids: [], refused: [] }
   const refused: RefusedHandoff[] = []
@@ -126,11 +156,14 @@ export async function queueHandoffs(
   const key = (exec: string, product: string | null, task: string) => `${exec}|${product ?? ''}|${task.trim().toLowerCase()}`
   const existing = new Set((open ?? []).map(t => key(t.exec as string, t.product_id as string | null, t.task as string)))
   const load = await openLoad()
+  const tripped = new Set((await listSeats()).filter(s => s.tripped_at).map(s => s.key))
   const fresh: typeof handoffs = []
   for (const h of handoffs) {
     if (h.to === from.from) continue
     // A retired seat (Myra's calendar seat, 3b-4) takes no new work.
     if (RETIRED_SEAT_KEYS.includes(h.to)) { refused.push({ to: h.to, task: h.task, reason: 'that seat was retired' }); continue }
+    // A seat the seat breaker turned off (4b-4) takes no new work until you turn it back on.
+    if (tripped.has(h.to)) { refused.push({ to: h.to, task: h.task, reason: 'that seat is off after 3 failed nights' }); continue }
     if (existing.has(key(h.to, from.productId, h.task))) { refused.push({ to: h.to, task: h.task, reason: 'already open' }); continue }
     // A teammate already at the limit doesn't get more; finish before starting.
     const n = load.get(h.to) ?? 0
@@ -139,16 +172,18 @@ export async function queueHandoffs(
     load.set(h.to, n + 1)
     fresh.push(h)
   }
-  const ids = await createTasks(fresh.map(h => ({
+  const aligned = await createTasksAligned(fresh.map((h, i) => ({
     exec: h.to, productId: from.productId, task: h.task, why: h.why, origin: from.from, nightId: from.nightId,
     parentId: parent?.id ?? null, rootId: parent ? parent.root_id ?? parent.id : null,
     tainted: parent?.tainted ?? false, taintKind: parent?.taint_kind ?? null, web: parent?.web ?? false,
+    sourceKey: from.keyBase ? `${from.keyBase}:handoff:${i}` : null,
   })))
-  await Promise.all(fresh.map((h, i) => recordNote({
-    seat: from.from, about: 'handoff', seats: [h.to], text: `${h.task} — ${h.why}`, taskId: ids[i], nightId: from.nightId,
-  })))
+  // A keyed hand-off that already existed (a replay) is neither made nor noted again.
+  await Promise.all(fresh.map((h, i) => aligned[i] ? recordNote({
+    seat: from.from, about: 'handoff', seats: [h.to], text: `${h.task} — ${h.why}`, taskId: aligned[i], nightId: from.nightId,
+  }) : null))
   await noteRefused(refused, from, parent)
-  return { ids, refused }
+  return { ids: aligned.filter((x): x is string => !!x), refused }
 }
 
 /** Each refused hand-off is a note on the event log; text from marked work is stored as a placeholder. */
@@ -182,51 +217,83 @@ export async function queueOwnMoves(
   const { data: open } = await db().from('tasks').select('task, product_id').eq('exec', exec).in('status', [...OPEN_STATUSES])
   const have = new Set((open ?? []).map(t => `${t.product_id ?? ''}|${String(t.task).trim().toLowerCase()}`))
   const fresh = doing.filter(m => !have.has(`${ctx.productId ?? ''}|${m.task!.trim().toLowerCase()}`))
-  const ids = await createTasks(fresh.map(m => ({
+  // Keyed by the night, seat, product and place (4b-1): a report re-run after a crash adds nothing twice.
+  const aligned = await createTasksAligned(fresh.map((m, i) => ({
     exec, productId: ctx.productId, task: m.task!, why: m.why_now, origin: exec, nightId: ctx.nightId,
+    sourceKey: ctx.nightId ? `move:${ctx.nightId}:${exec}:${ctx.productId ?? 'portfolio'}:${i}` : null,
   })))
-  await Promise.all(fresh.map((m, i) => recordNote({
-    seat: exec, about: 'move', text: `Taking this on: ${m.task} (why now: ${m.why_now})`, taskId: ids[i], nightId: ctx.nightId,
-  })))
-  return ids
+  await Promise.all(fresh.map((m, i) => aligned[i] ? recordNote({
+    seat: exec, about: 'move', text: `Taking this on: ${m.task} (why now: ${m.why_now})`, taskId: aligned[i], nightId: ctx.nightId,
+  }) : null))
+  return aligned.filter((x): x is string => !!x)
 }
 
-/** Start a task in the background now (the app is open). */
+/** Start a task in the background now (the app is open), through the scheduler (Slice 4b-2). */
 export function dispatchTask(id: string) {
-  startJob(`task:${id}`, signal => executeTask(id, signal))
+  wake('task', id)
 }
 
-/** budgetUsd: this task's own spend cap (the night gives every task one; see night.ts). */
-export async function executeTask(id: string, signal?: AbortSignal, opts: { budgetUsd?: number } = {}): Promise<void> {
-  // queued -> running, with a seat run opened for it (lib/company/work.ts). Null: not queued any more.
+/** Why the run's signal stopped it, when it did: the abort's reason (a typed error), else null. */
+function abortReason(signal: AbortSignal | undefined): unknown {
+  return signal?.aborted ? signal.reason : null
+}
+
+/**
+ * budgetUsd: this task's own spend cap (the night gives every task one; see night.ts).
+ *
+ * Leases (Slice 4b-1): the claim carries a lease token, renewed every minute on a timer that runs
+ * whatever the AI call is doing. A heartbeat that finds the claim gone aborts the run (LeaseLost):
+ * nothing it made is kept, and it writes nothing more, because every write after the claim is
+ * fenced by the token.
+ */
+/**
+ * Runs one task. Returns where it ended when it ended by itself (done, cannot_do or failed), or
+ * null when it didn't run or someone else moved it; a run that stopped with an error throws it.
+ * The night turns `failed` (nothing usable came back) into a seat fault in its log (4b-4).
+ */
+export async function executeTask(id: string, signal?: AbortSignal, opts: { budgetUsd?: number } = {}): Promise<ItemStatus | null> {
+  // queued -> running, with a lease and a seat run opened for it (lib/company/work.ts). Null: not startable any more.
   const started = await startItem(id)
-  if (!started) return
+  if (!started) return null
   const task = started.task as unknown as TaskRow & { exec: ExecKey }
-  const { runId } = started
+  const { runId, token } = started
+
+  // The run's own signal: the caller's (Stop, Pause, cancel, a pre-empt) or a lost lease.
+  const own = new AbortController()
+  const follow = () => own.abort(signal?.reason)
+  if (signal?.aborted) follow()
+  else signal?.addEventListener('abort', follow, { once: true })
+  const beat = setInterval(() => {
+    heartbeat(id, token).then(held => { if (!held && !own.signal.aborted) own.abort(new LeaseLost()) }, () => undefined)
+  }, LEASE.heartbeatMs)
+  beat.unref?.()
+  const runSignal = own.signal
 
   try {
     // Every call in here, nested ones included, carries the seat run's id (the item scope). No
     // budget goes on the context: the task's dollar cap stays in its spend scope.
     // The review step: running -> in_review. A task cancelled or moved meanwhile stops here, before
     // anything it made (drafts, pipeline rows, hand-offs) is kept.
-    const review = async () => { if (!(await reviewItem(id))) throw new SupersededError() }
-    const run = () => withItem({ taskId: id, seat: task.exec, runId }, () => doTask(task, signal, { review }))
+    const review = async () => { if (!(await reviewItem(id, token))) throw new SupersededError() }
+    // Just before anything is kept: the claim must still be ours (a lost lease keeps nothing).
+    const stillOurs = async () => { if (runSignal.aborted || !(await heartbeat(id, token))) throw new SupersededError() }
+    const run = () => withItem({ taskId: id, seat: task.exec, runId }, () => doTask(task, runSignal, { review, stillOurs }))
     // Effort tiers (Slice 4a-7): the part's own cap on AI calls, from the tier the router wrote,
     // lower on a model on this computer. The night's caps still hold around it.
     const maxAttempts = tierAttempts(tierOf(task), onThisComputer(effectiveModel(task.exec, {})))
     const out = await withSpend(spendScope({ scope: 'run', capUsd: opts.budgetUsd, maxAttempts }), run)
     const final = await finishItem(id, runId, {
       result: out.result, sources: out.sources, cannotDo: out.result.cannot_do ?? null, outcome: out.outcome, web: out.web,
-    })
+    }, token)
     if (final === 'cannot_do') {
       const c = out.result.cannot_do!
       if (c.reason === 'write_code' || c.reason === 'needs_access') {
         await recordGap({ directiveId: await directiveOf(task), taskId: id, capability: c.reason === 'write_code' ? 'write_code' : 'other_access', why: c.detail, tainted: !!task.tainted })
       }
       await recordNote({ seat: task.exec, about: 'failed', taskId: id, tainted: !!task.tainted, text: `Couldn’t do “${task.task}”: ${c.detail}` })
-      return
+      return final
     }
-    if (final !== 'done') return
+    if (final !== 'done') return final
     await recordNote({
       seat: task.exec, about: 'done', taskId: id, tainted: !!task.tainted,
       seats: task.origin && task.origin !== 'founder' && task.origin !== task.exec && EXECS[task.origin as ExecKey] ? [task.origin] : [],
@@ -240,17 +307,36 @@ export async function executeTask(id: string, signal?: AbortSignal, opts: { budg
       await recordQuestion(task.directive_id, question, task.exec)
         .catch(e => console.error('[markos] could not record the open question:', (e as Error).message))
     }
+    return final
   } catch (err) {
-    if (err instanceof SupersededError) {
+    const why = abortReason(runSignal)
+    if (why instanceof LeaseLost || err instanceof LeaseLost) {
+      // Another run holds the claim now: only this run is closed.
+      await closeSeatRun(runId, 'cancelled', (why instanceof LeaseLost ? why : err as Error).message)
+      return null
+    }
+    // Moved aside for your ask (Stop it, Slice 4b-2): back in the queue, never cancelled or failed,
+    // and never counted against the seat or the AI. Checked before SupersededError: the review and
+    // keep checks throw that once the run's signal is aborted, and a pre-empt must still give the
+    // task back (never leave it in review holding its lease).
+    if (why instanceof Preempted) {
+      await setStatus(id, ['running', 'in_review'], 'queued', { by: 'requeue', token, patch: { error_message: null, started_at: null, finished_at: null } })
+      await closeSeatRun(runId, 'cancelled', why.message)
+      return null
+    }
+    if (err instanceof SupersededError && !runSignal.aborted) {
       // Whoever cancelled or moved it owns the row now: only the run is closed.
       await closeSeatRun(runId, 'cancelled', err.message)
-      return
+      return null
     }
+    // Stopped (Stop, Pause, your cancel) while a check ran: handled as the stop it is, below, so
+    // the task is cancelled (fenced by the token) and never left in review.
+    if (err instanceof SupersededError && why instanceof Error) err = why
     const message = describeFailure(err).message
-    // Stopped by the plan's usage limit, or by the night's cap: back in the queue, to run after
+    // Stopped by the plan's usage limit, or by the night's cap: waiting (4b-1, D30), to run after
     // the reset or on the next night. Neither is the task's fault.
     // In the night's fallback (Slice 4a-4), work that needs the web or your files waits for the plan.
-    // A paid key refused by a $0 billed cap: your own ask waits in the queue; work the team or a
+    // A paid key refused by a $0 billed cap: your own ask waits; work the team or a
     // repeat made is cancelled with the reason, so it can't pile up night after night (round 3).
     const refused = zeroBilled(err)
     // Work handed on from your own ask waits with it (round 4): the origin that counts is the root's.
@@ -262,30 +348,49 @@ export async function executeTask(id: string, signal?: AbortSignal, opts: { budg
     }
     const paused = waitsInQueue(err, origin)
     const live = ['running', 'in_review'] as const
-    if (signal?.aborted) {
-      await setStatus(id, live, 'cancelled', { by: 'cancel', patch: { error_message: message, finished_at: nowIso() } })
-    } else if (paused && await setStatus(id, 'running', 'queued', { by: 'requeue', patch: { error_message: message, started_at: null, finished_at: null } })) {
-      // back in the queue
+    // Every write here is fenced by the token: a run that lost its claim changes nothing.
+    let cancelled = false
+    if (runSignal.aborted) {
+      cancelled = await setStatus(id, live, 'cancelled', { by: 'cancel', token, patch: { error_message: message, finished_at: nowIso() } })
+    } else if (paused && await setStatus(id, 'running', 'waiting', { by: 'requeue', token, patch: { ...waitFor(err), started_at: null, finished_at: null } })) {
+      // waiting, with its reason and when it may run again
     } else if (refused) {
-      await setStatus(id, live, 'cancelled', { by: 'cancel', patch: { error_message: message, finished_at: nowIso() } })
-      // A repeat's leftover cancelled at $0 gives back its claim (round 5).
-      if (task.origin === 'routine' && task.directive_id) {
+      cancelled = await setStatus(id, live, 'cancelled', { by: 'cancel', token, patch: { error_message: message, finished_at: nowIso() } })
+      // A repeat's leftover cancelled at $0 gives back its claim (round 5), only when this cancel won.
+      if (cancelled && task.origin === 'routine' && task.directive_id) {
         const { releaseRunOf } = await import('@/lib/company/routines')
         await releaseRunOf(task.directive_id)
       }
     } else {
-      await setStatus(id, live, 'failed', { by: 'item', patch: { error_message: message, finished_at: nowIso() } })
+      await setStatus(id, live, 'failed', { by: 'item', token, patch: { error_message: message, finished_at: nowIso() } })
     }
-    await closeSeatRun(runId, signal?.aborted || refused ? 'cancelled' : 'failed', message)
-    if (!paused && !refused && !signal?.aborted) {
+    void cancelled
+    await closeSeatRun(runId, runSignal.aborted || refused ? 'cancelled' : 'failed', message)
+    if (!paused && !refused && !runSignal.aborted) {
       await recordNote({ seat: task.exec, about: 'failed', taskId: id, tainted: !!task.tainted, text: `Couldn’t finish “${task.task}”: ${message}` })
     }
     // Let the night shift see a usage-limit stop and pause, rather than burn through the queue.
     throw err
   } finally {
+    clearInterval(beat)
+    signal?.removeEventListener('abort', follow)
     // The ask this belongs to gets its outcome once every part of it has finished.
     await settleAsk(task).catch(e => console.error('[markos] could not write the ask outcome:', (e as Error).message))
   }
+}
+
+/** The wait's reason, when it may run again, and its plain line (shown as the task's reason). */
+export function waitFor(err: unknown, at: Date = now()): { wait_reason: WaitReason; resume_after: string | null; error_message: string } {
+  if (err instanceof ProviderError && err.kind === 'usage_limit') {
+    const reset = err.resetAt && err.resetAt.getTime() > at.getTime() ? err.resetAt : null
+    return {
+      wait_reason: 'plan_reset', resume_after: reset ? reset.toISOString() : null,
+      error_message: reset ? `Waiting for your plan to reset at ${hhmm(reset)}` : 'Waiting for your plan to reset: it runs in the next night shift',
+    }
+  }
+  if (err instanceof LocalOnlyRefused) return { wait_reason: 'needs_plan', resume_after: null, error_message: 'Needs the web or your files: waits for your plan, in the next night shift' }
+  if (zeroBilled(err)) return { wait_reason: 'budget', resume_after: null, error_message: 'Waits for a paid key: billed AI is at $0' }
+  return { wait_reason: 'night_cap', resume_after: null, error_message: 'Waiting for the next night shift: tonight’s cap was reached' }
 }
 
 /** A paid key refused by a $0 billed cap: the only call-scope dollar refusal (lib/company/call.ts). */
@@ -327,12 +432,14 @@ interface DoneWork { result: TaskResult; sources: Source[]; web?: boolean; outco
 /** Said on a marked Data task, which runs without the product's database. */
 export const TAINTED_DATA_NOTE = 'This came from pasted or customer text, so it ran without your database. Rewrite it in your words to run the queries.'
 
-async function doTask(task: TaskRow, signal: AbortSignal | undefined, hooks: { review: () => Promise<void> }): Promise<DoneWork> {
-  // A retired seat (Myra's calendar seat, 3b-4) can't do work: no AI call, Couldn't do it.
-  if (RETIRED_SEAT_KEYS.includes(task.exec) || !EXECS[task.exec]) {
+async function doTask(task: TaskRow, signal: AbortSignal | undefined, hooks: { review: () => Promise<void>; stillOurs?: () => Promise<void> }): Promise<DoneWork> {
+  // A retired seat (Myra's calendar seat, 3b-4), or one the seat breaker turned off (4b-4), can't
+  // do work: no AI call, Couldn't do it.
+  const tripped = !RETIRED_SEAT_KEYS.includes(task.exec) && !!EXECS[task.exec] && !!(await seatFor(task.exec))?.tripped_at
+  if (RETIRED_SEAT_KEYS.includes(task.exec) || !EXECS[task.exec] || tripped) {
     await hooks.review()
     return {
-      result: { summary: '', deliverable: '', findings: [], content_drafts: [], pipeline_adds: [], numbers_needed: [], handoffs: [], open_questions: [], cannot_do: { reason: 'other', detail: RETIRED_SEAT_TEXT } },
+      result: { summary: '', deliverable: '', findings: [], content_drafts: [], pipeline_adds: [], numbers_needed: [], handoffs: [], open_questions: [], cannot_do: { reason: 'other', detail: tripped ? TRIPPED_TEXT : RETIRED_SEAT_TEXT } },
       sources: [],
     }
   }
@@ -488,6 +595,7 @@ content_drafts only if the task asks for posts or emails; pipeline_adds only for
   // Work built from outside text hands nothing on, and says so: what it asked to pass on is
   // written to its outcome as refused (queueHandoffs gives the reason for a marked parent).
   const asked = tainted ? verified.handoffs.slice(0, 3) : []
+  await hooks.stillOurs?.()
   const refused = await persist(task, result, sources, searched !== null, asked)
   const fallback = currentFallback()
   const outcome = [tainted && task.exec === 'data' ? TAINTED_DATA_NOTE : null, refusedText(refused), small ? SIMPLE_ANSWERS : null, fallback ? madeOnLine(fallback) : null].filter(Boolean).join('\n') || null
@@ -495,12 +603,27 @@ content_drafts only if the task asks for posts or emails; pipeline_adds only for
   return { result, sources, web: searched !== null, outcome, questions: tainted ? [] : verified.open_questions }
 }
 
+/**
+ * What a task keeps (drafts, pipeline rows, hand-offs), each row keyed by the task, its seat, the
+ * kind and its place (Slice 4b-1, D27). A run that comes after a crash (MarkOS stopped between
+ * keeping these and finishing the task) adds nothing of a kind the task already kept, so the task
+ * finishes once. The key names the seat too: work moved to another seat keeps its own.
+ */
+export const keepKey = (task: Pick<TaskRow, 'id' | 'exec'>) => `task:${task.id}:${task.exec}`
+
+async function alreadyKept(table: 'content_items' | 'pipeline' | 'tasks', prefix: string): Promise<boolean> {
+  const { count } = await db().from(table).select('id', { count: 'exact', head: true }).like('source_key', `${prefix}%`)
+  return (count ?? 0) > 0
+}
+
 async function persist(task: TaskRow, result: TaskResult, sources: Source[], web: boolean, markedAsks: TaskResult['handoffs'] = []): Promise<RefusedHandoff[]> {
   const supabase = db()
+  const base = keepKey(task)
   if (task.product_id) {
     await recordSources(task.product_id, task.exec, null, sources)
-    if (result.content_drafts.length) {
-      const { error } = await supabase.from('content_items').insert(result.content_drafts.map(d => ({
+    if (result.content_drafts.length && !(await alreadyKept('content_items', `${base}:draft:`))) {
+      const { error } = await supabase.from('content_items').upsert(result.content_drafts.map((d, i) => ({
+        source_key: `${base}:draft:${i}`,
         product_id: task.product_id,
         platform: d.platform,
         content_type: 'post',
@@ -508,11 +631,12 @@ async function persist(task: TaskRow, result: TaskResult, sources: Source[], web
         body: d.body,
         goal: `For: ${task.task}`.slice(0, 300),
         status: 'draft',
-      })))
+      })), { onConflict: 'source_key', ignoreDuplicates: true })
       if (error) throw new Error(`Could not save drafts: ${error.message}`)
     }
-    if (result.pipeline_adds.length) {
-      const { error } = await supabase.from('pipeline').upsert(result.pipeline_adds.map(p => ({
+    if (result.pipeline_adds.length && !(await alreadyKept('pipeline', `${base}:pipeline:`))) {
+      const { error } = await supabase.from('pipeline').upsert(result.pipeline_adds.map((p, i) => ({
+        source_key: `${base}:pipeline:${i}`,
         product_id: task.product_id,
         kind: p.kind,
         name: p.name,
@@ -527,8 +651,10 @@ async function persist(task: TaskRow, result: TaskResult, sources: Source[], web
       if (error) throw new Error(`Could not save the pipeline: ${error.message}`)
     }
   }
-  const { ids, refused } = await queueHandoffs(task.tainted ? markedAsks : result.handoffs, {
-    from: task.exec, productId: task.product_id, nightId: task.night_id,
+  const asks = task.tainted ? markedAsks : result.handoffs
+  const replay = asks.length > 0 && await alreadyKept('tasks', `${base}:handoff:`)
+  const { ids, refused } = replay ? { ids: [] as string[], refused: [] as RefusedHandoff[] } : await queueHandoffs(asks, {
+    from: task.exec, productId: task.product_id, nightId: task.night_id, keyBase: base,
     parent: { id: task.id, root_id: task.root_id ?? null, tainted: !!task.tainted, taint_kind: task.taint_kind ?? null, web: web || !!task.web },
   })
   // A hand-off from daytime work starts now, so the ask it belongs to can finish today. One

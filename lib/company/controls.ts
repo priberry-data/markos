@@ -10,6 +10,7 @@
 import { db } from '@/lib/db'
 import { now as clockNow } from '@/lib/utils/clock'
 import { cancelAllJobs, PausedError, setPausedFlag, stopAllCalls } from '@/lib/utils/jobs'
+import { drainWaiting } from './wakes'
 
 export { PausedError }
 
@@ -138,14 +139,38 @@ export async function pause(): Promise<Controls> {
   if (c.paused_at) return c
   const out = await writeControls({ paused_at: clockNow().toISOString() })
   const stopped = cancelAllJobs('Paused by you')
+  // Work waiting for its place (Slice 4b-2) is dropped from the queue; it stays queued in the database.
+  drainWaiting('Paused by you')
   // AI calls made inside a request (not a job) stop too: Pause stops every model call.
   const calls = stopAllCalls()
   if (stopped.length || calls) console.warn(`[markos] Pause stopped ${stopped.length} running job(s) and ${calls} AI call(s)`)
+  await refreshNextPost()
   return out
 }
 
+/** Resume: daytime work left queued by the Pause starts again, and the post check learns sends may go. */
 export async function resume(): Promise<Controls> {
-  return writeControls({ paused_at: null })
+  const c = await writeControls({ paused_at: null })
+  try {
+    const { wakeQueuedDaytime } = await import('./leases')
+    await wakeQueuedDaytime()
+  } catch (err) {
+    console.error('[markos] could not restart queued work after Resume:', (err as Error).message)
+  }
+  await refreshNextPost()
+  return c
+}
+
+/**
+ * next-post.json (Slice 4b-3) says whether sends are held. Rewritten whenever Pause, Away or
+ * Release change that, so the hourly post check never keeps reading "held" after you're back.
+ * Never throws.
+ */
+async function refreshNextPost(): Promise<void> {
+  try {
+    const { writeNextPost } = await import('@/lib/social/next-post')
+    await writeNextPost()
+  } catch { /* writeNextPost logs its own trouble */ }
 }
 
 /** Away until a date: every send waits, and the nights shrink, until then. */
@@ -157,12 +182,15 @@ export async function setAway(until: Date | string): Promise<Controls> {
   // Hold what is approved now, so it stays held even after Away ends.
   const { error } = await db().rpc('apply_away_hold', { p_now: clockNow().toISOString() })
   if (error) throw new Error(`Could not hold sends for Away: ${error.message}`)
+  await refreshNextPost()
   return c
 }
 
 /** Back early, or a visit after an automatic Away. Held sends stay held until Release. */
 export async function endAway(): Promise<Controls> {
-  return writeControls({ away_until: null, away_auto_since: null })
+  const c = await writeControls({ away_until: null, away_auto_since: null })
+  await refreshNextPost()
+  return c
 }
 
 /**
@@ -174,6 +202,7 @@ export async function release(): Promise<number> {
     .eq('status', 'approved').in('held_reason', ['away', 'restored']).select('id')
   if (error) throw new Error(`Could not release held sends: ${error.message}`)
   await db().from('notifications').update({ read: true }).eq('type', 'held_sends').eq('read', false)
+  await refreshNextPost()
   return data?.length ?? 0
 }
 
@@ -184,6 +213,14 @@ export async function release(): Promise<number> {
 export async function recordFounderVisit(path: string | null, now: Date = clockNow()): Promise<{ hold: string | null; held: number }> {
   const { data, error } = await db().rpc('record_founder_visit', { p_now: now.toISOString(), p_path: path })
   if (error) throw new Error(`Could not record your visit: ${error.message}`)
+  // A visit ends an automatic Away: if next-post.json still says held, the post check learns it
+  // may post again (held sends still wait for Release).
+  if (!(data as { hold: string | null } | null)?.hold) {
+    try {
+      const { refreshIfHeld } = await import('@/lib/social/next-post')
+      await refreshIfHeld()
+    } catch { /* never fails the visit */ }
+  }
   return data as { hold: string | null; held: number }
 }
 

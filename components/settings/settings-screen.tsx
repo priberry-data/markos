@@ -5,6 +5,7 @@ import { NightControls } from '@/components/execs/brief-client'
 import { hrefFor } from '@/lib/ui/route-map'
 import { SCHEDULE_COMMAND, SETTINGS_SECTIONS, type SettingsSection } from '@/lib/ui/settings'
 import type { SettingsView } from '@/lib/ui/settings-view'
+import { minutesPerDayLine } from '@/lib/ui/attention'
 import type { ControlsView } from '@/lib/company/controls'
 import { Appearance } from './appearance'
 import { Connections } from './connections'
@@ -127,6 +128,9 @@ export function SettingsScreen({ view, tz }: { view: SettingsView; tz: string })
         </ul>
         <p className="text-mk-text">{holdWords(view.hold, tz)}</p>
         <CompanyControls initial={view.hold} />
+        {minutesPerDayLine(view.attention?.perDay) && (
+          <p className={cls.note}>{minutesPerDayLine(view.attention?.perDay)}, counted only while MarkOS is open and in use. It stays on this computer.</p>
+        )}
       </Section>
 
       <Section id="backups">

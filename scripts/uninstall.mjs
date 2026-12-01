@@ -29,7 +29,7 @@
 // for you to delete yourself.
 import fs from 'node:fs'
 import path from 'node:path'
-import { nightSchedule } from './night-schedule.mjs'
+import { nightSchedule, postSchedule } from './night-schedule.mjs'
 
 export const DELETE_PHRASE = 'delete my MarkOS data'
 export const FLAGS = ['--delete-data', '--dry-run', '--yes']
@@ -161,65 +161,79 @@ export async function uninstall(c) {
     jobs.push({ what, o })
     steps.push({ what: o.who === 'gone' ? `${what}, which ran ${o.path} (no longer there)` : what, remove })
   }
-  if (c.env.MARKOS_NO_SCHEDULE) left.push('the night-shift schedule: not checked (MARKOS_NO_SCHEDULE)')
-  else if (IS_MAC) {
-    const plist = path.join(c.launchAgents, `${s.launchdLabel}.plist`)
-    const print = c.run('launchctl', ['print', `gui/${c.uid}/${s.launchdLabel}`])
-    const loaded = print.status === 0
-    if (loaded || exists(plist)) {
+  // Both scheduled entries (Slice 4b-3): the night shift and the hourly post check.
+  const entries = [
+    { name: 'night shift', s,
       // The plist names the code folder's night-shift.sh (install-night-shift.sh); launchd's own
       // description does too, one argument per line.
-      const named = /<string>([^<]*[\\/]scripts[\\/]night-shift\.sh)<\/string>/.exec(read(plist))?.[1]
-        ?? /^\s*(\/.*\/scripts\/night-shift\.sh)\s*$/m.exec(print.stdout ?? '')?.[1]
-      addJob(`night shift (launchd ${s.launchdLabel}, ${plist})`, owner(named && unxml(named), path.join(c.repo, 'scripts', 'night-shift.sh')), () => {
-        if (loaded) c.run('launchctl', ['bootout', `gui/${c.uid}/${s.launchdLabel}`])
-        fs.rmSync(plist, { force: true })
-        return !exists(plist) && c.run('launchctl', ['print', `gui/${c.uid}/${s.launchdLabel}`]).status !== 0
-      })
-    }
-  } else if (IS_WIN) {
-    if (c.run('schtasks', ['/Query', '/TN', s.task]).status === 0) {
-      const xml = unxml(c.run('schtasks', ['/Query', '/TN', s.task, '/XML']).stdout ?? '')
-      // The task's Arguments start with "<code folder>\scripts\markos.mjs" (night-schedule.mjs).
-      const named = /"([^"<>\r\n]*?markos\.mjs)"/i.exec(xml)?.[1]
-      addJob(`night shift (Task Scheduler "${s.task}")`, owner(named, c.self),
-        () => c.run('schtasks', ['/Delete', '/TN', s.task, '/F']).status === 0)
-    }
-  } else {
-    // Linux: the install used a systemd user timer or cron; look for both (the marker can be stale).
-    const service = path.join(c.unitDir, `${s.unit}.service`)
-    const units = [service, path.join(c.unitDir, `${s.unit}.timer`)].filter(exists)
-    if (units.length) {
-      // A timer without its service runs nothing: a leftover.
-      const o = exists(service) ? owner(/^ExecStart="[^"]*" "([^"]+)"/m.exec(read(service))?.[1], c.self) : { who: 'ours' }
-      const what = `night shift (systemd user timer ${s.unit}.timer, ${units.join(', ')})`
-      addJob(what, o, () => {
-        const off = c.run('systemctl', ['--user', 'disable', '--now', `${s.unit}.timer`])
-        for (const f of units) fs.rmSync(f, { force: true })
-        const reload = c.run('systemctl', ['--user', 'daemon-reload'])
-        const active = c.run('systemctl', ['--user', 'is-active', '--quiet', `${s.unit}.timer`])
-        if (units.some(exists)) return false
-        // Without a user session (sudo -u, some SSH or container sessions), systemctl --user
-        // can't reach the user's manager, and the timer stays loaded until it reloads.
-        if (off.status !== 0 || reload.status !== 0 || active.status === 0) {
-          failed.push(`${what}: the files are gone, but systemd may still have the timer loaded (systemctl --user couldn't reach your session). Run: systemctl --user daemon-reload && systemctl --user stop ${s.unit}.timer, or log out and back in.`)
-          return null
-        }
-        return true
-      })
-    }
-    const cron = c.run('crontab', ['-l'])
-    const lines = cron.status === 0 ? (cron.stdout ?? '').split('\n') : []
-    const ours = (l) => l.trimEnd().endsWith(s.cronTag)
-    const line = lines.find(ours)
-    if (line) {
-      addJob(`night shift (cron line tagged "${s.cronTag}")`, owner(/"[^"]*" "([^"]+)" night/.exec(line)?.[1], c.self), () => {
-        // Re-read just before writing, and drop only our line.
-        const now = c.run('crontab', ['-l'])
-        if (now.status !== 0) return false
-        const kept = (now.stdout ?? '').split('\n').filter((l) => l && !ours(l))
-        return c.run('crontab', ['-'], { input: kept.length ? kept.join('\n') + '\n' : '' }).status === 0
-      })
+      macNamed: (plist, printed) => /<string>([^<]*[\\/]scripts[\\/]night-shift\.sh)<\/string>/.exec(plist)?.[1] ?? /^\s*(\/.*\/scripts\/night-shift\.sh)\s*$/m.exec(printed)?.[1],
+      macOwn: path.join(c.repo, 'scripts', 'night-shift.sh'), cronSelf: /"[^"]*" "([^"]+)" night/ },
+    { name: 'hourly post check', s: postSchedule({ node: c.node, self: c.self, log: path.join(c.log, 'post-check.log'), support: c.support, defaultSupport: c.defaultSupport, env: c.env }),
+      // Its plist runs node with the code folder's markos.mjs publish.
+      macNamed: (plist, printed) => /<string>([^<]*[\\/]scripts[\\/]markos\.mjs)<\/string>/.exec(plist)?.[1] ?? /^\s*(\/.*\/scripts\/markos\.mjs)\s*$/m.exec(printed)?.[1],
+      macOwn: c.self, cronSelf: /"[^"]*" "([^"]+)" publish/ },
+  ]
+  if (c.env.MARKOS_NO_SCHEDULE) left.push('the night-shift schedule: not checked (MARKOS_NO_SCHEDULE)')
+  else for (const e of entries) {
+    const s = e.s
+    if (IS_MAC) {
+      const plist = path.join(c.launchAgents, `${s.launchdLabel}.plist`)
+      const print = c.run('launchctl', ['print', `gui/${c.uid}/${s.launchdLabel}`])
+      const loaded = print.status === 0
+      if (loaded || exists(plist)) {
+        // The plist names the code folder's night-shift.sh (install-night-shift.sh); launchd's own
+        // description does too, one argument per line.
+        const named = e.macNamed(read(plist), print.stdout ?? '')
+        addJob(`${e.name} (launchd ${s.launchdLabel}, ${plist})`, owner(named && unxml(named), e.macOwn), () => {
+          if (loaded) c.run('launchctl', ['bootout', `gui/${c.uid}/${s.launchdLabel}`])
+          fs.rmSync(plist, { force: true })
+          return !exists(plist) && c.run('launchctl', ['print', `gui/${c.uid}/${s.launchdLabel}`]).status !== 0
+        })
+      }
+    } else if (IS_WIN) {
+      if (c.run('schtasks', ['/Query', '/TN', s.task]).status === 0) {
+        const xml = unxml(c.run('schtasks', ['/Query', '/TN', s.task, '/XML']).stdout ?? '')
+        // The task's Arguments start with "<code folder>\scripts\markos.mjs" (night-schedule.mjs).
+        const named = /"([^"<>\r\n]*?markos\.mjs)"/i.exec(xml)?.[1]
+        addJob(`${e.name} (Task Scheduler "${s.task}")`, owner(named, c.self),
+          () => c.run('schtasks', ['/Delete', '/TN', s.task, '/F']).status === 0)
+      }
+    } else {
+      // Linux: the install used a systemd user timer or cron; look for both (the marker can be stale).
+      const service = path.join(c.unitDir, `${s.unit}.service`)
+      const units = [service, path.join(c.unitDir, `${s.unit}.timer`)].filter(exists)
+      if (units.length) {
+        // A timer without its service runs nothing: a leftover.
+        const o = exists(service) ? owner(/^ExecStart="[^"]*" "([^"]+)"/m.exec(read(service))?.[1], c.self) : { who: 'ours' }
+        const what = `${e.name} (systemd user timer ${s.unit}.timer, ${units.join(', ')})`
+        addJob(what, o, () => {
+          const off = c.run('systemctl', ['--user', 'disable', '--now', `${s.unit}.timer`])
+          for (const f of units) fs.rmSync(f, { force: true })
+          const reload = c.run('systemctl', ['--user', 'daemon-reload'])
+          const active = c.run('systemctl', ['--user', 'is-active', '--quiet', `${s.unit}.timer`])
+          if (units.some(exists)) return false
+          // Without a user session (sudo -u, some SSH or container sessions), systemctl --user
+          // can't reach the user's manager, and the timer stays loaded until it reloads.
+          if (off.status !== 0 || reload.status !== 0 || active.status === 0) {
+            failed.push(`${what}: the files are gone, but systemd may still have the timer loaded (systemctl --user couldn't reach your session). Run: systemctl --user daemon-reload && systemctl --user stop ${s.unit}.timer, or log out and back in.`)
+            return null
+          }
+          return true
+        })
+      }
+      const cron = c.run('crontab', ['-l'])
+      const lines = cron.status === 0 ? (cron.stdout ?? '').split('\n') : []
+      const ours = (l) => l.trimEnd().endsWith(s.cronTag)
+      const line = lines.find(ours)
+      if (line) {
+        addJob(`${e.name} (cron line tagged "${s.cronTag}")`, owner(e.cronSelf.exec(line)?.[1], c.self), () => {
+          // Re-read just before writing, and drop only our line.
+          const now = c.run('crontab', ['-l'])
+          if (now.status !== 0) return false
+          const kept = (now.stdout ?? '').split('\n').filter((l) => l && !ours(l))
+          return c.run('crontab', ['-'], { input: kept.length ? kept.join('\n') + '\n' : '' }).status === 0
+        })
+      }
     }
   }
   const foreign = jobs.find((j) => j.o.who === 'other' || j.o.who === 'unknown')

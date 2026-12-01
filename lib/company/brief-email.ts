@@ -37,6 +37,7 @@ import { keepEverythingLocal } from './privacy'
 import { hideSecrets, holdsSecret, liveSecrets } from './secret-scan'
 import { markedTexts, sharesMarkedText } from './marked-text'
 import { seatName } from '@/lib/ui/seats'
+import { outboxAfterSend, outboxClaim } from './outbox'
 
 export { LOOKBACK_DAYS, SHARED_CHARS, sharesMarkedText } from './marked-text'
 
@@ -296,7 +297,11 @@ export async function startVerification(address: unknown): Promise<{ ok: true; a
   await writeRow({ address: to, verified_at: null, enabled: false })
 
   const mail = buildConfirmEmail(`${appBase()}${CONFIRM_PATH}#t=${token}`)
+  // The outbox ledger (Slice 4b-3): keyed by this link (its hash), never the address.
+  const sendKey = `email:confirm:${hashToken(token).slice(0, 24)}`
+  await outboxClaim(sendKey, 'email_confirm', null, 'your own address')
   const sent = await sendEmail({ to, subject: mail.subject, html: mail.html, text: mail.text })
+  await outboxAfterSend(sendKey, 'email_confirm', sent)
   if (sent.error) throw new BriefEmailError(`The confirm email didn’t go out: ${hideSecrets(sent.error).slice(0, 300)}`, 502)
   return { ok: true, address: to }
 }
@@ -398,7 +403,8 @@ export async function sendMorningEmail(nightId: string): Promise<SendOutcome> {
     const { data: night, error } = await db().from('nights').select('id, trigger, status, brief, paused_reason, log').eq('id', nightId).maybeSingle()
     if (error) throw new Error(`Could not read the night: ${error.message}`)
     if (!night) return { status: 'off' }
-    if (night.trigger !== 'schedule') return { status: 'manual' }
+    // A night picked up after MarkOS closed (trigger 'resume') is the scheduled night, carried on.
+    if (night.trigger !== 'schedule' && night.trigger !== 'resume') return { status: 'manual' }
 
     const hold = await holdState()
     const skip = keepEverythingLocal() ? 'Off while everything stays on this computer.'
@@ -451,7 +457,10 @@ export async function sendMorningEmail(nightId: string): Promise<SendOutcome> {
       }
     }
     // One recipient, read from the confirmed row; no cc, bcc or reply-to.
+    // The outbox ledger (Slice 4b-3): one row per night's email, inside its own row's claim.
+    await outboxClaim(`brief:${nightId}`, 'email_brief', nightId, 'your own address')
     const sent = await sendEmail({ to: row.address, subject: mail.subject, html: mail.html, text: mail.text })
+    await outboxAfterSend(`brief:${nightId}`, 'email_brief', sent)
     if (sent.error) {
       await unlist(nightId, listed)
       const msg = hideSecrets(sent.error).slice(0, 500)

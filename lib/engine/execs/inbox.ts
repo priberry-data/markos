@@ -1,6 +1,6 @@
 import { db } from '@/lib/db'
 import { NO_SEARCH_DETAIL } from '../agents/research'
-import { openDecisions, type DecisionRow } from '@/lib/company/decisions'
+import { chipDue, openDecisions, rankDecisions, withdrawLabel, type DecisionRow } from '@/lib/company/decisions'
 import { gapFix, gapIdOf, gapOptions, gapsByIds, type GapRow } from '@/lib/company/gaps'
 import { settingsHref } from '@/lib/ui/settings'
 import { askHref, hrefFor, nightHref } from '@/lib/ui/route-map'
@@ -13,7 +13,7 @@ import { nowMs } from '@/lib/utils/clock'
 
 export interface InboxItem {
   key: string
-  kind: 'goals' | 'decision' | 'clarify' | 'question' | 'gap' | 'warning' | 'profile' | 'strategy' | 'posts' | 'outreach' | 'pitches' | 'customer_emails' | 'todo' | 'bug' | 'setup'
+  kind: 'goals' | 'decision' | 'clarify' | 'question' | 'gap' | 'health' | 'warning' | 'profile' | 'strategy' | 'posts' | 'outreach' | 'pitches' | 'customer_emails' | 'todo' | 'bug' | 'setup'
   title: string
   detail: string
   product: { id: string; name: string } | null
@@ -35,6 +35,10 @@ export interface InboxItem {
   fix?: string
   /** One of the (at most) 3 decisions shown at the top; the rest wait under "(n) more waiting". */
   top?: boolean
+  /** A health card (Slice 4b-4): the seat the seat breaker turned off, or null for the model card. */
+  healthSeat?: string | null
+  /** Slice 4b-5: the countdown chip, from day 4 of 7 ("Withdraws Fri 18 Dec"); kept: Keep it was used. */
+  countdown?: { label: string; kept: boolean }
 }
 
 /** Decisions shown at the top of Needs you; the rest wait under "(n) more waiting". */
@@ -46,12 +50,10 @@ export function decisionKey(decisionId: string): string {
 }
 
 /** The order decisions sit in: one-way doors first, then the oldest. */
-export function rankDecisions<T extends Pick<DecisionRow, 'door' | 'created_at'>>(rows: T[]): T[] {
-  return [...rows].sort((a, b) => (a.door === b.door ? Date.parse(a.created_at) - Date.parse(b.created_at) : a.door === 'one_way' ? -1 : 1))
-}
+export { rankDecisions } from '@/lib/company/decisions'
 
 /** The warnings that show in Needs you until you press Got it (they used to sit in the bell). */
-export const WARNING_TYPES = ['post_failed', 'approvals_expired', 'agent_error'] as const
+export const WARNING_TYPES = ['post_failed', 'approvals_expired', 'agent_error', 'send_unsure'] as const
 
 /** Warnings older than this leave Needs you by themselves. At most MAX_WARNINGS show. */
 export const WARNING_DAYS = 14
@@ -95,7 +97,10 @@ export async function inboxItems(): Promise<InboxItem[]> {
     return g && g.state === 'open' ? g : null
   }
   for (const [n, d] of rankDecisions(decisions.filter(d => d.kind !== 'gap' || shownGap(d))).entries()) {
-    const common = { key: decisionKey(d.id), product: null, count: 1, exec: d.seat ?? undefined, decisionId: d.id, tainted: d.tainted, top: n < TOP_DECISIONS }
+    const common = {
+      key: decisionKey(d.id), product: null, count: 1, exec: d.seat ?? undefined, decisionId: d.id, tainted: d.tainted, top: n < TOP_DECISIONS,
+      ...(chipDue(d) && d.withdraw_at ? { countdown: { label: withdrawLabel(d.withdraw_at), kept: !!d.kept_at } } : {}),
+    }
     const ask = d.directive_id ? askHref(d.directive_id) : hrefFor('asks')
     if (d.kind === 'brief') {
       const recommendation = (d.recommendation === null ? '' : d.options[d.recommendation] ?? '').trim()
@@ -113,6 +118,15 @@ export async function inboxItems(): Promise<InboxItem[]> {
         ...common, kind: 'gap', title: d.question, tainted: marked, href: ask, directiveId: d.directive_id ?? undefined,
         detail: marked ? 'Say how you want to handle it in your own words, or say No' : g.why,
         options: opts.map(o => o.label), optionKeys: opts.map(o => o.action), ...(fix ? { fix } : {}),
+      })
+    } else if (d.kind === 'health') {
+      // Slice 4b-4: a seat the seat breaker turned off, or a model whose answers weren't usable.
+      // Its buttons are fixed by code (components/today/actions.tsx HealthActions).
+      const seat = d.key.startsWith('health:seat:') ? d.seat : null
+      items.push({
+        ...common, kind: 'health', title: d.question, healthSeat: seat,
+        detail: seat ? 'It’s off until you turn it back on. Turn it back on runs the Test on its AI first.' : 'No one on the team is blamed or turned off.',
+        href: seat ? settingsHref('advanced') : settingsHref('your-ai'),
       })
     }
   }
@@ -168,6 +182,6 @@ export async function inboxItems(): Promise<InboxItem[]> {
 
   const order: InboxItem['kind'][] = ['goals', 'decision', 'warning', 'strategy', 'todo', 'profile', 'bug', 'setup', 'pitches', 'customer_emails', 'posts', 'outreach']
   // Every decision kind shares one place, so their own ranking (rankDecisions) stands.
-  const rank = (k: InboxItem['kind']) => order.indexOf(k === 'clarify' || k === 'question' || k === 'gap' ? 'decision' : k)
+  const rank = (k: InboxItem['kind']) => order.indexOf(k === 'clarify' || k === 'question' || k === 'gap' || k === 'health' ? 'decision' : k)
   return items.sort((a, b) => rank(a.kind) - rank(b.kind))
 }

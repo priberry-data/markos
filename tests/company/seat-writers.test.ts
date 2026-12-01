@@ -33,4 +33,20 @@ describe('who writes the seats table', () => {
     const clear = files.filter(f => f.path !== 'lib/company/seats.ts' && f.src.includes('clearSeatModels(')).map(f => f.path)
     expect(clear).toEqual(['app/api/settings/ai/route.ts'])
   })
+
+  it('the seat breaker (4b-4): tripSeat only from lib/company/breaker.ts, clearTrip only from the settings route, and tripSeat never writes status', () => {
+    const callers = (fn: string) => files.filter(f => f.path !== 'lib/company/seats.ts' && f.src.includes(fn)).map(f => f.path)
+    expect(callers('tripSeat(')).toEqual(['lib/company/breaker.ts'])
+    expect(callers('clearTrip(')).toEqual(['app/api/settings/models/route.ts'])
+    const seats = files.find(f => f.path === 'lib/company/seats.ts')!.src
+    const body = (name: string) => { const i = seats.indexOf(`export async function ${name}(`); return seats.slice(i, seats.indexOf('\n}\n', i)) }
+    for (const fn of ['tripSeat', 'clearTrip']) {
+      expect(body(fn), fn).toMatch(/from\('seats'\)\.update\(/)
+      expect(body(fn), fn).not.toMatch(/\bstatus\b\s*:/)
+    }
+    // One-way: only from null.
+    expect(body('tripSeat')).toMatch(/\.is\('tripped_at', null\)/)
+    // Turn it back on runs the full-size Test first.
+    expect(body('clearTrip').indexOf('fullSizeTest(')).toBeLessThan(body('clearTrip').indexOf("from('seats').update("))
+  })
 })

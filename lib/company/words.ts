@@ -23,8 +23,9 @@ const WORD: Record<ItemStatus | SeatState, StatusWord> = {
   queued: 'Working',
   running: 'Working',
   in_review: 'Working',
-  // Waiting on a decision from you (reserved for Slice 4).
-  waiting: 'Needs you',
+  // Paused for the plan's reset, a night cap, the fallback or a $0 billed cap (Slice 4b-1, D30):
+  // nothing in a wait needs the founder, so it reads Working, with the wait as its reason.
+  waiting: 'Working',
   done: 'Done',
   // Cancelled counts as finished: nothing more will happen to it.
   cancelled: 'Done',

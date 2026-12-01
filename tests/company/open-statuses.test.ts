@@ -43,6 +43,9 @@ describe('one list of open statuses', () => {
         const end = chain.search(/\n\s*\n|\n\s*(?:const|let|await|return)\b|\),\n/)
         const c = end > 0 ? chain.slice(0, end) : chain
         for (const list of c.matchAll(/\.in\('status',\s*\[([^\]]*)\]/g)) {
+          // The seat breaker (4b-4) moves exactly the queued and waiting work of a tripped seat to
+          // Couldn't do it (running work finishes): a mover over exact statuses, like work.ts.
+          if (where === 'lib/company/breaker.ts' && list[1] === "'queued', 'waiting'") continue
           if (!list[1].includes('...OPEN_STATUSES')) bad.push(`${where}: ${list[0]}`)
         }
       }

@@ -8,7 +8,8 @@
 //   node scripts/markos.mjs open                 start everything and open the MarkOS window
 //   node scripts/markos.mjs start | stop         the server and database, without a window
 //   node scripts/markos.mjs night                run the night shift now (what the schedule runs)
-//   node scripts/markos.mjs night-shift [remove] schedule it daily at 02:00 (MARKOS_NIGHT_HOUR)
+//   node scripts/markos.mjs night-shift [remove] schedule it daily at 02:00 (MARKOS_NIGHT_HOUR), and the hourly post check
+//   node scripts/markos.mjs publish              the hourly post check: starts MarkOS only when a post is due within the hour
 //   node scripts/markos.mjs backup               data backup, keeps the newest 30
 //   node scripts/markos.mjs restore <file>       replaces all data with a backup's
 //   node scripts/markos.mjs shortcut             (re)make the Desktop shortcut
@@ -23,7 +24,9 @@ import os from 'node:os'
 import path from 'node:path'
 import readline from 'node:readline/promises'
 import { backupDirFor, logDir, osName, readAiPolicy, supportDir } from './paths.mjs'
-import { applySettings, isOurCronLine, nightSchedule, scheduleAtInstall, winTaskSettings } from './night-schedule.mjs'
+import { applySettings, isOurCronLine, nightSchedule, postSchedule, scheduleAtInstall, winTaskSettings } from './night-schedule.mjs'
+import { publishWake } from './publish-wake.mjs'
+import { adoptServer } from './adopt.mjs'
 import { nextEnv } from './next-env.mjs'
 import { uninstall as runUninstall } from './uninstall.mjs'
 import { cwdOf, programsUnder } from './proc-info.mjs'
@@ -151,11 +154,22 @@ async function start() {
   return true
 }
 
-// Stop a server we started, once work has finished and no MarkOS window is open.
-async function stopIfIdle() {
-  for (;;) { const h = await health(); if (!h || h.running === 0) break; await sleep(20_000) }
+// A MarkOS window is open: one `markos.mjs open` started (window.lock), or the Mac Desktop app's
+// Chrome window on its own profile (the same check as lib-start.sh stop_server_if_idle).
+function windowOpen() {
   const win = readPid(WINDOW_LOCK)
-  if (win && alive(win)) { say('A MarkOS window is open; leaving the server running.'); return }
+  if (win && alive(win)) return true
+  if (!IS_MAC) return false
+  return spawnSync('pgrep', ['-f', `user-data-dir=${path.join(SUPPORT, 'Chrome')}`], { stdio: 'ignore' }).status === 0
+}
+
+// Stop a server we started, once work has finished and no MarkOS window is open. The post check
+// passes keepOpened: a server opened meanwhile (no longer noWake, or restarted on a new build by
+// the window) is a normal one now and stays up.
+async function stopIfIdle({ keepOpened = false } = {}) {
+  for (;;) { const h = await health(); if (!h || h.running === 0) break; await sleep(20_000) }
+  if (windowOpen()) { say('A MarkOS window is open; leaving the server running.'); return }
+  if (keepOpened) { const h = await health(); if (h && h.noWake !== true) { say('MarkOS was opened meanwhile; leaving it running.'); return } }
   stopServer()
   say('Server stopped.')
 }
@@ -184,8 +198,21 @@ function openDefaultBrowser(url) {
   else spawn(IS_MAC ? 'open' : 'xdg-open', [url], { detached: true, stdio: 'ignore' }).unref()
 }
 
+// A server the hourly post check started becomes a normal one (scripts/adopt.mjs). True if it did.
+// The night shift passes night: tonight's plan takes the queued work, so none is woken under it.
+const adopt = ({ night = false } = {}) => adoptServer({
+  health,
+  post: async () => {
+    const r = await fetch(`${URL}/api/opened`, { method: 'POST', headers: { 'x-markos-token': localToken(), 'content-type': 'application/json' }, body: JSON.stringify({ night }), signal: AbortSignal.timeout(30_000) })
+    return r.ok ? await r.json() : null
+  },
+})
+
 async function open() {
   const started = await start()
+  // Before the no-browser path, so every open turns the post check's server into a normal one;
+  // then it is this window's to stop, as one it started.
+  const owned = started || await adopt()
   const browser = findBrowser()
   if (!browser) { say(`MarkOS is running at ${URL}`); openDefaultBrowser(URL); return }
   // A separate profile makes MarkOS its own app window, and this call waits until it's closed.
@@ -197,7 +224,7 @@ async function open() {
       child.once('error', resolve)
     })
   } finally { fs.rmSync(WINDOW_LOCK, { force: true }) }
-  if (started) {
+  if (owned) {
     const h = await health()
     if (h && h.running > 0) say('The team is still working. MarkOS will finish in the background, then stop.')
     await stopIfIdle()
@@ -211,10 +238,17 @@ async function stop() {
 }
 
 async function night() {
-  const started = await start()
+  // A server started here wakes no queued daytime work at boot: tonight's plan takes it
+  // (lib/company/leases.ts wakeAtBoot).
+  process.env.MARKOS_NIGHT_BOOT = '1'
+  const started = (await start()) || await adopt({ night: true })
   const token = localToken()
   const r = await fetch(`${URL}/api/night`, { method: 'POST', headers: { 'x-markos-trigger': 'schedule', 'x-markos-token': token }, signal: AbortSignal.timeout(30_000) }).catch(() => null)
-  if (!r || !r.ok) die("couldn't start the night shift.")
+  if (!r || !r.ok) {
+    // Paused (423) or a failure: never leave behind a server this call started or adopted.
+    if (started) await stopIfIdle()
+    die("couldn't start the night shift.")
+  }
   say(`${new Date().toISOString()} night shift started`)
   // Up to 6 hours: a usage-limit pause can wait for the reset.
   let state = 'running'
@@ -271,7 +305,7 @@ function writeScheduleMarker(how) {
   try { fs.writeFileSync(SCHEDULE_MARKER, JSON.stringify({ hour: NIGHT_HOUR, how, at: new Date().toISOString() }) + '\n') } catch { /* the banner falls back to "not scheduled" */ }
 }
 
-function scheduleNight(action) {
+function scheduleNightEntry(action) {
   const remove = action === 'remove'
   const done = (how, note) => {
     if (remove) fs.rmSync(SCHEDULE_MARKER, { force: true })
@@ -331,6 +365,71 @@ function scheduleNight(action) {
   const r = spawnSync('crontab', ['-'], { input: kept.join('\n') + '\n', encoding: 'utf8' })
   if (r.status !== 0) return { ok: false, how: 'cron', note: `couldn't update cron: ${(r.stderr || '').trim()}` }
   return done('cron', remove ? 'Night shift removed.' : `Night shift scheduled for ${NIGHT_HOUR}:00 every day (cron). Cron skips a night when the computer is asleep at that hour.`)
+}
+
+// The second entry (Slice 4b-3, F6): the hourly post check, 07:00 to 23:00 (night-schedule.mjs
+// postSchedule). Scheduled and removed with the night shift. Its failure is a warning: the night
+// shift is still scheduled, and posts go out whenever MarkOS is open.
+function schedulePosts(action) {
+  const remove = action === 'remove'
+  const p = postSchedule({
+    node: NODE, self: SELF, log: path.join(LOG, 'post-check.log'), support: SUPPORT,
+    defaultSupport: supportDir({}, process.platform, os.homedir()), env: process.env,
+  })
+  if (IS_MAC) {
+    const env = { ...process.env, ...p.launchdEnv, MARKOS_SCHEDULE_KIND: 'posts', MARKOS_NODE: NODE, MARKOS_NIGHT_LABEL: p.launchdLabel, MARKOS_NIGHT_ENV_KEYS: Object.keys(p.launchdEnv).join(' ') }
+    const r = spawnSync('zsh', [path.join(REPO, 'scripts', 'install-night-shift.sh'), ...(remove ? ['remove'] : [])], { stdio: 'inherit', env })
+    return r.status === 0 ? { ok: true, note: '' } : { ok: false, note: "couldn't schedule the hourly post check with launchd" }
+  }
+  if (IS_WIN) {
+    spawnSync('schtasks', ['/Delete', '/TN', p.task, '/F'], { stdio: 'ignore' })
+    if (remove) return { ok: true, note: '' }
+    const r = spawnSync('schtasks', [...p.schtasksArgs, '/TN', p.task, '/TR', p.command], { encoding: 'utf8' })
+    if (r.status !== 0) return { ok: false, note: `couldn't schedule the hourly post check: ${(r.stderr || r.stdout || '').trim()}` }
+    return { ok: true, note: `Posts are checked every hour from 07:00 to 23:00 (Task Scheduler: "${p.task}").` }
+  }
+  const unitDir = path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'systemd', 'user')
+  const systemd = spawnSync('systemctl', ['--user', 'show-environment'], { stdio: 'ignore' }).status === 0
+  if (systemd) {
+    spawnSync('systemctl', ['--user', 'disable', '--now', `${p.unit}.timer`], { stdio: 'ignore' })
+    if (remove) {
+      for (const f of [`${p.unit}.service`, `${p.unit}.timer`]) fs.rmSync(path.join(unitDir, f), { force: true })
+      spawnSync('systemctl', ['--user', 'daemon-reload'], { stdio: 'ignore' })
+      return { ok: true, note: '' }
+    }
+    mkdir(unitDir)
+    fs.writeFileSync(path.join(unitDir, `${p.unit}.service`), p.service)
+    fs.writeFileSync(path.join(unitDir, `${p.unit}.timer`), p.timer)
+    spawnSync('systemctl', ['--user', 'daemon-reload'], { stdio: 'ignore' })
+    const r = spawnSync('systemctl', ['--user', 'enable', '--now', `${p.unit}.timer`], { encoding: 'utf8' })
+    if (r.status !== 0) return { ok: false, note: `couldn't schedule the hourly post check: ${(r.stderr || '').trim()}` }
+    return { ok: true, note: `Posts are checked every hour from 07:00 to 23:00 (systemd user timer ${p.unit}.timer).` }
+  }
+  const current = spawnSync('crontab', ['-l'], { encoding: 'utf8' }).stdout ?? ''
+  const kept = current.split('\n').filter((l) => l && !isOurCronLine(l, p.cronTag))
+  if (!remove) kept.push(p.cronLine)
+  const r = spawnSync('crontab', ['-'], { input: kept.join('\n') + '\n', encoding: 'utf8' })
+  if (r.status !== 0) return { ok: false, note: `couldn't update cron for the post check: ${(r.stderr || '').trim()}` }
+  return { ok: true, note: remove ? '' : 'Posts are checked every hour from 07:00 to 23:00 (cron).' }
+}
+
+// Both entries: the night shift, then the hourly post check.
+function scheduleNight(action) {
+  const r = scheduleNightEntry(action)
+  if (!r.ok && action !== 'remove') return r
+  const p = schedulePosts(action)
+  const note = [r.note, p.ok ? p.note : `Warning: ${p.note}.`].filter(Boolean).join(' ')
+  return { ...r, note }
+}
+
+// The hourly post check (scripts/publish-wake.mjs): starts nothing when no post is due.
+async function publish() {
+  const r = await publishWake({
+    file: path.join(SUPPORT, 'next-post.json'), now: () => Date.now(), env: process.env,
+    start, health, sleep, say, stop: () => stopIfIdle({ keepOpened: true }),
+    windowOpen, adopt, serverAlive: () => { const pid = readPid(SERVER_PID); return Boolean(pid && alive(pid)) },
+  })
+  say(`post check: ${r}`)
 }
 
 function nightShift(action) {
@@ -534,8 +633,8 @@ async function uninstall(args) {
 
 const [cmd, arg] = ARGS
 const commands = {
-  install: () => install(arg), open, stop, night, backup, shortcut,
-  start: async () => { await start(); say(`MarkOS is running at ${URL}`) },
+  install: () => install(arg), open, stop, night, backup, shortcut, publish,
+  start: async () => { if (!(await start())) await adopt(); say(`MarkOS is running at ${URL}`) },
   'night-shift': () => nightShift(arg),
   restore: () => restore(arg),
   doctor: () => { if (doctor() !== 'ok') process.exit(1) },

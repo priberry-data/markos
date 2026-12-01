@@ -25,7 +25,7 @@ const OUTCOME: Record<string, string> = {
   'cap:attempts': 'didn’t work after 3 tries', error: 'didn’t work',
 }
 const ANSWER: Record<string, string> = {
-  approved: 'Approve', edited: 'your own version', not_now: 'Not now', declined: 'No', answered: 'your answer',
+  approved: 'Approve', edited: 'your own version', not_now: 'Not now', declined: 'No', answered: 'your answer', keep: 'Keep it',
 }
 const DECISION: Record<string, string> = {
   brief: 'a decision', clarify: 'the question first', question: 'a question left open', gap: 'a part no one on the team can do',

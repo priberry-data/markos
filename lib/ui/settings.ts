@@ -2,6 +2,7 @@
 // words for the night shift. Plain values only: client components import this too, so it
 // reads no files and no database (lib/ui/settings-view.ts does that).
 import type { NightSchedule } from '@/lib/company/night-health'
+import { isNearbyUrl, presetById } from '@/lib/llm/presets'
 
 export const SETTINGS_SECTIONS = [
   { id: 'your-ai', label: 'Your AI' },
@@ -22,6 +23,60 @@ export type SettingsSection = (typeof SETTINGS_SECTIONS)[number]['id']
 /** A link to one section of Settings. */
 export function settingsHref(section: SettingsSection): string {
   return `/settings#${section}`
+}
+
+/** An AI provider in words, for a line on screen. */
+export function providerWords(provider: string): string {
+  switch (provider) {
+    case 'claude-code': return 'your Claude plan (Claude Code)'
+    case 'anthropic': return 'the Anthropic API'
+    case 'gemini': return 'Google Gemini'
+    case 'openai-compat': return 'your OpenAI-compatible AI'
+    case 'ollama': return 'Ollama'
+    default: return provider
+  }
+}
+
+/**
+ * What moving the Customer team to another provider means, in words (FINAL A5, Slice 4b-4).
+ * `where` names the server for an OpenAI-compatible model (DeepSeek, api.example.com).
+ */
+export function customerProviderLine(provider: string, where?: string | null): string {
+  return `Customer emails will go to ${where || providerWords(provider)}. Confirm to move the Customer team there.`
+}
+
+/**
+ * Where a model of this provider sends its prompts (review 4b round 2, must-fix 3): the saved
+ * server for OpenAI-compatible and Ollama models, else the provider itself. `key` (the provider
+ * and the whole base address) tells two endpoints apart (two companies behind the one
+ * OpenAI-compatible provider), `nearby` says it is on this computer or your network, and `words`
+ * names it for the confirm line.
+ */
+export function endpointOf(
+  provider: string,
+  conn: { compat?: { preset: string; baseUrl: string }; ollama?: { baseUrl: string } },
+): { key: string; nearby: boolean; words: string | null } {
+  const url = provider === 'openai-compat' ? conn.compat?.baseUrl
+    : provider === 'ollama' ? (conn.ollama?.baseUrl ?? presetById('ollama')!.baseUrl) : null
+  if (!url) return { key: provider, nearby: false, words: null }
+  let origin = url
+  let host = url
+  try { const u = new URL(url); origin = u.origin; host = u.hostname } catch { /* compared as written */ }
+  const preset = provider === 'openai-compat' ? presetById(conn.compat?.preset) : null
+  const words = provider !== 'openai-compat' ? null
+    : preset && preset.id !== 'custom' && preset.baseUrl && origin === new URL(preset.baseUrl).origin ? preset.label.replace(/\s*\(.*\)$/, '') : host
+  // The whole address, not just the host: two companies behind one gateway differ by path.
+  return { key: `${provider} ${url.replace(/\/+$/, '')}`, nearby: isNearbyUrl(url), words }
+}
+
+/**
+ * Whether moving the Customer team between these endpoints needs the founder's own click:
+ * another provider, or another server that isn't on this computer or your network (on this
+ * computer to any cloud, or one cloud company to another). Moving closer never asks.
+ */
+export function customerMoveAsks(before: { provider: string; key: string }, after: { provider: string; key: string; nearby: boolean }): boolean {
+  if (before.provider !== after.provider) return true
+  return before.key !== after.key && !after.nearby
 }
 
 /** What the founder runs to schedule the night shift (scripts/markos.mjs night-shift). */

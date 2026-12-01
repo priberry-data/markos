@@ -16,6 +16,7 @@ import type { RouterOutput } from '@/lib/engine/schemas'
 import { getThread, listThreads, threadSeat, type Thread, type ThreadAsk } from '@/lib/ui/asks'
 import { FROM_A_CUSTOMER, PASTED_WORK, ThreadView } from '@/components/asks/thread'
 import { cancelJob, isJobRunning, setPausedFlag } from '@/lib/utils/jobs'
+import { isWaking } from '@/lib/company/wakes'
 import { resetControls } from './controls-helpers'
 import { TASK, newProduct } from './work-helpers'
 
@@ -60,7 +61,7 @@ async function waitFor<T>(fn: () => Promise<T | null | undefined | false>, ms = 
 const tasksOf = async (id: string) => (await db().from('tasks').select('*').eq('directive_id', id).order('created_at')).data ?? []
 const settled = (id: string) => waitFor(async () => {
   const t = await tasksOf(id)
-  return !isJobRunning(`directive:${id}`) && t.length > 0 && t.every(x => !['queued', 'running', 'in_review'].includes(x.status as string)) ? t : null
+  return !isWaking(`directive:${id}`) && !isJobRunning(`directive:${id}`) && t.length > 0 && t.every(x => !['queued', 'running', 'in_review'].includes(x.status as string)) ? t : null
 })
 
 async function post(body: Record<string, unknown>) {
@@ -285,7 +286,7 @@ describe('review fixes', () => {
     onRoute = () => setPausedFlag(true)
     try {
       const res = await post({ text: 'TEST threads paused mid-route' })
-      await waitFor(async () => !isJobRunning(`directive:${res.id}`))
+      await waitFor(async () => !isWaking(`directive:${res.id}`) && !isJobRunning(`directive:${res.id}`))
       const { data: d } = await db().from('directives').select('status').eq('id', res.id!).single()
       expect(d!.status).toBe('routed')
       expect((await tasksOf(res.id!)).map(t => t.status)).toEqual(['queued'])

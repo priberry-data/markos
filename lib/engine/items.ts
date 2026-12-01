@@ -64,6 +64,9 @@ export async function approveContent(id: string, version: string) {
     .eq('id', id).eq('status', 'draft').eq('updated_at', version).select('id')
   if (error) throw new Error(error.message)
   if (!data?.length) throw new Error(APPROVE_CHANGED)
+  // The hourly post check reads when the next post is due (Slice 4b-3).
+  const { writeNextPost } = await import('@/lib/social/next-post')
+  await writeNextPost()
 }
 
 export async function setContentStatus(id: string, status: 'posted' | 'draft') {

@@ -625,10 +625,147 @@ describe.skipIf(!usable)('Slice 4a: backups and restores with the night fallback
     await sql`delete from routines where id = ${x.id}`
   })
 
+  it('rule 11 (Slice 4b-3): a send the backup shows as claimed restores as unsure, never in flight', async () => {
+    const hold = fs.readFileSync(path.join(repo, 'scripts', 'restore-hold.sql'), 'utf8')
+    // Inside a transaction that is rolled back: restore-hold.sql also sends approved posts back to drafts.
+    let seen: unknown = null
+    await sql.begin(async tx => {
+      await tx`insert into outbox (key, kind, state, claimed_at, detail) values ('email:TEST:restored', 'email_outreach', 'claimed', now(), 'email')`
+      await tx.unsafe(hold)
+      seen = (await tx`select state from outbox where key = 'email:TEST:restored'`)[0]
+      throw new Error('rollback')
+    }).catch(e => { if ((e as Error).message !== 'rollback') throw e })
+    expect(seen).toEqual({ state: 'unsure' })
+  })
+
   it('neither restore script reads or writes ai-policy.json (the fallback switch and Keep everything on this computer)', () => {
     for (const f of ['scripts/restore-data.sh', 'scripts/native-db.mjs', 'scripts/restore-hold.sql']) {
       const p = path.join(repo, f)
       if (fs.existsSync(p)) expect(fs.readFileSync(p, 'utf8'), f).not.toContain('ai-policy')
     }
+  })
+})
+
+describe.skipIf(!usable)('Slice 4b-4: a tripped seat through a restore (native)', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'markos-4b4-restore-'))
+  const full = path.join(tmp, 'full.sql.gz')
+  let health = ''
+  beforeAll(async () => {
+    await sql`update seats set tripped_at = '2100-03-03T22:00:00Z', tripped_reason = 'TEST: restore tripped' where key = 'qa'`
+    const [d] = await sql`insert into decisions (key, kind, seat, question, options, created_at) values ('health:seat:qa:TEST-restore', 'health', 'qa', 'TEST: restore health card', '[]', now()) returning id`
+    health = d.id
+    const r = nativeDb('dump', full)
+    if (r.status !== 0) throw new Error(`dump failed: ${r.stderr}`)
+  })
+  afterAll(async () => {
+    nativeDb('restore', full)
+    fs.rmSync(tmp, { recursive: true, force: true })
+    await sql`update seats set tripped_at = null, tripped_reason = null, trip_cleared_at = null where key = 'qa'`
+    await sql`delete from decisions where id = ${health}`
+  })
+
+  it('a backup with a tripped seat restores it tripped, with its health card (a restore never loosens a trip)', async () => {
+    await sql`update seats set tripped_at = null, tripped_reason = null where key = 'qa'`
+    const r = nativeDb('restore', full)
+    expect(r.status, r.stderr).toBe(0)
+    const [s] = await sql`select status, tripped_at, tripped_reason from seats where key = 'qa'`
+    expect(s.status).toBe('active')
+    expect(s.tripped_at).not.toBeNull()
+    expect(s.tripped_reason).toBe('TEST: restore tripped')
+    const [d] = await sql`select kind, state from decisions where id = ${health}`
+    expect(d).toEqual({ kind: 'health', state: 'open' })
+  })
+
+  it('a backup from before 4b-4 (no trip columns in COPY seats) restores with no seat tripped', async () => {
+    const text = zlib.gunzipSync(fs.readFileSync(full)).toString('utf8')
+    const old = path.join(tmp, 'before-4b4.sql.gz')
+    const before = ['tripped_at', 'tripped_reason', 'trip_cleared_at'].reduce((t, c) => withoutColumn(t, 'seats', c), without(text, ['decisions']))
+    const head = (t: string) => t.slice(t.indexOf('COPY public."seats" ('), t.indexOf('\n', t.indexOf('COPY public."seats" (')))
+    expect(head(text)).toContain('tripped_at')
+    expect(head(before)).not.toContain('tripped_at')
+    fs.writeFileSync(old, zlib.gzipSync(before))
+    const r = nativeDb('restore', old)
+    expect(r.status, r.stderr).toBe(0)
+    expect((await sql`select count(*)::int as n from seats where tripped_at is not null`)[0].n).toBe(0)
+  })
+})
+
+describe.skipIf(!usable)('Slice 4b-5: countdowns through a restore (native)', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'markos-4b5-restore-'))
+  const full = path.join(tmp, 'full.sql.gz')
+  let ask = ''
+  let seen = ''
+  let old = ''
+  beforeAll(async () => {
+    const [a] = await sql`insert into directives (text, status, origin, clarify) values ('TEST: restore countdowns', 'needs_clarity', 'founder', 'Which?') returning id`
+    ask = a.id
+    // One seen countdown already past its date, and one question made 20 days ago.
+    const [s] = await sql`insert into decisions (key, kind, directive_id, question, options, created_at, withdraw_at, countdown_shown_at)
+      values (${`clarify:${ask}`}, 'clarify', ${ask}, 'TEST: restore seen?', '["A","B"]', now() - interval '8 days', now() - interval '1 day', now() - interval '2 days') returning id`
+    seen = s.id
+    const [o] = await sql`insert into decisions (key, kind, question, options, created_at) values ('question:TEST-restore-old', 'question', 'TEST: restore old?', '[]', now() - interval '20 days') returning id`
+    old = o.id
+    const r = nativeDb('dump', full)
+    if (r.status !== 0) throw new Error(`dump failed: ${r.stderr}`)
+  })
+  afterAll(async () => {
+    nativeDb('restore', full)
+    fs.rmSync(tmp, { recursive: true, force: true })
+    await sql`delete from decisions where id in ${sql([seen, old])}`
+    await sql`delete from directives where id = ${ask}`
+  })
+
+  it('a restored countdown must be seen again on this computer, with at least 3 days to go', async () => {
+    const r = nativeDb('restore', full)
+    expect(r.status, r.stderr).toBe(0)
+    const [d] = await sql`select state, countdown_shown_at, withdraw_at > now() + interval '71 hours' as later from decisions where id = ${seen}`
+    expect(d).toEqual({ state: 'open', countdown_shown_at: null, later: true })
+  })
+
+  it('a backup from before 4b-5 (no countdown columns) gives every open question a real countdown', async () => {
+    const text = zlib.gunzipSync(fs.readFileSync(full)).toString('utf8')
+    const before = ['withdraw_at', 'countdown_shown_at', 'kept_at'].reduce((t, c) => withoutColumn(t, 'decisions', c), text)
+    const head = (t: string) => t.slice(t.indexOf('COPY public."decisions" ('), t.indexOf('\n', t.indexOf('COPY public."decisions" (')))
+    expect(head(text)).toContain('withdraw_at')
+    expect(head(before)).not.toContain('withdraw_at')
+    const file = path.join(tmp, 'before-4b5.sql.gz')
+    fs.writeFileSync(file, zlib.gzipSync(before))
+    const r = nativeDb('restore', file)
+    expect(r.status, r.stderr).toBe(0)
+    const rows = await sql`select id, withdraw_at > now() + interval '71 hours' as later from decisions where id in ${sql([seen, old])} order by question`
+    expect(rows.map(x => x.later)).toEqual([true, true])
+  })
+})
+
+describe.skipIf(!usable)('Slice 4b-6: the attention meter through a restore (native)', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'markos-4b6-restore-'))
+  const full = path.join(tmp, 'full.sql.gz')
+  beforeAll(async () => {
+    await sql`insert into attention_minutes (day, minute) values ('2103-04-01', 600), ('2103-04-01', 601) on conflict do nothing`
+    const r = nativeDb('dump', full)
+    if (r.status !== 0) throw new Error(`dump failed: ${r.stderr}`)
+  })
+  afterAll(async () => {
+    nativeDb('restore', full)
+    fs.rmSync(tmp, { recursive: true, force: true })
+    await sql`delete from attention_minutes where day = '2103-04-01'`
+  })
+
+  it('a backup with minutes restores them; one from before 4b-6 (no attention_minutes) restores with none and takes new ones', async () => {
+    await sql`delete from attention_minutes where day = '2103-04-01'`
+    let r = nativeDb('restore', full)
+    expect(r.status, r.stderr).toBe(0)
+    expect((await sql`select count(*)::int as n from attention_minutes where day = '2103-04-01'`)[0].n).toBe(2)
+    const text = zlib.gunzipSync(fs.readFileSync(full)).toString('utf8')
+    expect(text).toContain('COPY public."attention_minutes" (')
+    const before = without(text, ['attention_minutes'])
+    expect(before).not.toContain('COPY public."attention_minutes" (')
+    const old = path.join(tmp, 'before-4b6.sql.gz')
+    fs.writeFileSync(old, zlib.gzipSync(before))
+    r = nativeDb('restore', old)
+    expect(r.status, r.stderr).toBe(0)
+    expect((await sql`select count(*)::int as n from attention_minutes`)[0].n).toBe(0)
+    await sql`insert into attention_minutes (day, minute) values ('2103-04-01', 0)`
+    await expect(sql`insert into attention_minutes (day, minute) values ('2103-04-01', 1440)`).rejects.toThrow()
   })
 })

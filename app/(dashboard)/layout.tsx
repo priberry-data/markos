@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation'
 import { Nav } from '@/components/shell/nav'
 import { AskBar } from '@/components/shell/ask-bar'
 import { Keys } from '@/components/shell/keys'
+import { Attention } from '@/components/shell/attention'
 import { Presence, SafetyBanners } from '@/components/company/safety'
 import { holdState, toView } from '@/lib/company/controls'
 import { nightHealth, nightNeedsBanner, readNightSchedule, type NightRow } from '@/lib/company/night-health'
@@ -50,6 +51,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
           <AskBar price={price} />
         </div>
         <Presence initial={hold} />
+        <Attention />
         <SafetyBanners initial={hold} night={nightNeedsBanner(night) ? night : null} />
         <main id="main" tabIndex={-1} className="focus:outline-none">
           {children}

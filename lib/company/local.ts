@@ -45,11 +45,14 @@ export function isLoopbackUrl(url: string): boolean {
 }
 
 // ---- where an Ollama model really runs (review 4a, S3) --------------------------------------
-// A name check alone can't see `ollama cp gpt-oss:120b-cloud mymodel`, or a Modelfile FROM a cloud
-// model. Ollama's /api/show answers `remote_host` and `remote_model` for a model that runs on
-// another Ollama (its cloud included), and leaves them out for one on this computer (ollama's
-// api/types.go, ShowResponse; not checked against a real cloud model here). The answer is cached
-// so the synchronous checks (whereItRuns, the gateway) can use it: a model found remote is remote.
+// A name check alone can't see a model created FROM a cloud model (a Modelfile `FROM …-cloud`, or
+// `ollama create` from one): it gets a name of its own and inherits the cloud model's remote fields
+// (ollama create.go). `ollama cp` from a cloud model is refused by Ollama itself, so it isn't a way
+// in. Ollama's /api/show answers `remote_host` and `remote_model` for a model that runs on another
+// Ollama (its cloud included), and leaves them out for one on this computer (ollama api/types.go,
+// ShowResponse, read at commit d0e8482). Names ending -cloud or :cloud are answered by Ollama's
+// cloud, so the name rule stays in front of this probe. The answer is cached so the synchronous
+// checks (whereItRuns, the gateway) can use it: a model found remote is remote.
 type Probe = { at: number; where: 'here' | 'remote' | 'unknown'; why?: string }
 const probeShared = globalThis as { __markosOllamaProbe?: Map<string, Probe> }
 const probes = (probeShared.__markosOllamaProbe ??= new Map<string, Probe>())

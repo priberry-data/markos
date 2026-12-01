@@ -16,8 +16,9 @@ export async function registry(): Promise<RegistryEntry[]> {
   return toRegistry(await activeSeats())
 }
 
-export function toRegistry(seats: Pick<Seat, 'key' | 'owns' | 'capabilities' | 'status'>[]): RegistryEntry[] {
-  return seats.filter(s => s.status === 'active').map(s => ({ seat: s.key, owns: [...s.owns], capabilities: [...s.capabilities] }))
+export function toRegistry(seats: Array<Pick<Seat, 'key' | 'owns' | 'capabilities' | 'status'> & { tripped_at?: string | null }>): RegistryEntry[] {
+  // Active and not turned off by the seat breaker (4b-4): a tripped seat's words are nobody's.
+  return seats.filter(s => s.status === 'active' && !s.tripped_at).map(s => ({ seat: s.key, owns: [...s.owns], capabilities: [...s.capabilities] }))
 }
 
 /** The seat that owns this exact phrase, or null. */

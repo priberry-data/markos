@@ -103,6 +103,17 @@ describe('week one', () => {
     expect(html).not.toContain('Recommended:')
   })
 
+  it('the minutes-here-today line is part of the existing status line region, not a new surface (4b-6)', () => {
+    // Before the first minute, nothing at all.
+    expect(render(fresh)).not.toContain('here today')
+    const html = render({ ...fresh, minutesToday: 12 })
+    expect(html).toContain('12 minutes here today')
+    const got = surfacesIn(html)
+    expect(got.sort()).toEqual(surfacesIn(render(fresh)).sort())
+    for (const s of got) expect(WEEK_ONE as readonly string[], s).toContain(s)
+    expect(html).toMatch(/<footer data-surface="status-line"[^>]*>12 minutes here today<\/footer>/)
+  })
+
   it('the price line is part of the Ask bar, not a new region', () => {
     const price = priceText({ calls: [2, 4], minutes: null, label: 'unknown', measured: false })
     const html = renderToStaticMarkup(createElement(AskBar, { price }))

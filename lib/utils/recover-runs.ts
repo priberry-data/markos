@@ -1,6 +1,6 @@
 import { db } from '@/lib/db'
-import { marketingRuns, seatRuns } from '@/lib/engine/runs'
-import { recoverItems } from '@/lib/company/work'
+import { marketingRuns } from '@/lib/engine/runs'
+import type { SweepReport } from '@/lib/company/leases'
 import { nowIso } from '@/lib/utils/clock'
 
 /**
@@ -32,29 +32,37 @@ export async function recoverInterruptedRuns() {
 }
 
 /**
- * The same for the executive team: a night shift that was running is marked
- * interrupted, and a task that was mid-way goes back in the queue so it runs
- * next time instead of being lost.
+ * The same for the executive team, at boot (Slice 4b-1): nothing is failed just because MarkOS
+ * stopped. The lease sweep puts back what was cut off (a task in the queue, an ask routed again, a
+ * night marked interrupted so it can be picked up), and leaves a second server's live work alone.
+ * Rows from before 4b have no lease and count as cut off. A seat run whose work holds no live
+ * lease is closed. A post cut off mid-send may or may not have gone out: never retried, back to
+ * draft for the founder to check.
  */
-export async function recoverInterruptedWork() {
-  const now = nowIso()
-  const [nights, tasks, runs, directives, posts] = await Promise.all([
-    db().from('nights').update({ status: 'failed', error_message: 'Interrupted — MarkOS stopped during the night shift.', finished_at: now })
-      .eq('status', 'running').select('id'),
-    // Running or in its clean-up step: back in the queue (lib/company/work.ts writes the status).
-    recoverItems().then(n => ({ data: Array.from({ length: n }), error: null }), (err: Error) => ({ data: null, error: err })),
-    // Each of those tasks' seat runs (and any other seat run cut off) is marked failed.
-    seatRuns(db().from('agent_runs').update({ status: 'failed', error_message: 'Interrupted — MarkOS stopped while this ran.', completed_at: now, updated_at: now })
-      .eq('status', 'running')).select('id'),
-    db().from('directives').update({ status: 'failed', error_message: 'MarkOS restarted before this was passed on. Send it again.' })
-      .eq('status', 'routing').select('id'),
-    // A post cut off mid-send may or may not have gone out. Never retry it
-    // automatically (it could post twice): back to draft for the founder to check.
-    db().from('content_items').update({ status: 'draft', rejected_reason: 'MarkOS stopped while posting this — check whether it went out before approving it again.' })
-      .eq('status', 'posting').select('id'),
-  ])
-  for (const [what, res] of [['night shift(s)', nights], ['task(s)', tasks], ['seat run(s)', runs], ['instruction(s)', directives], ['interrupted post(s)', posts]] as const) {
-    if (res.error) console.error(`[markos] could not recover ${what}:`, res.error.message)
-    else if (res.data?.length) console.warn(`[markos] recovered ${res.data.length} interrupted ${what}`)
+export async function recoverInterruptedWork(): Promise<SweepReport | null> {
+  const { sweepLeases, closeOrphanSeatRuns } = await import('@/lib/company/leases')
+  let report: SweepReport | null = null
+  try {
+    report = await sweepLeases()
+  } catch (err) {
+    console.error('[markos] could not recover interrupted work:', (err as Error).message)
   }
+  const orphans = await closeOrphanSeatRuns().catch(err => { console.error('[markos] could not close cut-off seat runs:', (err as Error).message); return 0 })
+  if (orphans) console.warn(`[markos] closed ${orphans} cut-off seat run(s)`)
+  const posts = await db().from('content_items').update({ status: 'draft', rejected_reason: 'MarkOS stopped while posting this — check whether it went out before approving it again.' })
+    .eq('status', 'posting').select('id')
+  if (posts.error) console.error('[markos] could not recover interrupted post(s):', posts.error.message)
+  else if (posts.data?.length) console.warn(`[markos] recovered ${posts.data.length} interrupted post(s)`)
+  // The outbox (Slice 4b-3): a post cut off while posting is unsure now, with its Needs-you item;
+  // any other send still claimed after 10 minutes becomes unsure too. Nothing is sent again.
+  const { noteUnsure, outboxSettleItem, sweepOutbox } = await import('@/lib/company/outbox')
+  for (const p of posts.data ?? []) {
+    const { data: open } = await db().from('outbox').select('key, detail').eq('kind', 'post').eq('item_id', p.id as string).eq('state', 'claimed')
+    if (!open?.length) continue
+    await outboxSettleItem('post', p.id as string, 'unsure')
+    await noteUnsure('post', (open[0].detail as string | null) ?? null)
+  }
+  const unsure = await sweepOutbox().catch(err => { console.error('[markos] outbox sweep:', (err as Error).message); return 0 })
+  if (unsure) console.warn(`[markos] ${unsure} send(s) may have gone out: marked unsure`)
+  return report
 }

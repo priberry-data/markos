@@ -10,6 +10,7 @@ import { createTasks, dispatchTask, executeTask, queueHandoffs } from '@/lib/eng
 import { rerouteTask } from '@/lib/engine/execs/chief-of-staff'
 import { POST as taskAction } from '@/app/api/tasks/[id]/route'
 import { cancelJob, isJobRunning } from '@/lib/utils/jobs'
+import { isWaking } from '@/lib/company/wakes'
 import { TASK, newDirective, newProduct, status, taskIn } from './work-helpers'
 
 // The work item (Slice 3a-2): the transition table, conditional moves, seat runs, cannotDo,
@@ -49,12 +50,14 @@ const seatRun = async (taskId: string) => (await db().from('agent_runs').select(
 
 describe('the transition table', () => {
   const EXPECTED = new Set([
-    'queued>running', 'running>in_review', 'in_review>done',
+    'queued>running', 'waiting>running', 'running>in_review', 'in_review>done',
     ...['queued', 'running', 'in_review'].flatMap(f => [`${f}>cannot_do`, `${f}>failed`]),
     ...['queued', 'running', 'in_review', 'waiting'].map(f => `${f}>cancelled`),
-    'running>queued', 'in_review>queued', 'failed>queued', 'cancelled>queued', 'cannot_do>queued',
+    'running>queued', 'running>waiting', 'in_review>queued', 'failed>queued', 'cancelled>queued', 'cannot_do>queued',
     'queued>queued', 'waiting>queued',
     'queued>done',
+    // The seat breaker (Slice 4b-4): a tripped seat's waiting work is Couldn't do it.
+    'waiting>cannot_do',
   ])
 
   it('allows exactly the edges in the plan, and no other pair', () => {
@@ -86,6 +89,13 @@ describe('the transition table', () => {
     expect(await status(theirs)).toBe('queued')
     expect(await setStatus(mine, 'queued', 'done', { by: 'founder_done', founderOnly: true })).toBe(true)
     expect(edgeAllowed('queued', 'done', 'finish')).toBe(false)
+  })
+
+  it('the trip mover only takes queued or waiting work to Couldn\'t do it (4b-4)', () => {
+    expect(edgeAllowed('waiting', 'cannot_do', 'trip')).toBe(true)
+    expect(edgeAllowed('queued', 'cannot_do', 'trip')).toBe(true)
+    expect(edgeAllowed('running', 'cannot_do', 'trip')).toBe(false)
+    expect(edgeAllowed('waiting', 'cannot_do', 'item')).toBe(false)
   })
 
   it('two writers racing on the same move: exactly one wins', async () => {
@@ -243,11 +253,17 @@ describe('boot recovery', () => {
     const b = await taskIn('in_review', { exec: 'cmo', product_id: productId })
     const { data: r } = await db().from('agent_runs').insert({ run_type: 'seat:cmo', seat: 'cmo', task_id: a, product_id: productId, status: 'running' }).select('id').single()
     const { recoverInterruptedWork } = await import('@/lib/utils/recover-runs')
-    await recoverInterruptedWork()
+    // No wake here: this checks the sweep only (tests/company/leases.test.ts covers the restart).
+    process.env.MARKOS_NO_WAKE = '1'
+    try {
+      await recoverInterruptedWork()
+    } finally {
+      delete process.env.MARKOS_NO_WAKE
+    }
     expect(await status(a)).toBe('queued')
     expect(await status(b)).toBe('queued')
     expect((await db().from('agent_runs').select('status').eq('id', r!.id).single()).data!.status).toBe('failed')
-    expect(await recoverItems()).toBe(0)
+    expect((await recoverItems()).filter(t => t.id === a || t.id === b)).toEqual([])
   })
 })
 
@@ -295,7 +311,7 @@ describe('a task cancelled or moved while it works (review fixes)', () => {
     await waitUntil(async () => held)
     await rerouteTask(id, 'sales')
     release()
-    await waitUntil(async () => (await status(id)) === 'done' && !isJobRunning(`task:${id}`))
+    await waitUntil(async () => (await status(id)) === 'done' && !(isWaking(`task:${id}`) || isJobRunning(`task:${id}`)))
     expect((await db().from('tasks').select('exec').eq('id', id).single()).data!.exec).toBe('sales')
     const runs = (await db().from('agent_runs').select('seat, status').eq('task_id', id).order('started_at')).data!
     expect(runs.map(r => [r.seat, r.status])).toEqual([['cmo', 'cancelled'], ['sales', 'completed']])

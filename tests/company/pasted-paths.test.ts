@@ -14,7 +14,7 @@ import { read, rel, sourceFiles } from '../ui/source'
 
 const files = sourceFiles('lib', 'app', 'components')
 const src = (f: string) => read(f).replace(/\r\n/g, '\n')
-const MAKERS = /\b(createTasks|addFounderTodo|submitAsk|submitDirective|answerAsk|synthesiseNote)\(/g
+const MAKERS = /\b(createTasks|createTasksAligned|addFounderTodo|submitAsk|submitDirective|answerAsk|synthesiseNote)\(/g
 
 describe('the ways text becomes work', () => {
   it('are the known callers, and no others', () => {
@@ -36,7 +36,8 @@ describe('the ways text becomes work', () => {
       'lib/engine/execs/chief-of-staff.ts: submitAsk',
       'lib/engine/execs/customers.ts: createTasks',
       'lib/engine/execs/night.ts: createTasks',
-      'lib/engine/execs/tasks.ts: createTasks',
+      // Hand-offs and own moves keep each row's id in its place (Slice 4b-1, keyed rows).
+      'lib/engine/execs/tasks.ts: createTasksAligned',
     ])
   })
 

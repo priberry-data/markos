@@ -3,13 +3,14 @@ import { GoToProduct } from '@/components/execs/go-to-product'
 import type { InboxItem } from '@/lib/engine/execs/inbox'
 import { hrefFor } from '@/lib/ui/route-map'
 import { seatLabel } from '@/lib/ui/what-happened'
-import { ClarifyActions, DecisionActions, GapActions, QuestionActions, SetupActions, TodoActions, WarningActions } from './actions'
+import { Countdown } from './countdown'
+import { ClarifyActions, DecisionActions, GapActions, HealthActions, QuestionActions, SetupActions, TodoActions, WarningActions } from './actions'
 
 // Needs you: one ranked list with one count (the same number as the nav badge). Up to three
 // decisions come first (one-way doors, then the oldest: lib/engine/execs/inbox.ts), with the
 // rest under "(n) more waiting", then one row for drafts, then everything else.
 
-const DECISION_KINDS = new Set<InboxItem['kind']>(['decision', 'clarify', 'question', 'gap'])
+const DECISION_KINDS = new Set<InboxItem['kind']>(['decision', 'clarify', 'question', 'gap', 'health'])
 const DRAFT_KINDS = new Set<InboxItem['kind']>(['posts', 'outreach'])
 
 const linkCls = 'rounded font-medium text-mk-accent-soft underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-mk-accent'
@@ -71,7 +72,7 @@ export function reviewHref(drafts: Pick<InboxItem, 'kind' | 'count'>[]): string 
   return posts === 0 && drafts.some(d => d.kind === 'outreach') ? hrefFor('drafts', { tab: 'outreach' }) : hrefFor('drafts')
 }
 
-const DECISION_LABEL: Partial<Record<InboxItem['kind'], string>> = { decision: 'Decision', clarify: 'One question first', question: 'Left open', gap: 'Only you can do this' }
+const DECISION_LABEL: Partial<Record<InboxItem['kind'], string>> = { decision: 'Decision', clarify: 'One question first', question: 'Left open', gap: 'Only you can do this', health: 'Team health' }
 
 function DecisionCard({ d }: { d: InboxItem }) {
   const who = seatLabel(d.exec)
@@ -80,6 +81,8 @@ function DecisionCard({ d }: { d: InboxItem }) {
     ? <ClarifyActions itemKey={d.key} directiveId={d.directiveId} title={d.title} options={d.options} tainted={tainted} />
     : d.kind === 'gap'
       ? <GapActions itemKey={d.key} title={d.title} options={d.options} optionKeys={d.optionKeys} fix={d.fix} directiveId={d.directiveId ?? null} tainted={tainted} />
+    : d.kind === 'health'
+      ? <HealthActions itemKey={d.key} title={d.title} seat={d.healthSeat ?? null} href={d.href} />
     : d.kind === 'question'
       ? <QuestionActions itemKey={d.key} exec={d.exec ?? null} title={d.title} directiveId={d.directiveId ?? null} tainted={tainted} />
       : <DecisionActions itemKey={d.key} recommendation={d.recommendation ?? ''} exec={d.exec ?? null} question={d.title} tainted={tainted} />
@@ -87,7 +90,8 @@ function DecisionCard({ d }: { d: InboxItem }) {
     <article aria-label="A decision for you" className="space-y-3 rounded-2xl border border-mk-line bg-mk-card px-5 py-4">
       <p className="text-sm text-mk-muted">{DECISION_LABEL[d.kind] ?? 'Decision'}{who ? ` · ${who}` : ''}{d.product ? ` · ${d.product.name}` : ''}</p>
       <h3 className="font-medium leading-snug text-mk-text">{d.title}</h3>
-      {d.kind === 'gap' && d.detail && <p className="text-sm text-mk-body">{d.detail}</p>}
+      {(d.kind === 'gap' || d.kind === 'health') && d.detail && <p className="text-sm text-mk-body">{d.detail}</p>}
+      {d.countdown && d.decisionId && <Countdown itemKey={d.key} decisionId={d.decisionId} label={d.countdown.label} kept={d.countdown.kept} />}
       {d.recommendation && (
         <p className="rounded-xl border border-mk-accent/30 bg-mk-accent/5 px-3 py-2 text-mk-body">
           <span className="font-medium text-mk-text">Recommended:</span> {d.recommendation}

@@ -117,6 +117,12 @@ describe('the claim', () => {
   })
 
   it('the claim itself refuses each stale or held row, and leaves it approved', async () => {
+    // claim_post, the publisher's own claim (claim_due_post is gone, review 4b): rows back = claimed.
+    const claim = async (id: string) => {
+      const { data, error } = await db().rpc('claim_post', { p_id: id, p_now: new Date().toISOString(), p_due: true })
+      expect(error).toBeNull()
+      return ((data ?? []) as unknown[]).length === 1
+    }
     const rows = [
       await item({ approved_at: new Date(Date.now() - 8 * DAY).toISOString() }),
       await item({ scheduled_at: new Date(Date.now() - 13 * H).toISOString() }),
@@ -124,16 +130,22 @@ describe('the claim', () => {
       await item({ scheduled_at: new Date(Date.now() + H).toISOString() }),
     ]
     for (const id of rows) {
-      const { data, error } = await db().rpc('claim_due_post', { p_id: id, p_now: new Date().toISOString() })
-      expect(error).toBeNull()
-      expect(data).toBe(false)
+      expect(await claim(id)).toBe(false)
       expect((await row(id)).status).toBe('approved')
     }
     const ok = await item()
-    expect((await db().rpc('claim_due_post', { p_id: ok, p_now: new Date().toISOString() })).data).toBe(true)
+    expect(await claim(ok)).toBe(true)
+    // The claim wrote the post's outbox row; this test sends nothing, so it removes it.
+    await db().from('outbox').delete().eq('item_id', ok)
     await pause()
     const another = await item()
-    expect((await db().rpc('claim_due_post', { p_id: another, p_now: new Date().toISOString() })).data).toBe(false)
+    expect(await claim(another)).toBe(false)
+    expect((await db().from('outbox').select('key').in('item_id', [...rows, another])).data).toEqual([])
+  })
+
+  it('claim_due_post is gone: nothing can write an outbox row that nothing settles', async () => {
+    const { error } = await db().rpc('claim_due_post', { p_id: '00000000-0000-0000-0000-000000000000', p_now: new Date().toISOString() })
+    expect(error).not.toBeNull()
   })
 
   it('Pause does not hide Away: paused, 4 days without a visit, then a visit and Resume posts nothing', async () => {
@@ -177,13 +189,21 @@ describe('the claim', () => {
   })
 
   it('a failed post keeps its original approval time', async () => {
-    stubX(503)
-    const approvedAt = new Date(Date.now() - 2 * DAY).toISOString()
-    const id = await item({ approved_at: approvedAt })
-    expect((await publishDue()).failed).toBe(1)
-    const r = await row(id)
-    expect(r.status).toBe('approved')
-    expect(Date.parse(r.approved_at)).toBe(Date.parse(approvedAt))
+    // A post waiting on the connection (X's token expired, nothing sent) keeps its approval
+    // (review 4b: any other failure goes back to drafts), and the approval never gets younger.
+    stubX(200)
+    await db().from('social_tokens').update({ token_expires_at: new Date(Date.now() - 1000).toISOString() }).eq('platform', 'twitter')
+    try {
+      const approvedAt = new Date(Date.now() - 2 * DAY).toISOString()
+      const id = await item({ approved_at: approvedAt })
+      expect((await publishDue()).failed).toBe(1)
+      const r = await row(id)
+      expect(r.status).toBe('approved')
+      expect(Date.parse(r.approved_at)).toBe(Date.parse(approvedAt))
+      expect(posted).toEqual([])
+    } finally {
+      await db().from('social_tokens').update({ token_expires_at: null }).eq('platform', 'twitter')
+    }
   })
 
   it('Release does not make an approval younger', async () => {
@@ -244,5 +264,53 @@ describe('the restore marker', () => {
     // After the commit: a restore that fails changes nothing, so it holds nothing either.
     expect(native).toMatch(/async function restore\(file\) \{[\s\S]*'commit'[\s\S]*writeFileSync\(path\.join\(SUPPORT, 'restored'\)/)
     expect(fs.readFileSync(path.join(__dirname, '../../scripts/restore-data.sh'), 'utf8')).toMatch(/supportDir\(\), "restored"/)
+  })
+})
+
+describe('next-post.json skips a platform waiting for you to reconnect (review 4b)', () => {
+  const twitter = async (fields: Record<string, unknown>) => {
+    await db().from('social_tokens').delete().neq('platform', '')
+    await db().from('social_tokens').insert([
+      { platform: 'twitter', access_token: 'tok', platform_user_id: '1', ...fields },
+      { platform: 'linkedin', access_token: 'tok-li', platform_user_id: 'li-1' },
+    ])
+  }
+  afterAll(async () => {
+    await db().from('social_tokens').delete().neq('platform', '')
+    await db().from('social_tokens').insert({ platform: 'twitter', access_token: 'tok', platform_user_id: '1' })
+  })
+
+  it('an expired X post with nothing to renew it no longer hides a later LinkedIn post', async () => {
+    const { nextPost } = await import('@/lib/social/next-post')
+    const now = Date.now()
+    const x = new Date(now + 10 * 60_000).toISOString()
+    const li = new Date(now + 40 * 60_000).toISOString()
+    await item({ platform: 'twitter', scheduled_at: x })
+    await item({ platform: 'linkedin', scheduled_at: li })
+    // X expired an hour ago, with no refresh token: it waits for you to reconnect.
+    await twitter({ token_expires_at: new Date(now - H).toISOString(), refresh_token: null })
+    expect(Date.parse((await nextPost(now)).next_due_at!)).toBe(Date.parse(li))
+    // X still good: its post is next again.
+    await twitter({ token_expires_at: new Date(now + 2 * H).toISOString() })
+    expect(Date.parse((await nextPost(now)).next_due_at!)).toBe(Date.parse(x))
+    // Not connected at all: the same as waiting.
+    await db().from('social_tokens').delete().eq('platform', 'twitter')
+    expect(Date.parse((await nextPost(now)).next_due_at!)).toBe(Date.parse(li))
+  })
+
+  it('the rule is the publisher\'s own: not connected, expired, LinkedIn without your id, X with nothing to renew it', async () => {
+    const { reconnectReason } = await import('@/lib/social/publish')
+    const now = Date.now()
+    const past = new Date(now - H).toISOString()
+    const keys = { TWITTER_CLIENT_ID: 'test-id', TWITTER_CLIENT_SECRET: 'test-secret' }
+    const row = (f: Record<string, unknown> = {}) => ({ token_expires_at: null, refresh_token: null, platform_user_id: '1', ...f })
+    expect(reconnectReason('twitter', null, now, keys)).toMatch(/isn't connected/)
+    expect(reconnectReason('linkedin', row({ token_expires_at: past }), now, keys)).toMatch(/LinkedIn connection expired/)
+    expect(reconnectReason('linkedin', row({ platform_user_id: null }), now, keys)).toMatch(/missing your user id/)
+    expect(reconnectReason('twitter', row({ token_expires_at: past }), now, keys)).toMatch(/X connection expired/)
+    expect(reconnectReason('twitter', row({ token_expires_at: past, refresh_token: 'r' }), now, {})).toMatch(/X connection expired/)
+    // X expired but renewable: it may go out now (the renewal runs at the claim).
+    expect(reconnectReason('twitter', row({ token_expires_at: past, refresh_token: 'r' }), now, keys)).toBeNull()
+    expect(reconnectReason('linkedin', row(), now, keys)).toBeNull()
   })
 })

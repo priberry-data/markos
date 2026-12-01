@@ -21,7 +21,7 @@ import { fixOptions, submitAsk } from './router'
 import { draftForGap, founderTodoFor, gapFix, gapIdOf, gapMarked, gapOptions, getGap, moveGap, type GapAction } from './gaps'
 import { addFounderTodo } from './work'
 
-export type DecisionKind = 'brief' | 'clarify' | 'question' | 'gap'
+export type DecisionKind = 'brief' | 'clarify' | 'question' | 'gap' | 'health'
 export type DecisionState = 'open' | 'approved' | 'edited' | 'not_now' | 'declined' | 'answered' | 'withdrawn'
 
 export interface DecisionRow {
@@ -41,6 +41,12 @@ export interface DecisionRow {
   answer_directive_id: string | null
   until: string | null
   created_at: string
+  /** Slice 4b-5: when an unanswered clarify, question or gap card is withdrawn (null: never). */
+  withdraw_at: string | null
+  /** When a visit first showed its countdown chip; Keep it clears it. */
+  countdown_shown_at: string | null
+  /** When Keep it was clicked (it shows once). */
+  kept_at: string | null
 }
 
 /** Brief decisions kept per local day (D17). Clarify and open questions are counted apart. */
@@ -49,7 +55,7 @@ export const BRIEF_PER_DAY = 3
 export const NOT_NOW_HOUR = 6
 export const MAX_OPTIONS = 4
 
-const COLS = 'id, key, kind, directive_id, night_id, seat, question, options, recommendation, door, tainted, state, answer, answer_directive_id, until, created_at'
+const COLS = 'id, key, kind, directive_id, night_id, seat, question, options, recommendation, door, tainted, state, answer, answer_directive_id, until, created_at, withdraw_at, countdown_shown_at, kept_at'
 
 export class DecisionError extends Error {
   constructor(message: string, readonly status = 400) { super(message) }
@@ -127,6 +133,39 @@ export async function recordQuestion(directiveId: string, text: string, seat: st
   return (data?.[0]?.id as string | undefined) ?? null
 }
 
+/**
+ * A health card (Slice 4b-4, F8), from the seat breaker (lib/company/breaker.ts):
+ *   'health:seat:<seat>:<tripped_at>'  a seat turned off after 3 failed nights: Turn it back on
+ *                                      (the Test first), Use another AI, Not now.
+ *   'health:model:<model>:<night>'     a model whose answers weren't usable: Open Your AI, Not now.
+ * Its buttons are fixed by code; none applies anything without a click. One per key, so the same
+ * trip or night never makes two.
+ */
+export async function recordHealth(h: { key: string; seat: string | null; nightId: string | null; question: string }): Promise<string | null> {
+  const { data, error } = await db().from('decisions').upsert({
+    key: h.key, kind: 'health', seat: h.seat, night_id: h.nightId, question: h.question.slice(0, 500), options: [], created_at: nowIso(),
+  }, { onConflict: 'key', ignoreDuplicates: true }).select('id')
+  if (error) throw new Error(`Could not save the health card: ${error.message}`)
+  return (data?.[0]?.id as string | undefined) ?? null
+}
+
+/** Whether a model card for this model is still waiting (open, or hidden by Not now). */
+export async function modelCardWaiting(model: string): Promise<boolean> {
+  const { data } = await db().from('decisions').select('key').eq('kind', 'health').in('state', ['open', 'not_now']).like('key', 'health:model:%')
+  return (data ?? []).some(d => String(d.key).startsWith(`health:model:${model}:`))
+}
+
+/**
+ * Turn it back on went through (the founder's click in Settings or on the card, after the Test
+ * passed: app/api/settings/models/route.ts): that seat's health cards are answered.
+ */
+export async function answerSeatHealth(seat: string): Promise<number> {
+  const { data, error } = await db().from('decisions').update({ state: 'answered', answered_by: 'founder', answered_at: nowIso(), until: null })
+    .eq('kind', 'health').eq('seat', seat).like('key', 'health:seat:%').in('state', ['open', 'not_now']).select('id')
+  if (error) throw new Error(`Could not close the health card: ${error.message}`)
+  return (data ?? []).length
+}
+
 /** Decisions waiting on the founder now: open, or a Not now whose time has passed. Oldest first. */
 export async function openDecisions(): Promise<DecisionRow[]> {
   const { data, error } = await db().from('decisions').select(COLS).in('state', ['open', 'not_now']).order('created_at').order('key')
@@ -166,7 +205,7 @@ async function unclaim(id: string, back: DecisionState, from: DecisionState) {
   await db().from('decisions').update({ state: back, answered_by: null, answered_at: null, answer: null }).eq('id', id).eq('state', from)
 }
 
-export type DecisionVerb = 'approve' | 'edit' | 'not_now' | 'no'
+export type DecisionVerb = 'approve' | 'edit' | 'not_now' | 'no' | 'keep'
 
 export interface AnswerResult { ok: true; already?: boolean; directiveId?: string; until?: string; /** A gap card: what the option did. */ did?: GapAction }
 
@@ -188,6 +227,8 @@ export async function answer(id: string, verb: DecisionVerb, opts: { option?: un
   const d = await getDecision(id)
   if (!d) throw new DecisionError('That isn’t something waiting for you', 404)
 
+  if (verb === 'keep') return keepIt(d)
+
   if (verb === 'not_now') {
     const until = notNowUntil()
     return { ok: true, already: !(await claim(id, 'not_now', { until })), until }
@@ -205,6 +246,7 @@ export async function answer(id: string, verb: DecisionVerb, opts: { option?: un
   }
 
   if (verb === 'edit') {
+    if (d.kind === 'health') throw new DecisionError('Use the buttons on the card')
     const sent = typeof opts.directiveId === 'string' && /^[0-9a-f-]{36}$/i.test(opts.directiveId) ? opts.directiveId : null
     if (!sent) throw new DecisionError('Send your version from the Ask bar first')
     const { data: ask } = await db().from('directives').select('id').eq('id', sent).maybeSingle()
@@ -221,6 +263,8 @@ export async function answer(id: string, verb: DecisionVerb, opts: { option?: un
 
   if (verb !== 'approve') throw new DecisionError('Unknown answer')
   if (d.kind === 'question') throw new DecisionError('Answer this one in your own words')
+  // A health card's buttons are their own: Turn it back on goes through Settings (the Test first).
+  if (d.kind === 'health') throw new DecisionError('Use the buttons on the card')
   // Before anything is written: a Paused click leaves the decision open and makes no ask.
   await assertNotPaused()
   if (d.tainted) throw new DecisionError(TAINTED_DECISION, 409)
@@ -260,6 +304,122 @@ export async function answer(id: string, verb: DecisionVerb, opts: { option?: un
   await db().from('decisions').update({ answer_directive_id: directiveId }).eq('id', id)
   if (d.directive_id) await db().from('directives').update({ status: 'clarified' }).eq('id', d.directive_id).eq('status', 'needs_clarity')
   return { ok: true, directiveId }
+}
+
+// ── Countdowns you can see (Slice 4b-5, D7, F4) ─────────────────────────────────────────────
+//
+// An open clarify, question or gap card is withdrawn 7 days after it was made (the database sets
+// withdraw_at when it is written: 20261228200300_countdowns.sql). From day 4 its card carries a
+// chip, "Withdraws Fri 18 Dec · Keep it". The visit that shows the chip stamps countdown_shown_at
+// (POST /api/presence, never a render), and the night withdraws it only when the date has passed,
+// the chip was shown, a later visit came and the night is a full one. Nothing is applied: a
+// withdrawal answers nothing and makes no ask; the question just goes, and a clarify's ask ends
+// Couldn't do it. Brief decisions keep D14 (withdrawn each night); health cards have no countdown.
+
+const DAY = 86400_000
+export const COUNTDOWN_KINDS: readonly DecisionKind[] = ['clarify', 'question', 'gap']
+/** The chip shows this many days before the date (from day 4 of 7). */
+export const CHIP_DAYS = 3
+export const COUNTDOWN_DAYS = 7
+/** Past this many open decisions, the lowest-ranked that aren't gap cards get CAP_DAYS (FINAL A6). */
+export const CAP_OPEN = 9
+export const CAP_DAYS = 3
+/** What a withdrawn question's ask says. */
+export const WITHDRAWN_TEXT = 'You didn’t answer in 7 days'
+
+/** Needs you's order: one-way doors first, then the oldest (lib/engine/execs/inbox.ts shows it). */
+export function rankDecisions<T extends Pick<DecisionRow, 'door' | 'created_at'>>(rows: T[]): T[] {
+  return [...rows].sort((a, b) => (a.door === b.door ? Date.parse(a.created_at) - Date.parse(b.created_at) : a.door === 'one_way' ? -1 : 1))
+}
+
+/** Whether a decision's chip shows now. */
+export function chipDue(d: Pick<DecisionRow, 'kind' | 'withdraw_at' | 'state'>, at = nowMs()): boolean {
+  return COUNTDOWN_KINDS.includes(d.kind) && !!d.withdraw_at && ['open', 'not_now'].includes(d.state) && at >= Date.parse(d.withdraw_at) - CHIP_DAYS * DAY
+}
+
+/** "Withdraws Fri 18 Dec", in this computer's time zone. */
+export function withdrawLabel(withdrawAt: string): string {
+  const d = new Date(withdrawAt)
+  const day = d.toLocaleDateString('en-GB', { weekday: 'short' })
+  const month = d.toLocaleDateString('en-GB', { month: 'short' })
+  return `Withdraws ${day} ${d.getDate()} ${month}`
+}
+
+/**
+ * The visit that showed these chips (POST /api/presence, after the visit is recorded): each one
+ * whose chip is due and not yet stamped gets countdown_shown_at. Anything else in `ids` is ignored.
+ */
+export async function stampCountdowns(ids: unknown, at = nowIso()): Promise<number> {
+  const clean = (Array.isArray(ids) ? ids : []).filter((x): x is string => typeof x === 'string' && /^[0-9a-f-]{36}$/i.test(x)).slice(0, 50)
+  if (!clean.length) return 0
+  const due = new Date(Date.parse(at) + CHIP_DAYS * DAY).toISOString()
+  const { data, error } = await db().from('decisions').update({ countdown_shown_at: at })
+    .in('id', clean).in('kind', [...COUNTDOWN_KINDS]).in('state', ['open', 'not_now'])
+    .is('countdown_shown_at', null).lte('withdraw_at', due).select('id')
+  if (error) throw new Error(`Could not save what you saw: ${error.message}`)
+  return (data ?? []).length
+}
+
+/** Keep it (a founder click, through answer()): 7 more days, once per decision. */
+async function keepIt(d: DecisionRow): Promise<AnswerResult> {
+  if (!COUNTDOWN_KINDS.includes(d.kind) || !d.withdraw_at) throw new DecisionError('This one has no countdown')
+  if (d.kept_at) throw new DecisionError('Keep it works once. Answer it, or say No')
+  const at = nowIso()
+  const withdrawAt = new Date(nowMs() + COUNTDOWN_DAYS * DAY).toISOString()
+  const { data, error } = await db().from('decisions').update({ withdraw_at: withdrawAt, kept_at: at, countdown_shown_at: null })
+    .eq('id', d.id).in('state', ['open', 'not_now']).is('kept_at', null).select('id')
+  if (error) throw new Error(`Could not keep it: ${error.message}`)
+  if (!data?.length) return { ok: true, already: true }
+  const { recordEvent } = await import('./events')
+  await recordEvent({ kind: 'founder', seat: d.seat, directiveId: d.directive_id, nightId: d.night_id, data: { decision: d.kind, answer: 'keep' } })
+  return { ok: true, until: withdrawAt }
+}
+
+/**
+ * The night's pass (a full night only: lib/engine/execs/night.ts). Code only, no AI call.
+ * 1. The cap: past CAP_OPEN open decisions, the lowest-ranked clarify and question cards you
+ *    haven't pressed Keep it on get CAP_DAYS (never a later date than they had), so their chip
+ *    shows at once.
+ * 2. Withdraws each countdown whose date has passed, whose chip a visit showed, and after which a
+ *    later visit came. It sets no answer and makes no ask.
+ */
+export async function nightCountdowns(): Promise<{ capped: number; withdrawn: number }> {
+  const supabase = db()
+  const now = nowMs()
+  let capped = 0
+  const { data: open, error } = await supabase.from('decisions').select(COLS).in('state', ['open', 'not_now'])
+  if (error) throw new Error(`Could not read your decisions: ${error.message}`)
+  const rows = (open ?? []) as DecisionRow[]
+  if (rows.length > CAP_OPEN) {
+    const capAt = new Date(now + CAP_DAYS * DAY).toISOString()
+    // One you pressed Keep it on is never cut short: its 7 more days stand (review 4b).
+    const lowest = rankDecisions(rows).reverse().filter(d => (d.kind === 'clarify' || d.kind === 'question') && !d.kept_at).slice(0, rows.length - CAP_OPEN)
+    for (const d of lowest) {
+      if (d.withdraw_at && Date.parse(d.withdraw_at) <= Date.parse(capAt)) continue
+      const { data } = await supabase.from('decisions').update({ withdraw_at: capAt }).eq('id', d.id).in('state', ['open', 'not_now']).is('kept_at', null).select('id')
+      capped += (data ?? []).length
+    }
+  }
+
+  const { data: visit } = await supabase.from('founder_events').select('at').eq('kind', 'visit').order('at', { ascending: false }).limit(1).maybeSingle()
+  const lastVisit = visit?.at ? Date.parse(visit.at as string) : null
+  let withdrawn = 0
+  for (const d of rows) {
+    if (!COUNTDOWN_KINDS.includes(d.kind) || !d.withdraw_at || !d.countdown_shown_at) continue
+    if (Date.parse(d.withdraw_at) > now) continue
+    if (lastVisit === null || lastVisit <= Date.parse(d.countdown_shown_at)) continue
+    // Conditional on the row as read: an answer or Keep it that landed meanwhile wins.
+    const { data } = await supabase.from('decisions').update({ state: 'withdrawn' })
+      .eq('id', d.id).eq('state', d.state).eq('withdraw_at', d.withdraw_at).not('countdown_shown_at', 'is', null).select('id')
+    if (!data?.length) continue
+    withdrawn++
+    if (d.kind === 'clarify' && d.directive_id) {
+      await supabase.from('directives').update({ status: 'failed', error_message: WITHDRAWN_TEXT }).eq('id', d.directive_id).eq('status', 'needs_clarity')
+    }
+    const gapId = d.kind === 'gap' ? gapIdOf(d.key) : null
+    if (gapId) await moveGap(gapId, 'open', 'declined')
+  }
+  return { capped, withdrawn }
 }
 
 /** Thrown when "Prepare it as a draft" didn't work: the card is back in Needs you. */

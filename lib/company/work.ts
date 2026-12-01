@@ -3,8 +3,10 @@
 // checks the transition table and makes a conditional update, so two writers racing on the
 // same move can never both win. Also here: the seat runs a task opens and closes, the one-hop
 // rule, the work-in-progress limit and Not now on a founder's to-do.
+import { randomUUID } from 'node:crypto'
 import { db } from '@/lib/db'
-import { nowIso } from '@/lib/utils/clock'
+import { seatRuns } from '@/lib/engine/runs'
+import { nowIso, nowMs } from '@/lib/utils/clock'
 import { OPEN_STATUSES, isOpen, type ItemStatus } from './words'
 import type { TaintKind } from './marks'
 
@@ -12,27 +14,33 @@ export { OPEN_STATUSES, isOpen }
 export type { ItemStatus }
 
 /** Who makes a move. Each edge in the table names who may make it. */
-export type Mover = 'start' | 'finish' | 'item' | 'cancel' | 'requeue' | 'recover' | 'retry' | 'reroute' | 'founder_done'
+export type Mover = 'start' | 'finish' | 'item' | 'cancel' | 'requeue' | 'recover' | 'retry' | 'reroute' | 'founder_done' | 'resume' | 'trip'
 
 const ALL_BUT: (except: ItemStatus[]) => ItemStatus[] = except =>
   (['queued', 'running', 'waiting', 'in_review', 'done', 'cannot_do', 'rejected', 'cancelled', 'failed'] as ItemStatus[]).filter(s => !except.includes(s))
 
 /**
  * The full transition table. Every edge in use before Slice 3 is kept. `rejected` (Slice 5's
- * Checker) and `waiting` (Slice 4) have no Slice 3 writer; rejected has no edge at all.
+ * Checker) has no edge at all. `waiting` (Slice 4b-1, D30): work paused for a plan reset, a night
+ * cap, a fallback refusal or a $0 billed cap, with its reason and when it may run again. A night
+ * that waited for the reset itself starts it again straight from waiting.
  */
 export const EDGES: ReadonlyArray<{ from: readonly ItemStatus[]; to: ItemStatus; by: Mover }> = [
-  { from: ['queued'], to: 'running', by: 'start' },
+  { from: ['queued', 'waiting'], to: 'running', by: 'start' },
   { from: ['running'], to: 'in_review', by: 'finish' },
   { from: ['in_review'], to: 'done', by: 'finish' },
   { from: ['queued', 'running', 'in_review'], to: 'cannot_do', by: 'item' },
   { from: ['queued', 'running', 'in_review'], to: 'failed', by: 'item' },
   { from: ['queued', 'running', 'in_review', 'waiting'], to: 'cancelled', by: 'cancel' },
-  { from: ['running'], to: 'queued', by: 'requeue' },
+  { from: ['running', 'in_review'], to: 'queued', by: 'requeue' },
+  { from: ['running'], to: 'waiting', by: 'requeue' },
+  { from: ['waiting'], to: 'queued', by: 'resume' },
   { from: ['running', 'in_review'], to: 'queued', by: 'recover' },
   { from: ['failed', 'cancelled', 'cannot_do'], to: 'queued', by: 'retry' },
   { from: ALL_BUT(['done', 'rejected']), to: 'queued', by: 'reroute' },
   { from: ['queued'], to: 'done', by: 'founder_done' },
+  // The seat breaker (Slice 4b-4): a tripped seat's queued and waiting work is Couldn't do it.
+  { from: ['queued', 'waiting'], to: 'cannot_do', by: 'trip' },
 ]
 
 export function edgeAllowed(from: ItemStatus, to: ItemStatus, by: Mover): boolean {
@@ -63,21 +71,59 @@ export type ItemPatch = Partial<{
   outcome: string | null
   cannot_do_reason: string | null
   web: boolean
+  wait_reason: WaitReason | null
+  resume_after: string | null
 }>
+
+/** Why a task is waiting (D30): the plan's reset, the night's cap, the fallback, a $0 billed cap. */
+export type WaitReason = 'plan_reset' | 'night_cap' | 'needs_plan' | 'budget'
+
+// ── leases (Slice 4b-1) ───────────────────────────────────────────────────────────────────────
+
+/** How long a claim lasts without a heartbeat, and how often the holder renews it (A20; tune). */
+export const LEASE = { ms: 5 * 60_000, heartbeatMs: 60_000 }
+
+/** Tests only: shorter leases, so a lost claim can be shown in seconds. */
+export function setLeaseForTests(ms: number, heartbeatMs: number): void {
+  if (!process.env.VITEST) throw new Error('setLeaseForTests is for tests only')
+  LEASE.ms = ms
+  LEASE.heartbeatMs = heartbeatMs
+}
+
+export const leaseUntil = (from = nowMs()) => new Date(from + LEASE.ms).toISOString()
+
+/** Statuses that hold a lease: the run is going. Any move to another status gives the lease up. */
+const LEASED: readonly ItemStatus[] = ['running', 'in_review']
+
+/**
+ * The run lost its claim: the lease ran out and the sweep gave the task back (or another worker
+ * took it). It writes nothing more and keeps nothing it made (the fence).
+ */
+export class LeaseLost extends Error {
+  constructor(message = 'This run lost its claim on the task: another run has it now.') { super(message); this.name = 'LeaseLost' }
+}
 
 /**
  * One move: a conditional update on the task's current status. Returns false when another
  * writer won (zero rows changed): the caller then does nothing more. Throws when no edge in the
  * table allows the move.
+ *
+ * `token` is the fence (4b-1): a write made by the run that claimed the task carries its lease
+ * token, and changes nothing once that claim is lost. Moves made by someone who doesn't hold the
+ * lease (cancel, reroute, the sweep) take no token. Any move out of running or in review clears
+ * the lease, and a move out of waiting clears its reason.
  */
-export async function setStatus(id: string, from: ItemStatus | readonly ItemStatus[], to: ItemStatus, opts: { by: Mover; patch?: ItemPatch; founderOnly?: boolean }): Promise<boolean> {
+export async function setStatus(id: string, from: ItemStatus | readonly ItemStatus[], to: ItemStatus, opts: { by: Mover; patch?: ItemPatch; founderOnly?: boolean; token?: string }): Promise<boolean> {
   const froms = (Array.isArray(from) ? from : [from]) as ItemStatus[]
   if (!froms.length) throw new TransitionError('No status to move from.')
   for (const f of froms) {
     if (!edgeAllowed(f, to, opts.by)) throw new TransitionError(`A task can't go from ${f} to ${to} (${opts.by}).`)
   }
   if (opts.by === 'founder_done' && !opts.founderOnly) throw new TransitionError('Only the founder ticks off their own to-do.')
-  let q = db().from('tasks').update({ ...(opts.patch ?? {}), status: to }).eq('id', id).in('status', froms)
+  const lease = LEASED.includes(to) ? {} : { lease_token: null, lease_until: null }
+  const wait = to === 'waiting' ? {} : { wait_reason: null, resume_after: null }
+  let q = db().from('tasks').update({ ...lease, ...wait, ...(opts.patch ?? {}), status: to }).eq('id', id).in('status', froms)
+  if (opts.token) q = q.eq('lease_token', opts.token)
   if (opts.by === 'founder_done') q = q.eq('exec', 'founder')
   const { data, error } = await q.select('id, exec, directive_id, night_id')
   if (error) throw new Error(`Could not move the task: ${error.message}`)
@@ -127,20 +173,37 @@ export async function closeSeatRun(runId: string, status: 'completed' | 'failed'
 }
 
 /**
- * Starts a queued task: running, with a seat run opened for it. Null when it wasn't queued any
- * more (another writer took it, or it was cancelled).
+ * Starts a queued (or waiting) task: running, with a fresh lease and a seat run opened for it, in
+ * one conditional update, so two workers racing can't both win. Null when it wasn't startable any
+ * more (another writer took it, or it was cancelled). The token fences every later write.
  */
-export async function startItem(id: string): Promise<{ task: ItemRow; runId: string } | null> {
+export async function startItem(id: string): Promise<{ task: ItemRow; runId: string; token: string } | null> {
   const { data: task } = await db().from('tasks').select('*').eq('id', id).maybeSingle()
-  if (!task || task.status !== 'queued' || task.exec === 'founder') return null
-  if (!(await setStatus(id, 'queued', 'running', { by: 'start', patch: { started_at: nowIso() } }))) return null
+  if (!task || !['queued', 'waiting'].includes(task.status as string) || task.exec === 'founder') return null
+  const token = randomUUID()
+  const at = nowIso()
+  const claim = { started_at: at, lease_token: token, lease_until: leaseUntil(), heartbeat_at: at } as ItemPatch
+  if (!(await setStatus(id, task.status as ItemStatus, 'running', { by: 'start', patch: claim }))) return null
   const runId = await openSeatRun({ seat: task.exec as string, taskId: id, nightId: task.night_id as string | null, productId: task.product_id as string | null })
-  return { task: { ...(task as ItemRow), status: 'running' }, runId }
+  return { task: { ...(task as ItemRow), status: 'running' }, runId, token }
 }
 
-/** running -> in_review: the deliver call came back and the clean-up begins. */
-export async function reviewItem(id: string): Promise<boolean> {
-  return setStatus(id, 'running', 'in_review', { by: 'finish' })
+/**
+ * Renews the claim: the lease runs on only while this token still holds it. False means the
+ * claim was lost (the sweep gave the task back, or it was cancelled or moved): stop and keep nothing.
+ */
+export async function heartbeat(id: string, token: string): Promise<boolean> {
+  const at = nowIso()
+  const { data, error } = await db().from('tasks').update({ lease_until: leaseUntil(), heartbeat_at: at })
+    .eq('id', id).eq('lease_token', token).in('status', [...LEASED]).select('id')
+  // A read that fails isn't a lost claim: the next beat tries again (the lease has minutes left).
+  if (error) return true
+  return (data ?? []).length > 0
+}
+
+/** running -> in_review: the deliver call came back and the clean-up begins. Fenced by the token. */
+export async function reviewItem(id: string, token?: string): Promise<boolean> {
+  return setStatus(id, 'running', 'in_review', { by: 'finish', token })
 }
 
 export interface FinishInput {
@@ -173,7 +236,7 @@ export function honouredCannotDo(c: FinishInput['cannotDo'], deliverable: string
  * left after the clean-up; failed ("nothing usable came back") only when the summary and the
  * deliverable are both empty (D13). Returns the final status, or null if another writer won.
  */
-export async function finishItem(id: string, runId: string | null, f: FinishInput): Promise<ItemStatus | null> {
+export async function finishItem(id: string, runId: string | null, f: FinishInput, token?: string): Promise<ItemStatus | null> {
   const summary = (f.result.summary ?? '').trim()
   const deliverable = (f.result.deliverable ?? '').trim()
   const at = nowIso()
@@ -190,7 +253,8 @@ export async function finishItem(id: string, runId: string | null, f: FinishInpu
     to = 'done'
     patch = base
   }
-  const ok = await setStatus(id, 'in_review', to, { by: to === 'done' ? 'finish' : 'item', patch })
+  // Fenced (4b-1): a run that lost its lease applies nothing.
+  const ok = await setStatus(id, 'in_review', to, { by: to === 'done' ? 'finish' : 'item', patch, token })
   // Not in review any more (cancelled, or moved to another seat meanwhile): the run was cut short.
   if (runId) {
     if (!ok) await closeSeatRun(runId, 'cancelled', 'The task was cancelled or moved before it finished.')
@@ -260,15 +324,32 @@ export async function snooze(id: string, until: string): Promise<boolean> {
 }
 
 /**
- * At boot: a task left mid-way when MarkOS stopped (running, or in its clean-up step) goes back
- * in the queue so it runs next time, and its seat run is marked failed.
+ * A task left mid-way whose lease ran out (MarkOS stopped, or the computer froze) goes back in the
+ * queue, and its seat run is marked failed. A task from before 4b has no lease and counts as run
+ * out. A live lease (this process, or a second server) is left alone. The move is conditional on
+ * the lease it saw, so a task renewed or finished meanwhile is never touched. Returns the tasks
+ * it gave back.
  */
-export async function recoverItems(): Promise<number> {
-  const { data, error } = await db().from('tasks').select('id, status').in('status', ['running', 'in_review'])
+export async function recoverItems(at: number = nowMs()): Promise<Array<{ id: string; night_id: string | null; directive_id: string | null }>> {
+  const iso = new Date(at).toISOString()
+  const { data, error } = await db().from('tasks').select('id, exec, status, lease_token, night_id, directive_id')
+    .in('status', [...LEASED]).or(`lease_until.is.null,lease_until.lt.${iso}`)
   if (error) throw new Error(`Could not read interrupted tasks: ${error.message}`)
-  let n = 0
+  const back: Array<{ id: string; night_id: string | null; directive_id: string | null }> = []
   for (const t of data ?? []) {
-    if (await setStatus(t.id as string, t.status as ItemStatus, 'queued', { by: 'recover', patch: { started_at: null } })) n++
+    if (!edgeAllowed(t.status as ItemStatus, 'queued', 'recover')) continue
+    // Conditional on the lease seen (or its absence), so a run that renewed meanwhile keeps it.
+    let q = db().from('tasks').update({ status: 'queued', started_at: null, lease_token: null, lease_until: null })
+      .eq('id', t.id as string).eq('status', t.status as string)
+    q = t.lease_token ? q.eq('lease_token', t.lease_token as string).lt('lease_until', iso) : q.is('lease_token', null)
+    const { data: moved } = await q.select('id')
+    if (!moved?.length) continue
+    // Recorded on What happened like any other move.
+    const { recordEvent } = await import('./events')
+    await recordEvent({ kind: 'status', seat: t.exec as string, taskId: t.id as string, directiveId: t.directive_id as string | null, nightId: t.night_id as string | null, data: { to: 'queued', by: 'recover', from: t.status } })
+    await seatRuns(db().from('agent_runs').update({ status: 'failed', error_message: 'Interrupted — MarkOS stopped while this ran.', completed_at: iso, updated_at: iso })
+      .eq('task_id', t.id as string).eq('status', 'running'))
+    back.push({ id: t.id as string, night_id: t.night_id as string | null, directive_id: t.directive_id as string | null })
   }
-  return n
+  return back
 }

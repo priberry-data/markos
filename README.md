@@ -27,6 +27,17 @@ on your own computer with Ollama or LM Studio. See [Choosing your AI](#choosing-
 - **When your AI stops answering at night, the night stops and you get one message saying why**; no one on the team is blamed for it.
 - **Ready for a small model on your computer.** Run the full-size Test in Settings; if the model's answers aren't reliable, MarkOS asks it for simpler ones.
 
+**Restarts pick the work back up, your asks first:**
+
+- **Close MarkOS in the middle of a job:** work that was cut off goes back in the queue and runs again from the start, and an ask you just sent still gets passed on; a post that was mid-send goes to drafts, marked “may have gone out”. Daytime work starts again when MarkOS reopens. A scheduled night shift that was cut off is picked up again if MarkOS starts before 07:00, without redoing the steps it finished; otherwise its work waits for the next night.
+- **Your asks go first.** When the team is busy on a model that does one job at a time, you see how long the current job has left, and you can stop it: when that job is a single task, Stop it moves it aside so your ask goes next.
+- **Approved posts go out within the hour even while MarkOS is closed, between 07:00 and midnight, as long as your computer is on.** A check runs every hour from 07:00 to 23:00, starts MarkOS only when a post is due within the hour, keeps it running while another post is due within the hour, then stops it. The last check is at 23:00: a post due between midnight and 07:00, or one that check didn’t see, goes out at the 07:00 check, or earlier while a night shift is running.
+- **Every post and email has one record: sent, or “may have gone out”.** When MarkOS can't tell whether a send went out, Needs you says so, and MarkOS never retries it by itself. A post the platform refuses goes back to drafts with the reason.
+- **A team member that fails three nights running is turned off until you turn it back on.** A failure caused by your AI provider never counts against it. Turn it back on runs the full-size Test first. When one model's answers aren't usable, a card in Needs you asks you to try a larger model.
+- **Questions you leave unanswered for a week are withdrawn, and you see a countdown first.** From day 4 the card says when, with Keep it for 7 more days, once. Nothing is answered for you.
+- **See how many minutes a day you spend in MarkOS.** Only minutes while MarkOS is open and in use count, and they stay on this computer.
+- **Changing the Customer team's AI provider in Settings now asks you to confirm first,** because customer emails go to that provider.
+
 ## What it is
 
 An open-source AI executive team for founders. MarkOS's agents can search the web and read
@@ -41,8 +52,9 @@ too, starts the server, checks its pages, backs up, runs a night shift and the f
 Its newest steps schedule the night shift the way install does (launchd on the Mac, a systemd
 timer or cron on Linux, Task Scheduler on Windows), check the job before removing it, then
 uninstall and check the app and shortcut are gone and the data is still there (the CI runs show
-where each step has passed). Apple-silicon Macs get the same run weekly (GitHub's arm64 Macs are often
-at capacity) and by hand before releases. MarkOS has been used day to day on a Mac.
+where each step has passed). Apple-silicon Macs get the same run every week and after each release, when GitHub has an
+Apple-silicon Mac free (its arm64 Macs are often at capacity); the last passing run was on
+30 Nov 2026. MarkOS has been used day to day on a Mac.
 
 CI also runs MarkOS against a real model on the CI machine (Ollama with a small model), through
 both its Ollama connection and its OpenAI-compatible one.
@@ -501,7 +513,11 @@ scripts/            markos.mjs (install, open, start, stop, night shift, backup;
 
 ## Licence
 
-Apache-2.0. See [LICENSE](LICENSE). MarkOS is made by [Priberry](https://priberry.com), who also make
-free tools that check AI-built apps and AI agents before launch: [Greenlit](https://greenlit.priberry.com),
-[Launch Blockers](https://greenlit.priberry.com/blockers/), [Crumple](https://crumple.priberry.com) and
-[Tare](https://tare.priberry.com).
+Apache-2.0. See [LICENSE](LICENSE). MarkOS is one of [Priberry](https://priberry.com)'s six free, open-source tools:
+
+- **[Launch Blockers](https://greenlit.priberry.com/blockers/)**: the leaks AI-built apps ship, checked in your code. `npx launch-blockers check`
+- **[Rolelock](https://github.com/priberry-data/rolelock)**: can your users raise their own role? Finds two holes in Supabase apps: signed-in users who can raise their own role, and edge functions that use the secret key with an id from the request. `npx rolelock@0.1.1 ./my-app`
+- **[Greenlit](https://greenlit.priberry.com)**: what a stranger can see in your live app. `npx greenlitlab yourapp.com`
+- **[Crumple](https://crumple.priberry.com)**: a crash-test lab for AI coding agents. `npx crumplelab attack`
+- **[Tare](https://tare.priberry.com)**: where your coding agent's tokens go. `npx tarelab`
+- **MarkOS**: an AI exec team on your own computer. `git clone https://github.com/priberry-data/markos && cd markos && ./install.sh`

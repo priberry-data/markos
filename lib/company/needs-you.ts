@@ -15,8 +15,8 @@ import { localZone, nowMs } from '@/lib/utils/clock'
 
 export { approvalAsk, NOT_NOW_HOUR } from '@/lib/company/decisions'
 
-export type NeedsYouVerb = 'approve' | 'edit' | 'not_now' | 'no' | 'seen'
-export const NEEDS_YOU_VERBS: readonly NeedsYouVerb[] = ['approve', 'edit', 'not_now', 'no', 'seen']
+export type NeedsYouVerb = 'approve' | 'edit' | 'not_now' | 'no' | 'seen' | 'keep'
+export const NEEDS_YOU_VERBS: readonly NeedsYouVerb[] = ['approve', 'edit', 'not_now', 'no', 'seen', 'keep']
 
 export class NeedsYouError extends Error {
   constructor(message: string, readonly status = 400) { super(message) }
@@ -55,6 +55,7 @@ export function parseItemKey(key: unknown): ItemKey | null {
 export function verbAllowed(kind: ItemKey['kind'], verb: NeedsYouVerb): boolean {
   if (kind === 'decision') return verb !== 'seen'
   if (kind === 'warning') return verb === 'seen'
+  // Keep it (Slice 4b-5) is a decision's countdown only.
   return verb === 'not_now'
 }
 

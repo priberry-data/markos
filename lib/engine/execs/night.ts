@@ -2,7 +2,8 @@ import { db } from '@/lib/db'
 import { now, nowIso, nowMs } from '@/lib/utils/clock'
 import { AGENT_KEYS, modelFor, teamDefault } from '@/lib/llm/models'
 import { ProviderError } from '@/lib/llm/types'
-import { startJob } from '@/lib/utils/jobs'
+import { cancelJob, startJob } from '@/lib/utils/jobs'
+import { LEASE, LeaseLost, leaseUntil, setStatus } from '@/lib/company/work'
 import { holdState } from '@/lib/company/controls'
 import { CapReached, ZERO_BILLED, billedRef, spendCapHit, spendScope, withNight, withSpend } from '@/lib/company/call'
 import { DEFAULT_BILLED_USD, billedCapFrom, billedUsd, isLocalModel, modelPriceUnknown, spendLabel, summariseSpend } from '@/lib/company/spend'
@@ -18,7 +19,8 @@ import { createTasks, executeTask, zeroBilled } from './tasks'
 import { runChecks } from './qa'
 import { draftOutreach } from './customers'
 import { purgeOldEvents } from '@/lib/company/events'
-import { aiCauseOf, faultOf, hhmm, type Fault } from '@/lib/company/faults'
+import { NOTHING_USABLE, aiCauseOf, faultOf, hhmm, type Fault } from '@/lib/company/faults'
+import { TRIPPED_TEXT, listSeats } from '@/lib/company/seats'
 import { MADE_HERE, NEEDS_WEB, NEEDS_WEB_OR_FILES, madeOnLine, nextMorning, readyFallback } from '@/lib/company/fallback'
 import { MOVED, REPEAT_SKIPPED } from '@/lib/company/planner'
 import { seatModel, withFallback } from '@/lib/company/llm'
@@ -26,6 +28,7 @@ import type { QueuedTask } from '@/lib/company/routines'
 import type { ModelRef } from '@/lib/llm/types'
 import { refToString } from '@/lib/llm/models'
 import { LocalOnlyRefused } from '@/lib/company/local'
+import { MOVED_ASIDE, Preempted, priorityOf, withPlace } from '@/lib/company/wakes'
 import { EXECS } from './roster'
 import { hrefFor } from '@/lib/ui/route-map'
 import { sendMorningEmail } from '@/lib/company/brief-email'
@@ -65,6 +68,8 @@ export type LogEntry = {
   fault?: Fault
   /** For a provider fault: one plain line on what the AI did (the banner's reason). */
   cause?: string
+  /** For a model fault: the model that answered (the model card counts it, Slice 4b-4). */
+  model?: string
 }
 /** A step's seat: an exec key, or 'chief_of_staff'. */
 type Seat = ExecKey | 'chief_of_staff'
@@ -78,9 +83,12 @@ type Seat = ExecKey | 'chief_of_staff'
  */
 export type SmallNight = 'pause' | 'away' | null
 
-export function smallNightFor(hold: Awaited<ReturnType<typeof holdState>>, trigger: 'schedule' | 'manual'): SmallNight {
+export type NightTrigger = 'schedule' | 'manual' | 'resume'
+
+export function smallNightFor(hold: Awaited<ReturnType<typeof holdState>>, trigger: NightTrigger): SmallNight {
   if (hold.hold.kind === 'paused') return 'pause'
-  if (trigger === 'schedule' && hold.holdsSends) return 'away'
+  // A resumed night picks up a scheduled one, so Away shrinks it the same way.
+  if (trigger !== 'manual' && hold.holdsSends) return 'away'
   return null
 }
 
@@ -99,18 +107,22 @@ export const NIGHT_BILLED_USD = DEFAULT_BILLED_USD
  * onlyProducts: limit the shift to these products (used by tests; never touches the rest).
  * budgets: caps instead of Settings' (used by tests).
  * routines: run your repeats on a scoped night too (tests only; a full night always runs them).
+ * breaker: run the seat breaker on a scoped night too (tests only; a full night always runs it).
+ * countdowns: withdraw unanswered questions on a scoped night too (tests only; likewise).
+ * resumedFrom: the interrupted night this one picks up (trigger 'resume', Slice 4b-1).
  */
-export async function startNight(trigger: 'schedule' | 'manual' = 'manual', opts: { onlyProducts?: string[]; budgets?: NightBudgets; routines?: boolean } = {}): Promise<string> {
+export async function startNight(trigger: NightTrigger = 'manual', opts: { onlyProducts?: string[]; budgets?: NightBudgets; routines?: boolean; breaker?: boolean; countdowns?: boolean; resumedFrom?: string } = {}): Promise<string> {
   // Decided before the row is written, so a Paused night is a small night, never a refusal that
   // leaves a row stuck at "running" (which would block every later night).
   const small = smallNightFor(await holdState(), trigger)
   // The check for a running night and the insert are one locked step in the database, so two
-  // starts at once (the schedule and Run now) make one night.
-  const { data, error } = await db().rpc('markos_start_night', { p_trigger: trigger })
+  // starts at once (the schedule and Run now) make one night. A running night whose lease ran out
+  // (MarkOS stopped) is marked interrupted there first; the new night holds a lease of its own.
+  const { data, error } = await db().rpc('markos_start_night', { p_trigger: trigger, p_now: nowIso(), p_resumed_from: opts.resumedFrom ?? null })
   if (error) throw new Error(`Could not start the night shift: ${error.message}`)
-  const { id, created } = data as { id: string; created: boolean }
+  const { id, created, token } = data as { id: string; created: boolean; token?: string }
   if (!created) return id
-  startJob(`night:${id}`, signal => runNight(id, signal, { ...opts, small }), { allowWhilePaused: small === 'pause' })
+  startJob(`night:${id}`, signal => runNight(id, signal, { ...opts, small, token }), { allowWhilePaused: small === 'pause' })
   return id
 }
 
@@ -135,16 +147,73 @@ export function isLateStart(at: Date): boolean {
   return at.getHours() >= MORNING_HOUR && at.getHours() < 20
 }
 
-export async function runNight(nightId: string, signal: AbortSignal, opts: { onlyProducts?: string[]; small?: SmallNight; budgets?: NightBudgets; routines?: boolean } = {}) {
-  // Every AI call in here carries the night's id on its call event (What happened counts them).
-  return withNight(nightId, () => runNightSteps(nightId, signal, opts))
+type NightOpts = { onlyProducts?: string[]; small?: SmallNight; budgets?: NightBudgets; routines?: boolean; breaker?: boolean; countdowns?: boolean; token?: string; resumedFrom?: string }
+
+export async function runNight(nightId: string, signal: AbortSignal, opts: NightOpts = {}) {
+  // The night's lease (Slice 4b-1): renewed every minute on a timer. A renewal that finds the claim
+  // gone (the sweep marked the night interrupted while this process slept) stops the night, and
+  // every write it would still make is fenced by the token, so it can't overwrite what came after.
+  const beat = opts.token ? setInterval(() => {
+    nightHeartbeat(nightId, opts.token!).then(held => { if (!held) cancelJob(`night:${nightId}`, new LeaseLost('This night lost its claim: MarkOS marked it interrupted while it was away.')) }, () => undefined)
+  }, LEASE.heartbeatMs) : null
+  beat?.unref?.()
+  try {
+    // Every AI call in here carries the night's id on its call event (What happened counts them).
+    return await withNight(nightId, () => runNightSteps(nightId, signal, opts))
+  } finally {
+    if (beat) clearInterval(beat)
+  }
 }
 
-async function runNightSteps(nightId: string, signal: AbortSignal, opts: { onlyProducts?: string[]; small?: SmallNight; budgets?: NightBudgets; routines?: boolean }) {
+/** Renews the night's lease while this token holds it. False: the claim is gone. */
+export async function nightHeartbeat(nightId: string, token: string): Promise<boolean> {
+  const { data, error } = await db().from('nights').update({ lease_until: leaseUntil(), heartbeat_at: nowIso() })
+    .eq('id', nightId).eq('lease_token', token).eq('status', 'running').select('id')
+  if (error) return true
+  return (data ?? []).length > 0
+}
+
+/**
+ * At the start of a night: work that waited for a night (a cap reached last night, a fallback
+ * refusal, a $0 refusal, or a plan reset at an unknown time) goes back in the queue. A wait with a
+ * time still ahead (a plan that resets at 14:00 tomorrow) keeps waiting.
+ */
+async function resumeWaitingForNight(): Promise<number> {
+  const { data } = await db().from('tasks').select('id, resume_after').eq('status', 'waiting')
+  let n = 0
+  for (const t of data ?? []) {
+    if (t.resume_after && Date.parse(t.resume_after as string) > nowMs()) continue
+    if (await setStatus(t.id as string, 'waiting', 'queued', { by: 'resume' }).catch(() => false)) n++
+  }
+  return n
+}
+
+async function runNightSteps(nightId: string, signal: AbortSignal, opts: NightOpts) {
   const scoped = Boolean(opts.onlyProducts?.length)
   const supabase = db()
   const started = now()
   const log: LogEntry[] = []
+  // Fenced by the night's lease: a night that lost its claim writes nothing (Slice 4b-1).
+  const nightRow = () => {
+    const q = supabase.from('nights')
+    return { update: (fields: Record<string, unknown>) => (opts.token ? q.update(fields).eq('id', nightId).eq('lease_token', opts.token) : q.update(fields).eq('id', nightId)) }
+  }
+  /**
+   * A resumed night (Slice 4b-1, part 3) picks up an interrupted one: the steps it finished are
+   * carried over and not run again (by step name, which names the product), so the brief covers both.
+   */
+  const doneBefore = new Set<string>()
+  if (opts.resumedFrom) {
+    const { data: prev } = await supabase.from('nights').select('log, started_at').eq('id', opts.resumedFrom).maybeSingle()
+    for (const l of ((prev?.log ?? []) as LogEntry[])) {
+      if (l.status !== 'done') continue
+      doneBefore.add(l.step)
+      log.push({ ...l, detail: `${l.detail ? `${l.detail} ` : ''}(before MarkOS closed)` })
+    }
+    const at = (prev?.log as LogEntry[] | undefined)?.at(-1)?.at ?? prev?.started_at
+    log.push({ at: nowIso(), step: 'Picked up', status: 'done', detail: `Last night stopped${at ? ` at ${hhmm(new Date(at as string))}` : ''} when MarkOS closed. Picking up where it stopped.` })
+  }
+  if (!opts.small) await resumeWaitingForNight().catch(() => 0)
   const { data: profile } = await supabase.from('profiles').select('night_budget_usd, run_budget_usd, night_billed_usd').eq('id', 1).maybeSingle()
   const budget = opts.budgets?.nightUsd ?? Number(profile?.night_budget_usd ?? 20)
   /** Billed per call (API keys), apart from the API-equivalent cap above (F3). Null in Settings: $5. */
@@ -155,7 +224,7 @@ async function runNightSteps(nightId: string, signal: AbortSignal, opts: { onlyP
   const runBudget = opts.budgets?.runUsd ?? Number(profile?.run_budget_usd ?? 1)
 
   const save = (fields: Record<string, unknown> = {}) =>
-    supabase.from('nights').update({ log, ...fields }).eq('id', nightId).then(({ error }) => {
+    nightRow().update({ log, ...fields }).then(({ error }) => {
       if (error) console.error('[night] could not save progress:', error.message)
     })
 
@@ -223,14 +292,30 @@ async function runNightSteps(nightId: string, signal: AbortSignal, opts: { onlyP
   const inScope = <T>(fn: () => Promise<T>) => (fallback ? withFallback(fallback, fn) : fn())
   /** Your asks refused at $0 tonight (a paid search or shape model): not tried again tonight (round 4). */
   const refusedTonight = new Set<string>()
+  /** The seats the seat breaker turned off (Slice 4b-4): their steps are skipped. */
+  const trippedSeats = new Set<string>((await listSeats()).filter(s => s.tripped_at).map(s => s.key))
 
   /**
    * Run one step; usage limits wait for the reset when that's before morning. needsWeb: a step
    * the fallback skips (D24), checked on every attempt, so a plan that runs out in the middle of
    * the step doesn't re-run it on this computer's model. Resolves true when the step finished.
    */
-  const step = async (name: string, fn: () => Promise<string | void>, seat?: Seat, opts: { needsWeb?: boolean } = {}): Promise<boolean> => {
+  /**
+   * Every step waits for its place in the scheduler (Slice 4b-2, lib/company/wakes.ts), with the
+   * priority of its work (origin), so your ask typed at 03:00 waits only for the step in front of
+   * it. preemptible: a step that runs one queued task, which Stop it can move aside. `fn` gets the
+   * step's own signal: the night's Stop and Pause, or a pre-empt of this step only.
+   */
+  const step = async (name: string, fn: (stepSignal: AbortSignal) => Promise<string | void>, seat?: Seat, opts: { needsWeb?: boolean; origin?: string | null; preemptible?: boolean } = {}): Promise<boolean> => {
     if (signal.aborted) throw new StopNight('Stopped by you.', 'stopped')
+    // Finished before MarkOS closed (a resumed night): carried over, never run twice.
+    if (doneBefore.has(name)) return true
+    // A seat the seat breaker turned off (4b-4) does nothing until you turn it back on.
+    if (seat && trippedSeats.has(seat)) {
+      log.push({ at: nowIso(), seat, step: name, status: 'skipped', detail: TRIPPED_TEXT })
+      await save()
+      return false
+    }
     await syncNight()
     const hit = spendCapHit(night, nowMs())
     if (hit) throw new StopNight(hit.message)
@@ -240,11 +325,25 @@ async function runNightSteps(nightId: string, signal: AbortSignal, opts: { onlyP
         await save()
         return false
       }
-      // Per attempt, so a wait for a usage-limit reset isn't counted inside the step.
-      const startedAt = nowIso()
+      // Per attempt, so a wait for a usage-limit reset (or for the step's place) isn't counted inside the step.
+      let startedAt = nowIso()
       const entry = (status: LogEntry['status'], detail?: string): LogEntry => ({ at: nowIso(), startedAt, ...(seat ? { seat } : {}), step: name, status, detail })
+      // The step's own signal: follows the night's, and Stop it aborts only this one (Preempted).
+      const own = new AbortController()
+      const follow = () => own.abort(signal.reason)
+      signal.addEventListener('abort', follow, { once: true })
+      const movedAside = () => own.signal.reason instanceof Preempted && !signal.aborted
       try {
-        const detail = await inScope(() => withSpend(night, fn))
+        const detail = await inScope(() => withPlace(
+          { name, seat: seat ?? null, origin: opts.origin ?? null, signal, preempt: opts.preemptible ? () => own.abort(new Preempted()) : undefined },
+          () => { startedAt = nowIso(); return withSpend(night, () => fn(own.signal)) },
+        )).finally(() => signal.removeEventListener('abort', follow))
+        // Moved aside for your ask: the task is back in the queue (never failed) and runs again later.
+        if (movedAside()) {
+          log.push(entry('skipped', MOVED_ASIDE))
+          await save()
+          return false
+        }
         const made = fallback ? MADE_HERE : ''
         log.push(entry('done', detail ? `${detail}${made ? ` ${made}` : ''}` : made || undefined))
         await save()
@@ -252,8 +351,15 @@ async function runNightSteps(nightId: string, signal: AbortSignal, opts: { onlyP
         firstCause = null
         return true
       } catch (err) {
+        if (movedAside()) {
+          log.push(entry('skipped', MOVED_ASIDE))
+          await save()
+          return false
+        }
         // Stopped by you in the middle of this step: logged as stopped, never as failed (round 5).
         if (signal.aborted) { log.push(entry('skipped', 'Stopped by you.')); await save(); throw new StopNight('Stopped by you.', 'stopped') }
+        // The task didn't run (someone else moved it): skipped, no fault, the night goes on.
+        if (err instanceof TaskNotRun) { log.push(entry('skipped', NOT_RUN)); await save(); return false }
         // A night cap reached in the middle of this step: the night stops here, cleanly.
         if (err instanceof CapReached && err.scope === 'night') throw new StopNight(err.message, 'cap')
         // A paid key refused by a $0 billed cap: skipped with the reason, never a failure, so a $0
@@ -266,7 +372,9 @@ async function runNightSteps(nightId: string, signal: AbortSignal, opts: { onlyP
         }
         const fault = faultOf(err) ?? undefined
         const cause = aiCauseOf(err) ?? undefined
-        const stamped = (status: LogEntry['status'], detail?: string): LogEntry => ({ ...entry(status, detail), ...(fault ? { fault } : {}), ...(cause ? { cause } : {}) })
+        // A model fault names the model that answered, for the model card (4b-4).
+        const model = fault === 'model' && seat ? refToString(fallback ?? seatModel(seat)) : undefined
+        const stamped = (status: LogEntry['status'], detail?: string): LogEntry => ({ ...entry(status, detail), ...(fault ? { fault } : {}), ...(cause ? { cause } : {}), ...(model ? { model } : {}) })
         if (fallback && err instanceof LocalOnlyRefused) {
           // The model is no longer on this computer (an OLLAMA_HOST changed in the night): the
           // night leaves the fallback and stops. Anything else refused (the web, your files)
@@ -284,7 +392,7 @@ async function runNightSteps(nightId: string, signal: AbortSignal, opts: { onlyP
           const team = teamDefault()
           if (team && team.provider !== 'claude-code') {
             const when = err.resetAt ? ` (it resets at ${err.resetAt.toLocaleTimeString()})` : ''
-            log.push(stamped('skipped', `Claude Code reached the Claude plan’s usage limit${when}. This team runs on another AI, so just this step is skipped (an instruction you queued stays queued for the next run); the rest of the night goes on.`))
+            log.push(stamped('skipped', `Claude Code reached the Claude plan’s usage limit${when}. This team runs on another AI, so just this step is skipped (an instruction you queued waits for the next run); the rest of the night goes on.`))
             await save()
             return false
           }
@@ -408,12 +516,18 @@ async function runNightSteps(nightId: string, signal: AbortSignal, opts: { onlyP
     for (const c of connected) {
       if (await movedStep(`data:${c.id}`, `Data · ${c.name}`, 'data')) continue
       if (await refusedStep(`data:${c.id}`, `Data · ${c.name}`, 'data')) continue
-      if (signal.aborted) throw new StopNight('Stopped by you.', 'stopped')
-      const [id] = await createTasks([{
-        exec: 'data', productId: c.id, origin: 'night', nightId,
-        task: 'Compute this week’s core numbers: total users, new sign-ups this week vs last, active users this week, the main key action, and paying users and revenue this month if those tables exist. Exclude test and internal accounts, and say how.',
-      }])
-      await step(`Data · ${c.name}`, async () => { await executeTask(id, signal, { budgetUsd: runBudget }); return 'Core numbers computed from the database' }, 'data')
+      // The task is written inside the step (4b): a resumed night skips a step it already
+      // finished without writing anything, a stop arriving meanwhile leaves nothing queued, and a
+      // re-run after a usage-limit wait uses the task it already made.
+      let id: string | undefined
+      await step(`Data · ${c.name}`, async () => {
+        id ??= await nightTask(signal, {
+          exec: 'data', productId: c.id, origin: 'night', nightId,
+          task: 'Compute this week’s core numbers: total users, new sign-ups this week vs last, active users this week, the main key action, and paying users and revenue this month if those tables exist. Exclude test and internal accounts, and say how.',
+        })
+        await runTask(id, signal, { budgetUsd: runBudget })
+        return 'Core numbers computed from the database'
+      }, 'data')
     }
 
     // 1. Learn any product the team hasn't read yet (a draft for the founder to confirm).
@@ -450,7 +564,7 @@ async function runNightSteps(nightId: string, signal: AbortSignal, opts: { onlyP
           if (taskId === undefined) taskId = await runRoutine(r, nightId, nightDate)
           if (!taskId) return 'Already ran in this period'
           try {
-            await executeTask(taskId, signal, { budgetUsd: runBudget })
+            await runTask(taskId, signal, { budgetUsd: runBudget })
           } catch (err) {
             // A paid key refused mid-task at $0: the claim is taken back too.
             if (zeroBilled(err)) await releaseRun(r.id, nightDate, r.cadence).catch(() => undefined)
@@ -483,14 +597,15 @@ async function runNightSteps(nightId: string, signal: AbortSignal, opts: { onlyP
         continue
       }
       if (await refusedStep(null, `Prospecting · ${p.name}`, 'sales')) continue
-      // Stopped: no task is written, so a stopped night leaves nothing queued (round 5).
-      if (signal.aborted) throw new StopNight('Stopped by you.', 'stopped')
-      const [prospecting] = await createTasks([{
-        exec: 'sales', productId: p.id, origin: 'night', nightId,
-        task: `Find up to 8 new organisations worth approaching for ${p.name} — design partners, customers, colleges, partners or communities, whichever fits its goals. Skip anyone already in the pipeline. Draft a short pitch for each.`,
-      }])
+      // Stopped: no task is written, so a stopped night leaves nothing queued (round 5); written
+      // inside the step, so no window is left between the check and the write (4b).
+      let prospecting: string | undefined
       await step(`Prospecting · ${p.name}`, async () => {
-        await executeTask(prospecting, signal, { budgetUsd: runBudget })
+        prospecting ??= await nightTask(signal, {
+          exec: 'sales', productId: p.id, origin: 'night', nightId,
+          task: `Find up to 8 new organisations worth approaching for ${p.name} — design partners, customers, colleges, partners or communities, whichever fits its goals. Skip anyone already in the pipeline. Draft a short pitch for each.`,
+        })
+        await runTask(prospecting, signal, { budgetUsd: runBudget })
         return 'Prospects added to the pipeline'
       }, 'sales', { needsWeb: true })
     }
@@ -547,6 +662,28 @@ async function runNightSteps(nightId: string, signal: AbortSignal, opts: { onlyP
     }
   }
 
+  // The seat breaker and the model card (Slice 4b-4): code only, at the end of a full night (it
+  // checks the log itself for Paused, Away and a late start), before the brief, which carries its
+  // lines. A test night scoped to some products runs it only when asked.
+  let breakerLines: string[] = []
+  if ((!scoped || opts.breaker) && !signal.aborted && !opts.small) {
+    const { runBreaker } = await import('@/lib/company/breaker')
+    breakerLines = (await runBreaker({ id: nightId, started_at: started.toISOString(), log }).catch(err => {
+      console.error('[markos] the seat breaker could not run:', (err as Error).message)
+      return { lines: [] as string[] }
+    })).lines
+  }
+
+  // Countdowns (Slice 4b-5, D7): on a full night only (never Paused, Away or a late start), the
+  // cap at 9 and the withdrawal of questions whose countdown you saw. Code only; nothing applied.
+  if ((!scoped || opts.countdowns) && !signal.aborted && !opts.small) {
+    const { fullNight } = await import('@/lib/company/breaker')
+    if (fullNight(log)) {
+      const { nightCountdowns } = await import('@/lib/company/decisions')
+      await nightCountdowns().catch(err => console.error('[markos] could not check the countdowns:', (err as Error).message))
+    }
+  }
+
   // 6. The morning brief — written even after a short night, so the founder
   //    always wakes up to an honest account.
   let brief: MorningBrief | null = null
@@ -578,21 +715,30 @@ async function runNightSteps(nightId: string, signal: AbortSignal, opts: { onlyP
       brief = await inScope(() => withSpend(briefScope, () => writeBrief(nightId)))
       if (fallback) {
         brief = madeOn(brief)
-        await supabase.from('nights').update({ brief }).eq('id', nightId)
+        await nightRow().update({ brief })
       }
     } catch (err) {
       // Only the brief was refused by the billed cap: the night itself wasn't cut short.
       const onlyBrief = !stopped && err instanceof CapReached && err.cap === 'dollars'
       brief = madeOn(fallbackBrief(log, stopped ?? describeFailure(err).message, { onlyBrief }))
-      await supabase.from('nights').update({ brief }).eq('id', nightId)
+      await nightRow().update({ brief })
     }
   }
 
+  // The breaker's lines ("Analytics failed two nights running") go first among the brief's risks,
+  // written by code whoever wrote the rest.
+  if (brief && breakerLines.length) {
+    brief = { ...brief, risks: [...breakerLines, ...(brief.risks ?? []).filter(r => !breakerLines.includes(r))] }
+    await nightRow().update({ brief })
+  }
+
   const failed = log.filter(l => l.status === 'failed').length
+  // A night that lost its claim (LeaseLost) writes nothing: the fenced save changes no row.
   await save({
     status: signal.aborted ? 'cancelled' : stopped ? 'partial' : failed ? 'partial' : 'completed',
     paused_reason: stopped,
     finished_at: nowIso(),
+    lease_until: null,
   })
   // The event log keeps 30 days; never fails the night.
   await purgeOldEvents().catch(() => 0)
@@ -602,6 +748,83 @@ async function runNightSteps(nightId: string, signal: AbortSignal, opts: { onlyP
     // everything itself and records its outcome; it never fails or changes the night.
     await sendMorningEmail(nightId).catch(() => null)
   }
+}
+
+/** What an interrupted night's brief says when it can only be written by code. */
+export const stoppedLine = (at: Date) => `Last night stopped at ${hhmm(at)} when MarkOS closed.`
+
+/**
+ * Slice 4b-1, part 3: after the lease sweep marked nights interrupted (MarkOS closed mid-night).
+ * The latest one that ran on the schedule (or was itself a resumed night) is picked up:
+ *   - before the next 07:00 after it started: a resumed night starts, carrying over every step it
+ *     finished, so the brief covers both;
+ *   - after that: no AI work, only a brief written by code that says when it stopped.
+ * Never while Paused, Away or under a restore hold, and never in a server started only to post
+ * (lib/company/leases.ts mayWake). A night a restore failed is never one the sweep marks, so a
+ * restored row can't start a resumed night. Returns what it did.
+ */
+export async function pickUpInterruptedNight(
+  interrupted: Array<{ id: string; trigger: string | null; started_at: string | null }>,
+  at: Date = now(),
+  start: (trigger: 'resume', opts: { resumedFrom: string }) => Promise<string> = startNight,
+): Promise<'resumed' | 'brief' | null> {
+  const { mayWake } = await import('@/lib/company/leases')
+  const latest = interrupted.filter(n => n.trigger === 'schedule' || n.trigger === 'resume')
+    .sort((a, b) => Date.parse(b.started_at ?? '') - Date.parse(a.started_at ?? ''))[0]
+  if (!latest?.started_at) return null
+  const startedAt = new Date(latest.started_at)
+  // An interrupted night from days ago is history, not something to pick up.
+  if (at.getTime() - startedAt.getTime() > DAY) return null
+  const { restoredMarkerPath } = await import('@/lib/company/boot')
+  const fs = await import('node:fs')
+  if (fs.existsSync(restoredMarkerPath())) return null
+  const hold = await holdState(at)
+  if (hold.hold.kind !== 'none') return null
+  const { data: row } = await db().from('nights').select('log, brief').eq('id', latest.id).maybeSingle()
+  const log = (row?.log ?? []) as LogEntry[]
+  const lastAt = log.at(-1)?.at ? new Date(log.at(-1)!.at) : startedAt
+  if (at.getTime() < nextMorning(startedAt, MORNING_HOUR).getTime()) {
+    // AI work starts only in a server that may start work by itself (not Paused, not the post check).
+    if (!mayWake()) return null
+    await start('resume', { resumedFrom: latest.id })
+    return 'resumed'
+  }
+  if (row?.brief) return null
+  const brief = fallbackBrief(log, stoppedLine(lastAt))
+  await db().from('nights').update({ brief }).eq('id', latest.id).eq('status', 'failed')
+  await notify(null, { type: 'brief', title: 'Your morning brief is ready', message: brief.headline, actionUrl: hrefFor('today') })
+  return 'brief'
+}
+
+/**
+ * A task the night writes for itself (Data, Prospecting), inside its step. Checked for Stop just
+ * before and just after the write: a Stop that lands while it is written cancels the new task, so
+ * a stopped night leaves nothing queued (closes review 4a's last Stop window).
+ */
+/**
+ * One task inside a night step. A task that came back with nothing usable (D13) fails the step
+ * with NOTHING_USABLE, so the night's log says `fault: 'seat'`: what the seat breaker counts
+ * (Slice 4b-4). executeTask itself doesn't throw for it (a daytime task just ends failed).
+ */
+export async function runTask(id: string, signal: AbortSignal, opts: { budgetUsd?: number } = {}): Promise<void> {
+  const end = await executeTask(id, signal, opts)
+  if (end === 'failed') throw new Error(NOTHING_USABLE)
+  // Not run, or someone else moved it (cancelled, re-claimed, moved aside): never logged as done.
+  if (end === null && !signal.aborted) throw new TaskNotRun()
+}
+
+/** The night's step for a task that didn't run (it was cancelled, moved or claimed elsewhere). */
+export const NOT_RUN = 'Not run: the task was cancelled or moved before it finished.'
+class TaskNotRun extends Error { constructor() { super(NOT_RUN); this.name = 'TaskNotRun' } }
+
+export async function nightTask(signal: AbortSignal, row: Parameters<typeof createTasks>[0][number]): Promise<string> {
+  if (signal.aborted) throw new StopNight('Stopped by you.', 'stopped')
+  const [id] = await createTasks([row])
+  if (signal.aborted) {
+    await setStatus(id, 'queued', 'cancelled', { by: 'cancel', patch: { error_message: 'Stopped by you.', finished_at: nowIso() } }).catch(() => false)
+    throw new StopNight('Stopped by you.', 'stopped')
+  }
+  return id
 }
 
 /** The night log's one line for queued work whose seat's paid key is off at $0 (round 3). */
@@ -617,7 +840,7 @@ async function marketingPass(p: PortfolioProduct, signal: AbortSignal): Promise<
   const status = brain?.strategy_status ?? 'none'
 
   if (status === 'none') {
-    const runId = await startLaunch(p.id)
+    const runId = await startLaunch(p.id, { signal })
     const run = await waitForRun(runId, signal)
     return run === 'awaiting_approval' ? 'Research and a strategy draft are ready for your approval' : `Planning ${run}`
   }
@@ -680,7 +903,7 @@ async function waitForRun(runId: string, signal: AbortSignal): Promise<string> {
 
 async function runQueuedTasks(
   nightId: string,
-  step: (name: string, fn: () => Promise<string | void>, seat?: ExecKey) => Promise<unknown>,
+  step: (name: string, fn: (stepSignal: AbortSignal) => Promise<string | void>, seat?: ExecKey, opts?: { origin?: string | null; preemptible?: boolean }) => Promise<unknown>,
   signal: AbortSignal,
   runBudget: number,
   onlyProducts: string[] | undefined,
@@ -719,18 +942,30 @@ async function runQueuedTasks(
     else if (cancelled) log[at] = { ...log[at], detail }
     await save()
   }
+  // Your asks' and decisions' work first, then repeats, then the team's own (Slice 4b-2, the same
+  // order as the scheduler's); then by each task's priority; then oldest first.
   const order = { high: 0, normal: 1, low: 2 } as const
-  for (const t of runnable.sort((a, b) => order[a.priority as keyof typeof order] - order[b.priority as keyof typeof order])) {
-    await step(`${EXECS[t.exec as ExecKey]?.title ?? t.exec} · ${String(t.task).slice(0, 60)}`, async () => {
+  const rank = (t: QueuedTask) => priorityOf('task', t.root_origin ?? t.origin)
+  const sorted = runnable.sort((a, b) => rank(a) - rank(b) || order[a.priority as keyof typeof order] - order[b.priority as keyof typeof order])
+  const run = async (t: QueuedTask) => {
+    const name = `${EXECS[t.exec as ExecKey]?.title ?? t.exec} · ${String(t.task).slice(0, 60)}`
+    await step(name, async stepSignal => {
       await db().from('tasks').update({ night_id: nightId }).eq('id', t.id)
       try {
-        await executeTask(t.id as string, signal, { budgetUsd: runBudget })
+        await runTask(t.id as string, stepSignal, { budgetUsd: runBudget })
       } catch (err) {
         if (zeroBilled(err)) refusedTonight.add(t.id)
         throw err
       }
-    }, (EXECS[t.exec as ExecKey] ? t.exec : undefined) as ExecKey | undefined)
+    }, (EXECS[t.exec as ExecKey] ? t.exec : undefined) as ExecKey | undefined, { origin: t.root_origin ?? t.origin, preemptible: true })
+    const last = log[log.length - 1]
+    return last?.step === name && last.detail === MOVED_ASIDE
   }
+  const movedAside: QueuedTask[] = []
+  for (const t of sorted) if (await run(t)) movedAside.push(t)
+  // Work moved aside for your ask (Stop it) runs again once, after the rest of tonight's queue. If
+  // it is moved aside again it stays queued for the next run.
+  for (const t of movedAside) await run(t)
 }
 
 function sleepUntil(at: number, signal: AbortSignal) {

@@ -1,5 +1,7 @@
-# The same fresh install and tests on an Apple-silicon Mac, weekly and on demand. Separate from
-# ci.yml because GitHub's arm64 Macs are often at capacity and a queued job would block a push.
+# The same fresh install and tests on an Apple-silicon Mac, weekly and on demand (one dispatch after
+# each release, never retried). Separate from ci.yml because GitHub's arm64 Macs are often at
+# capacity and a queued job would block a push. macos-14 is arm64 too; tried instead of
+# macos-latest, which went unassigned for every run from 30 Nov 2026.
 name: Apple-silicon Mac
 on:
   schedule:
@@ -9,7 +11,7 @@ permissions:
   contents: read
 jobs:
   install:
-    runs-on: macos-latest
+    runs-on: macos-14
     timeout-minutes: 40
     env:
       MARKOS_HOME: ${{ github.workspace }}/../markos-home

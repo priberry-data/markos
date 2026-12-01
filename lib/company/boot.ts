@@ -93,6 +93,13 @@ export async function bootSafety(now: Date): Promise<SafetyReport> {
   } catch (err) {
     console.error('[markos] boot: could not trim the event log:', (err as Error).message)
   }
+  // The attention meter keeps 90 days (Slice 4b-6).
+  try {
+    const { purgeOldMinutes } = await import('./attention')
+    await purgeOldMinutes(now.getTime())
+  } catch (err) {
+    console.error('[markos] boot: could not trim the attention meter:', (err as Error).message)
+  }
   // A gap draft left mid-way when MarkOS stopped: its card goes back to Needs you. Once per
   // process (bootSafety is retried on every tick until the safety sweep passes, and by then a
   // draft may be live), and never a draft this process is writing.

@@ -36,6 +36,8 @@ echo "---- $(date) ----"
 source "$REPO/scripts/lib-start.sh"
 
 ensure_server
+# A server the hourly post check started becomes a normal one, and this window's to stop.
+[ -z "$STARTED" ] && adopt_server '{}' && STARTED=1
 [ -n "$STARTED" ] && note "Opening MarkOS…"
 
 # A dedicated profile makes MarkOS its own app window (no tabs or address bar)

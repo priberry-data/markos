@@ -313,12 +313,13 @@ describe('the night shift', () => {
     expect(night.brief.headline).toMatch(/cut short/)
   })
 
-  it('puts a task stopped by the usage limit back in the queue', async () => {
+  it('makes a task stopped by the usage limit wait for the plan’s reset', async () => {
     const [id] = await createTasks([{ exec: 'cfo', productId: null, task: 'Limit test task', origin: 'night' }])
     usageLimit = true
     await expect(executeTask(id)).rejects.toMatchObject({ kind: 'usage_limit' })
-    const { data } = await db().from('tasks').select('status').eq('id', id).single()
-    expect(data!.status).toBe('queued')
+    // It waits for the plan's reset (4b-1, D30); the next night or the sweep puts it back.
+    const { data } = await db().from('tasks').select('status, wait_reason').eq('id', id).single()
+    expect(data).toEqual({ status: 'waiting', wait_reason: 'plan_reset' })
     await db().from('tasks').delete().eq('id', id)
   })
 
@@ -369,8 +370,8 @@ describe('the night shift', () => {
       // The steps after it still ran: the execs' reports.
       expect(log.filter(e => / report · /.test(e.step) && e.status === 'done').length).toBeGreaterThan(0)
       // The task waits for the reset.
-      const { data: task } = await db().from('tasks').select('status').eq('id', id).single()
-      expect(task!.status).toBe('queued')
+      const { data: task } = await db().from('tasks').select('status, wait_reason').eq('id', id).single()
+      expect(task).toEqual({ status: 'waiting', wait_reason: 'plan_reset' })
       await db().from('tasks').delete().eq('id', id)
     } finally {
       if (before === undefined) delete process.env.MARKOS_MODEL_DEFAULT

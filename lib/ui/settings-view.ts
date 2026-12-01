@@ -8,7 +8,7 @@ import { db } from '@/lib/db'
 import { now } from '@/lib/utils/clock'
 import { getActiveProduct } from '@/lib/products/active'
 import { AGENTS, AGENT_KEYS, MODEL_CHOICES, OPEN_PROVIDERS, modelFor, parseRef, refToString, teamDefault } from '@/lib/llm/models'
-import { loadModelOverrides } from '@/lib/company/seats'
+import { listSeats, loadModelOverrides } from '@/lib/company/seats'
 import { RETIRED_SEAT_KEYS } from '@/lib/engine/schemas'
 import { aiStatus, modelLabel } from '@/lib/llm/ai-status'
 import type { AiStatus } from '@/lib/llm/presets'
@@ -29,6 +29,7 @@ import type { ModelRef } from '@/lib/llm/types'
 import { runningNight } from './nights'
 import { plainRole } from './seats'
 import { nightShiftWords, type NightShiftWords } from './settings'
+import { minutesPerDay } from '@/lib/company/attention'
 
 export interface BackupPlace {
   folder: string
@@ -57,7 +58,8 @@ export function backupPlace(
 export interface SocialAccount { id: 'twitter' | 'linkedin'; name: string; connectHref: string; username: string | null; connected: boolean }
 export interface ModelChoice { value: string; label: string }
 /** place: where the seat's model runs, in words ("on this computer"), or null when there's nothing to say. */
-export interface SeatModel { key: string; name: string; title: string; current: string; place?: string | null }
+/** tripped: why the seat breaker turned it off (Slice 4b-4), or null. */
+export interface SeatModel { key: string; name: string; title: string; current: string; place?: string | null; tripped?: string | null }
 
 /** Keep everything on this computer (Slice 4a-1), read from ai-policy.json, not the env alone. */
 export interface KeepLocalView {
@@ -105,6 +107,8 @@ export interface SettingsView {
   /** billedUsd: the night's cap on AI keys that bill per call (4a-7, F3), $5 unless changed. */
   spend: { runBudgetUsd: number; nightBudgetUsd: number; billedUsd?: number }
   hold: ControlsView
+  /** The attention meter (Slice 4b-6): this week's minutes a day here; null with none this week. */
+  attention?: { perDay: number | null }
   backups: BackupPlace
   privacy: { reader: { firecrawl: boolean; jina: boolean }; mac: boolean; keepLocal?: KeepLocalView }
   places?: AiPlaces
@@ -131,6 +135,8 @@ const SOCIAL = [
 export async function settingsView(): Promise<SettingsView> {
   const supabase = db()
   const { product } = await getActiveProduct(supabase)
+  // The seats the seat breaker turned off (Slice 4b-4), with why; empty when the team can't be read.
+  const tripped = new Map((await listSeats().catch(() => [])).filter(s => s.tripped_at).map(s => [s.key, s.tripped_reason ?? 'Off after 3 failed nights']))
   const [{ data: profile }, { data: tokens }, { data: rules }, { count }, hold, running, data, morningEmail] = await Promise.all([
     supabase.from('profiles').select('*').eq('id', 1).single(),
     // Only platform + username reach the browser, never the tokens themselves.
@@ -178,6 +184,7 @@ export async function settingsView(): Promise<SettingsView> {
     morningEmail,
     spend: { runBudgetUsd: Number(profile?.run_budget_usd ?? 1), nightBudgetUsd: Number(profile?.night_budget_usd ?? 20), billedUsd: billedCapFrom(profile?.night_billed_usd) },
     hold,
+    attention: { perDay: await minutesPerDay().catch(() => null) },
     backups: backupPlace(),
     privacy: { reader: pageReader(), mac: process.platform === 'darwin', keepLocal: keepLocalView() },
     places: aiPlaces(team),
@@ -189,7 +196,7 @@ export async function settingsView(): Promise<SettingsView> {
       active: product ? { id: product.id, name: product.name, url: String(product.url ?? ''), intakeStatus: String(product.intake_status ?? 'none') } : null,
     },
     advanced: {
-      seats: AGENT_KEYS.filter(k => k !== 'assistant' && !RETIRED_SEAT_KEYS.includes(k)).map(k => ({ key: k, name: AGENTS[k].name, title: plainRole(AGENTS[k].title), current: refToString(modelFor(k)), place: placeWords(whereItRuns(modelFor(k))) })),
+      seats: AGENT_KEYS.filter(k => k !== 'assistant' && !RETIRED_SEAT_KEYS.includes(k)).map(k => ({ key: k, name: AGENTS[k].name, title: plainRole(AGENTS[k].title), current: refToString(modelFor(k)), place: placeWords(whereItRuns(modelFor(k))), tripped: tripped.get(k) ?? null })),
       models,
       rulesFor: product ? { id: product.id, name: product.name } : null,
       rules: (rules ?? []) as HouseRule[],

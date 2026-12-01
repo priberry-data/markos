@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
@@ -157,6 +158,44 @@ export function GapActions({ itemKey, title, options = [], optionKeys = [], fix,
         <button type="button" className={quiet} disabled={busy !== null} onClick={() => answer('not_now')}>{busy === 'not_now' && <Dot />}Not now</button>
         <button type="button" className={quiet} disabled={busy !== null} onClick={() => answer('no')}>{busy === 'no' && <Dot />}No</button>
       </div>
+    </div>
+  )
+}
+
+/**
+ * A health card (Slice 4b-4). A seat the seat breaker turned off: Turn it back on (Settings runs
+ * the full-size Test on its AI first; a failing Test leaves it off), Use another AI (Settings,
+ * where each seat's AI and its price are), Not now. A model whose answers weren't usable: Open
+ * Your AI, Not now. Nothing here changes anything without the click.
+ */
+export function HealthActions({ itemKey, title, seat, href }: { itemKey: string; title: string; seat: string | null; href: string }) {
+  const router = useRouter()
+  const { busy, answer } = useAnswer(itemKey)
+  const [testing, setTesting] = useState(false)
+  async function turnOn() {
+    setTesting(true)
+    try {
+      const res = await fetch('/api/settings/models', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ clearTrip: seat }) })
+      const json = await res.json().catch(() => ({})) as { error?: string }
+      if (!res.ok) { toast.error(json.error ?? 'That didn’t go through. Try again.'); return }
+      toast.success('The Test passed. It’s back on.')
+      router.refresh()
+    } catch {
+      toast.error('MarkOS didn’t answer. Is it still running?')
+    } finally {
+      setTesting(false)
+    }
+  }
+  const off = busy !== null || testing
+  return (
+    <div role="group" aria-label={`Your answer: ${title}`} className="flex flex-wrap items-center gap-2">
+      {seat
+        ? <>
+            <button type="button" className={primary} disabled={off} onClick={turnOn}>{testing && <Dot />}{testing ? 'Running the Test' : 'Turn it back on'}</button>
+            <Link href={href} className={plain}>Use another AI</Link>
+          </>
+        : <Link href={href} className={plain}>Open Your AI</Link>}
+      <button type="button" className={quiet} disabled={off} onClick={() => answer('not_now')}>{busy === 'not_now' && <Dot />}Not now</button>
     </div>
   )
 }

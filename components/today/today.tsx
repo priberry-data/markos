@@ -1,4 +1,5 @@
 import type { TodayView } from '@/lib/ui/today'
+import { minutesTodayLine } from '@/lib/ui/attention'
 import { NeedsYou } from './needs-you'
 import { Overnight } from './overnight'
 import { StatusLine } from './status-line'
@@ -21,6 +22,10 @@ export function TodayScreen({ view, tz }: { view: TodayView; tz?: string }) {
           <Overnight view={view.overnight} tz={tz} />
         </div>
       </div>
+      {/* The attention meter (Slice 4b-6): part of the status line's region, not a new surface. */}
+      {minutesTodayLine(view.minutesToday) && (
+        <footer data-surface="status-line" className="text-sm text-mk-muted">{minutesTodayLine(view.minutesToday)}</footer>
+      )}
     </div>
   )
 }

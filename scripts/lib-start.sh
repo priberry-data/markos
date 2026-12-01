@@ -210,6 +210,17 @@ ensure_server() {
   wait_for app_up 120 || fail "The MarkOS server didn't start."
 }
 
+# A server the hourly post check started (it posts, and starts no work by itself) becomes a
+# normal one, as markos.mjs open does (scripts/adopt.mjs): POST /api/opened with the local token,
+# which reaches curl through stdin, never as an argument. $1 is the JSON body: '{}' for the app,
+# '{"night":true}' for the night shift. Returns 0 only if it turned that server into a normal one.
+adopt_server() {
+  local body="$1"
+  [ -n "$body" ] || body='{}'
+  curl -s --max-time 5 "$URL/api/health" | grep -q '"noWake":true' || return 1
+  printf 'header = "x-markos-token: %s"\n' "$TOKEN" | curl -sf -K - --max-time 30 -X POST -H 'content-type: application/json' --data "$body" "$URL/api/opened" | grep -q '"adopted":true'
+}
+
 # Stop the server we started — but never under the founder's open window, and
 # never in the middle of work.
 stop_server_if_idle() {

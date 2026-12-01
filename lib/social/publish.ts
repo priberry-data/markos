@@ -5,6 +5,7 @@ import { bootSafety, safetySweep } from '@/lib/company/boot'
 import { nowMs } from '@/lib/utils/clock'
 import { settingsHref } from '@/lib/ui/settings'
 import { hrefFor } from '@/lib/ui/route-map'
+import { outboxSettleItem } from '@/lib/company/outbox'
 
 // Posting to X and LinkedIn — only ever what the founder approved.
 //
@@ -16,7 +17,7 @@ import { hrefFor } from '@/lib/ui/route-map'
 // went out — but never stale: an approval expires 7 days after the click, nothing
 // posts more than 12 hours past its send time without a fresh click, and nothing
 // posts while sends are held (Pause, Away, a restored backup). Those rules live in
-// the claim (claim_due_post in the database), and boot applies them before the
+// the claim (claim_post in the database), and boot applies them before the
 // first tick (lib/company/boot.ts).
 
 export type SocialPlatform = 'twitter' | 'linkedin'
@@ -29,9 +30,14 @@ interface TokenRow {
   platform_user_id: string | null
 }
 
-/** The post did not go out: refused before sending, or refused by the platform. Safe to try again. */
+/**
+ * A clear no: the post did not go out. `waits` (the connection, before anything was sent: not
+ * connected, expired, or X's renewal couldn't run) keeps the approval, so it goes out once you
+ * reconnect; anything else (the platform refused it with a 4xx, or the words can't go out) goes
+ * back to drafts with the reason, and is never tried again by itself (review 4b).
+ */
 export class PostError extends Error {
-  constructor(message: string, readonly reconnect = false) {
+  constructor(message: string, readonly reconnect = false, readonly waits = reconnect) {
     super(message)
     this.name = 'PostError'
   }
@@ -60,13 +66,41 @@ async function sendPost(where: string, url: string, init: RequestInit): Promise<
   }
 }
 
+/** A 5xx from the post request: the platform failed partway, so the post may have gone out. */
+async function unsureOn5xx(where: string, res: Response): Promise<void> {
+  if (res.status < 500) return
+  const body = (await res.text().catch(() => '')).slice(0, 120)
+  throw new UnsurePostError(`${where} answered with an error (${res.status}${body ? `: ${body}` : ''}), so it may have gone out.`)
+}
+
+const expiringAt = (row: Pick<TokenRow, 'token_expires_at'>, now: number) => !!row.token_expires_at && Date.parse(row.token_expires_at) < now + 60_000
+
+/**
+ * Why posts to this platform wait for you to reconnect, judged without the network, or null: not
+ * connected, LinkedIn expired or missing your user id, X expired with nothing to renew it. The
+ * publisher keeps those posts approved (they go out once you reconnect), and next-post.json skips
+ * them, so one can't hide a later post on another platform from the hourly check (review 4b).
+ */
+export function reconnectReason(
+  platform: string,
+  row: Pick<TokenRow, 'token_expires_at' | 'refresh_token' | 'platform_user_id'> | null,
+  now: number = nowMs(),
+  env: Record<string, string | undefined> = process.env,
+): string | null {
+  if (!row) return `${platform === 'twitter' ? 'X' : 'LinkedIn'} isn't connected. Connect it in Settings.`
+  const expiring = expiringAt(row, now)
+  if (platform === 'linkedin' && expiring) return 'The LinkedIn connection expired. Reconnect it in Settings.'
+  if (platform === 'linkedin' && !row.platform_user_id) return 'The LinkedIn connection is missing your user id. Reconnect it in Settings.'
+  if (platform === 'twitter' && expiring && (!row.refresh_token || !env.TWITTER_CLIENT_ID || !env.TWITTER_CLIENT_SECRET)) return 'The X connection expired. Reconnect it in Settings.'
+  return null
+}
+
 async function token(platform: SocialPlatform): Promise<TokenRow> {
   const { data } = await db().from('social_tokens').select('*').eq('platform', platform).maybeSingle()
-  if (!data) throw new PostError(`${platform === 'twitter' ? 'X' : 'LinkedIn'} isn't connected. Connect it in Settings.`, true)
+  const why = reconnectReason(platform, (data as TokenRow | null) ?? null)
+  if (why) throw new PostError(why, true)
   const row = data as TokenRow
-  const expiring = row.token_expires_at && Date.parse(row.token_expires_at) < nowMs() + 60_000
-  if (platform === 'twitter' && expiring) return refreshTwitter(row)
-  if (platform === 'linkedin' && expiring) throw new PostError('The LinkedIn connection expired. Reconnect it in Settings.', true)
+  if (platform === 'twitter' && expiringAt(row, nowMs())) return refreshTwitter(row)
   return row
 }
 
@@ -84,7 +118,7 @@ async function refreshTwitter(row: TokenRow): Promise<TokenRow> {
       Authorization: `Basic ${Buffer.from(`${id}:${secret}`).toString('base64')}`,
     },
     body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: row.refresh_token }),
-  }).catch(err => { throw new PostError(`Couldn’t reach X to renew the connection (${(err as Error).message}). It will try again.`) })
+  }).catch(err => { throw new PostError(`Couldn’t reach X to renew the connection (${(err as Error).message}). It will try again.`, false, true) })
   if (!res.ok) throw new PostError('The X connection expired. Reconnect it in Settings.', true)
   const t = await res.json() as { access_token: string; refresh_token?: string; expires_in?: number }
   const next = {
@@ -112,7 +146,8 @@ export async function postTo(platform: SocialPlatform, text: string): Promise<{ 
       headers: { Authorization: `Bearer ${t.access_token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ text }),
     })
-    if (res.status === 401) throw new PostError('X rejected the connection. Reconnect it in Settings.', true)
+    await unsureOn5xx('X', res)
+    if (res.status === 401) throw new PostError('X rejected the connection. Reconnect it in Settings.', true, false)
     if (!res.ok) throw new PostError(`X refused the post: ${(await res.text().catch(() => '')).slice(0, 200)}`)
     // X said yes: it is posted, even if the reply's body can't be read.
     const id = await res.json().then((j: { data?: { id?: string } }) => j?.data?.id ?? '', () => '')
@@ -130,7 +165,8 @@ export async function postTo(platform: SocialPlatform, text: string): Promise<{ 
       visibility: { 'com.linkedin.ugc.MemberNetworkVisibility': 'PUBLIC' },
     }),
   })
-  if (res.status === 401) throw new PostError('LinkedIn rejected the connection. Reconnect it in Settings.', true)
+  await unsureOn5xx('LinkedIn', res)
+  if (res.status === 401) throw new PostError('LinkedIn rejected the connection. Reconnect it in Settings.', true, false)
   if (!res.ok) throw new PostError(`LinkedIn refused the post: ${(await res.text().catch(() => '')).slice(0, 200)}`)
   const id = res.headers.get('x-restli-id') ?? ''
   return { id, url: id ? `https://www.linkedin.com/feed/update/${id}` : null }
@@ -170,9 +206,12 @@ async function claimPost(id: string): Promise<ClaimedPost | null> {
 /**
  * Post a claimed row and record what happened.
  * - Posted: the row says so, with the exact text that went out.
- * - Refused, or never sent (PostError): back to approved, with the reason, so it can go out
- *   once fixed. Only if it is still going out: a reject while the post was in flight wins.
+ * - Refused (PostError): nothing went out. Back to drafts with the reason (review 4b: nothing is
+ *   retried by itself), except a post waiting on the connection (not connected, expired, X's
+ *   renewal couldn't run, nothing sent), which keeps its approval and goes out once you
+ *   reconnect. Only if it is still going out: a reject while the post was in flight wins.
  *   approved_at is left alone: a failure never makes an approval younger.
+ * - A 5xx from the post request counts as unsure, like a timeout: it may have gone out.
  * - Unsure (the request went out and no clear answer came back): back to draft for the founder
  *   to check, never retried automatically (it could post twice), as after a crash
  *   (lib/utils/recover-runs.ts).
@@ -182,6 +221,8 @@ async function postClaimed(item: ClaimedPost): Promise<{ posted: true; url: stri
   const text = postText(item)
   try {
     const result = await postTo(item.platform as SocialPlatform, text)
+    // The outbox row claim_post wrote (Slice 4b-3): it went out.
+    await outboxSettleItem('post', item.id, 'sent')
     const at = new Date(nowMs()).toISOString()
     await supabase.from('content_items').update({
       status: 'posted', published_at: at, updated_at: at,
@@ -192,11 +233,21 @@ async function postClaimed(item: ClaimedPost): Promise<{ posted: true; url: stri
     const error = err as Error
     const performance_json = { ...(item.performance_json as object ?? {}), last_error: error.message, last_error_at: new Date(nowMs()).toISOString() }
     if (err instanceof PostError) {
-      await supabase.from('content_items').update({ status: 'approved', performance_json }).eq('id', item.id).eq('status', 'posting')
+      await outboxSettleItem('post', item.id, 'failed')
+      // Nothing went out. Waiting on the connection keeps the approval (it goes out once you
+      // reconnect); a refusal goes back to drafts with the reason, never tried again by itself.
+      await supabase.from('content_items').update(err.waits
+        ? { status: 'approved', performance_json }
+        : { status: 'draft', edited: true, performance_json, rejected_reason: `Not posted: ${error.message}` },
+      ).eq('id', item.id).eq('status', 'posting')
       await notify(item.product_id, {
-        type: 'post_failed', title: `Couldn’t post “${item.title ?? 'a post'}”`, message: error.message, actionUrl: err.reconnect ? settingsHref('connections') : hrefFor('content'),
+        type: 'post_failed', title: `Couldn’t post “${item.title ?? 'a post'}”`,
+        message: err.waits ? error.message : `${error.message} It is back in drafts.`,
+        actionUrl: err.reconnect ? settingsHref('connections') : hrefFor('content'),
       })
     } else {
+      // No clear answer: unsure in the outbox; the notice below is its Needs-you item.
+      await outboxSettleItem('post', item.id, 'unsure')
       await supabase.from('content_items').update({
         status: 'draft', edited: true, performance_json,
         rejected_reason: `This may have gone out: ${error.message} Check ${item.platform === 'twitter' ? 'X' : 'LinkedIn'} before approving it again.`,
@@ -261,6 +312,9 @@ export async function publisherTick(): Promise<void> {
     await safetySweep(new Date(nowMs()))
   }
   await publishDue()
+  // When the next post is due, for the hourly post check (Slice 4b-3); also marks that a tick ran.
+  const { writeNextPost } = await import('./next-post')
+  await writeNextPost()
 }
 
 /**

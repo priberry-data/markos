@@ -2,14 +2,15 @@
 // what it can use. Server-only. Not to be confused with lib/ui/seats.ts, which keeps the screen
 // words (plain names and roles) and stays the import for UI code.
 //
-// The only app writers to `seats` are setSeatModel, setSeatStatus and clearSeatModels below,
-// and none of them inserts: the seed comes from markos_ensure_seats() in the migration
+// The only app writers to `seats` are setSeatModel, setSeatStatus, clearSeatModels, tripSeat and
+// clearTrip below, and none of them inserts: the seed comes from markos_ensure_seats() in the migration
 // (tests/company/seat-writers.test.ts). A future "Add a role" needs its own founder-click
 // handler here.
 import { cache } from 'react'
 import { db } from '@/lib/db'
 import { EXEC_KEYS, RETIRED_SEAT_KEYS, type ExecKey } from '@/lib/engine/schemas'
 import { AGENT_KEYS, DEFAULT_KEY, allowedRef, modelFor, setModelOverrides, type AgentKey } from '@/lib/llm/models'
+import { nowIso } from '@/lib/utils/clock'
 import { overlaps } from './registry'
 import { noteModelsLoaded } from './privacy'
 
@@ -30,9 +31,19 @@ export interface Seat {
   status: SeatStatusValue
   origin: 'seed' | 'founder'
   created_at: string
+  /** Turned off by the seat breaker (Slice 4b-4, F8); null when it isn't. Apart from `status`. */
+  tripped_at: string | null
+  tripped_reason: string | null
+  /** When the founder last turned it back on: nights before this don't count again. */
+  trip_cleared_at: string | null
 }
 
-const COLS = 'key, name, title, runs_as, model, reports_to, owns, capabilities, level, status, origin, created_at'
+const COLS = 'key, name, title, runs_as, model, reports_to, owns, capabilities, level, status, origin, created_at, tripped_at, tripped_reason, trip_cleared_at'
+
+/** Taking work: active, and not turned off by the seat breaker. */
+export function isWorking(s: Pick<Seat, 'status'> & { tripped_at?: string | null }): boolean {
+  return s.status === 'active' && !s.tripped_at
+}
 
 async function readSeats(): Promise<Seat[]> {
   const { data, error } = await db().from('seats').select(COLS).order('created_at').order('key')
@@ -43,8 +54,9 @@ async function readSeats(): Promise<Seat[]> {
 /** Every seat, once per request (React's cache only holds within one server render). */
 export const listSeats = cache(readSeats)
 
+/** The seats taking work: active and not tripped (a tripped seat's words are nobody's). */
 export async function activeSeats(): Promise<Seat[]> {
-  return (await listSeats()).filter(s => s.status === 'active')
+  return (await listSeats()).filter(isWorking)
 }
 
 /** The only seats a task may name: active, and an exec MarkOS can run (not the Chief of Staff). */
@@ -52,8 +64,8 @@ export async function taskSeats(): Promise<Seat[]> {
   return (await activeSeats()).filter(s => (EXEC_KEYS as readonly string[]).includes(s.key))
 }
 
-export function isTaskSeat(seats: Pick<Seat, 'key' | 'status'>[], key: string | null | undefined): key is ExecKey {
-  return !!key && (EXEC_KEYS as readonly string[]).includes(key) && seats.some(s => s.key === key && s.status === 'active')
+export function isTaskSeat(seats: Array<Pick<Seat, 'key' | 'status'> & { tripped_at?: string | null }>, key: string | null | undefined): key is ExecKey {
+  return !!key && (EXEC_KEYS as readonly string[]).includes(key) && seats.some(s => s.key === key && isWorking(s))
 }
 
 export async function seatFor(key: string): Promise<Seat | null> {
@@ -156,4 +168,42 @@ export async function setSeatStatus(key: string, status: SeatStatusValue): Promi
   }
   const { error } = await db().from('seats').update({ status }).eq('key', key)
   if (error) throw new Error(`Could not save the seat: ${error.message}`)
+}
+
+/** The words on a seat the seat breaker turned off (Slice 4b-4). */
+export const TRIPPED_TEXT = 'This seat is off after 3 failed nights'
+
+/**
+ * The seat breaker's one write (lib/company/breaker.ts): sets the trip, only from null, so it is
+ * one-way and a second call changes nothing. Never writes `status`. True when this call tripped it.
+ */
+export async function tripSeat(key: string, reason: string): Promise<boolean> {
+  const { data, error } = await db().from('seats').update({ tripped_at: nowIso(), tripped_reason: reason.slice(0, 300) })
+    .eq('key', key).is('tripped_at', null).select('key')
+  if (error) throw new Error(`Could not turn the seat off: ${error.message}`)
+  return (data ?? []).length > 0
+}
+
+/** Turn it back on was refused: the Test on the seat's model didn't pass. */
+export class TripError extends Error {}
+
+/**
+ * Turn it back on (a founder click, only from app/api/settings/models/route.ts). The full-size
+ * Test runs on the seat's model first (Slice 4a-3); a failing Test refuses, and the seat stays
+ * off. A Paused MarkOS refuses the Test (CapReached 'paused' is thrown, nothing changes).
+ * Returns false when the seat wasn't off.
+ */
+export async function clearTrip(key: string): Promise<boolean> {
+  const seat = (await readSeats()).find(s => s.key === key)
+  if (!seat) throw new TripError('There is no such seat.')
+  if (!seat.tripped_at) return false
+  await loadModelOverrides()
+  const [{ seatModel }, { fullSizeTest }] = await Promise.all([import('./llm'), import('./ai-test')])
+  const ref = seatModel(seat.runs_as)
+  const test = await fullSizeTest(ref)
+  if (!test.ok) throw new TripError(`The Test on ${ref.model} didn’t pass, so ${seat.name} stays off. Try another AI for it in Settings.`)
+  const { error } = await db().from('seats').update({ tripped_at: null, tripped_reason: null, trip_cleared_at: nowIso() })
+    .eq('key', key).not('tripped_at', 'is', null)
+  if (error) throw new Error(`Could not turn the seat back on: ${error.message}`)
+  return true
 }

@@ -119,6 +119,64 @@ describe('the public copy', () => {
     })
   }
 
+  // Slice 4b: the plan's "What may be said publicly after 4b ships", with only what the code does.
+  const AFTER_4B = [
+    /Close MarkOS in the middle of a job: work that was cut off goes back in the queue and runs again from the start, and an ask you just sent still gets passed on; a post that was mid-send goes to drafts, marked “may have gone out”/,
+    /Daytime work starts again when MarkOS reopens/,
+    /otherwise its work waits for the next night/,
+    /A scheduled night shift that was cut off is picked up again if MarkOS starts before 07:00, without redoing the steps it finished/,
+    /Your asks go first\. When the team is busy on a model that does one job at a time, you see how long the current job has left, and you can stop it/,
+    /when that job is a single task, Stop it moves it aside so your ask goes next/,
+    /Approved posts go out within the hour even while MarkOS is closed, between 07:00 and midnight, as long as your computer is on/,
+    /A check runs every hour from 07:00 to 23:00, starts MarkOS only when a post is due within the hour, keeps it running while another post is due within the hour, then stops it/,
+    /The last check is at 23:00: a post due between midnight and 07:00, or one that check didn’t see, goes out at the 07:00 check, or earlier while a night shift is running/,
+    /A post the platform refuses goes back to drafts with the reason/,
+    /Every post and email has one record: sent, or “may have gone out”/,
+    /MarkOS never retries it by itself/,
+    /A team member that fails three nights running is turned off until you turn it back on/,
+    /A failure caused by your AI provider never counts against it/,
+    /Questions you leave unanswered for a week are withdrawn, and you see a countdown first/,
+    /Nothing is answered for you/,
+    /See how many minutes a day you spend in MarkOS/,
+    /they stay on this computer/,
+  ]
+  // What the code doesn't promise: no absolute "never sent twice", nothing in real time, nothing
+  // "lost" never (work cut off runs again from the start), and no post "on time" or "within 5
+  // minutes" while MarkOS is closed (review 4b round 2: one check an hour).
+  const NOT_4B = [/never sent twice/i, /sent twice/i, /real[- ]time/i, /instantly/i, /24\/7/, /always on/i, /picks up where it stopped/i,
+    /nothing is lost/i, /lose nothing/i, /loses nothing/i, /within 5 minutes/i, /on time even while/i, /goes out on time/i]
+  /** The "Restarts pick the work back up" block of one file. */
+  const restartsOf = (f: string) => {
+    const text = f === 'CHANGELOG.md' ? unreleased() : read(f)
+    const at = text.search(/Restarts pick the work back up, your asks first/i)
+    expect(at, f).toBeGreaterThan(-1)
+    const end = text.indexOf(f === 'site/index.html' ? '</section>' : '\n\n## ', at)
+    // Bold markers and tags out, so one pattern reads Markdown and HTML alike.
+    return text.slice(at, end < 0 ? undefined : end).replace(/<\/?b>|\*\*/g, '').replace(/&#x27;|&apos;/g, '\'')
+  }
+  for (const f of ['README.md', 'site/index.html', 'CHANGELOG.md']) {
+    it(`${f} never uses the old 4b words anywhere (review 4b round 2)`, () => {
+      const text = f === 'CHANGELOG.md' ? unreleased() : read(f)
+      for (const re of [/Restarts lose nothing/i, /nothing is lost/i, /within 5 minutes of its time/i, /go out on time even while/i]) expect(text, String(re)).not.toMatch(re)
+    })
+    it(`${f} says what 4b made true, in the plan's words, and nothing more`, () => {
+      const block = restartsOf(f)
+      expect(block.length).toBeGreaterThan(800)
+      for (const re of AFTER_4B) expect(block, String(re)).toMatch(re)
+      for (const re of NOT_4B) expect(block, String(re)).not.toMatch(re)
+      expectPlain(block, f)
+    })
+  }
+
+  it('the app’s own 4b words agree with the copy', async () => {
+    const { attentionLine } = await import('@/lib/company/attention')
+    expect(attentionLine(34)).toBe('This week: 34 minutes a day here, above your 30-minute line')
+    const { TRIPPED_TEXT } = await import('@/lib/company/seats')
+    expect(TRIPPED_TEXT).toBe('This seat is off after 3 failed nights')
+    const { WITHDRAWN_TEXT } = await import('@/lib/company/decisions')
+    expect(WITHDRAWN_TEXT).toBe('You didn’t answer in 7 days')
+  })
+
   it('the changelog says what MARKOS_KEEP_LOCAL=1 does now', () => {
     expect(unreleased()).toMatch(/MARKOS_KEEP_LOCAL=1 now turns on Keep everything on this computer:\*\* only an AI on this computer is used/)
   })
@@ -185,5 +243,22 @@ describe('the public copy', () => {
   it('says a card for each part no one can do, never "one card"', () => {
     for (const f of ['README.md', 'site/index.html', 'app/(dashboard)/team/more/page.tsx']) expect(read(f), f).not.toMatch(/\bone card\b/i)
     expect(unreleased()).not.toMatch(/\bone card\b/i)
+  })
+})
+
+describe('the Apple-silicon run (after 4a: the run is dispatched after a release, and often waits for a runner)', () => {
+  it('README and site say "after each release, when GitHub has an Apple-silicon Mac free", with the last passing date', () => {
+    for (const f of ['README.md', 'site/index.html']) {
+      const text = read(f).replace(/\s+/g, ' ')
+      expect(text, f).toMatch(/every week and after each release, when GitHub has an Apple-silicon Mac free/)
+      expect(text, f).toMatch(/last passing run(:| was on) \d{1,2} [A-Z][a-z]{2} 20\d\d/)
+      expect(text, f).not.toMatch(/before each release|by hand before releases/)
+    }
+  })
+
+  it('the workflow tries macos-14 and is never retried by itself', () => {
+    const wf = read('.github/workflows/mac-arm.yml')
+    expect(wf).toMatch(/runs-on: macos-14\b/)
+    expect(wf).not.toMatch(/retry|rerun/i)
   })
 })

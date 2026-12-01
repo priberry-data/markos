@@ -22,6 +22,7 @@ import { POST as needsYouPOST } from '@/app/api/needs-you/route'
 import type { MorningBrief } from '@/lib/engine/schemas'
 import { setClockForTests } from '@/lib/utils/clock'
 import { isJobRunning } from '@/lib/utils/jobs'
+import { isWaking } from '@/lib/company/wakes'
 import { read, sourceFiles, rel } from '../ui/source'
 import { resetControls } from './controls-helpers'
 import { TASK, newProduct } from './work-helpers'
@@ -69,7 +70,8 @@ const part = (seat: string, extra: Partial<RouterOutput['parts'][number]> = {}):
 })
 
 async function idle(job: string) {
-  for (let i = 0; i < 300 && isJobRunning(job); i++) await new Promise(r => setTimeout(r, 50))
+  // Queued in the scheduler (Slice 4b-2) or running.
+  for (let i = 0; i < 300 && (isWaking(job) || isJobRunning(job)); i++) await new Promise(r => setTimeout(r, 50))
 }
 async function waitFor<T>(fn: () => Promise<T | null | undefined | false>, ms = 30_000): Promise<T> {
   const until = Date.now() + ms

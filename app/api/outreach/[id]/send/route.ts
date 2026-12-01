@@ -3,6 +3,7 @@ import { db } from '@/lib/db'
 import { sendEmail, buildOutreachEmailHtml } from '@/lib/api/resend'
 import { findPlaceholder } from '@/lib/engine/sources'
 import { CHANGED, RELOAD, claimForSend, readShown, refuseIfPaused, sameAsShown, stillShown, unclaim } from '@/lib/engine/send-guard'
+import { outboxAfterSend, outboxClaim } from '@/lib/company/outbox'
 import { nowIso } from '@/lib/utils/clock'
 
 /**
@@ -50,12 +51,16 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   }
 
   const { data: profile } = await supabase.from('profiles').select('name, sender_email').eq('id', 1).single()
+  // The outbox ledger (Slice 4b-3): a record of this send, inside its claim. Never a queue.
+  const sendKey = `email:outreach_targets:${id}:${stamp}`
+  await outboxClaim(sendKey, 'email_outreach', id, 'email')
   const result = await sendEmail({
     to: address,
     subject: subject?.trim() || `A quick note for ${row.name}`,
     html: buildOutreachEmailHtml(body ?? '', profile?.name ?? ''),
     replyTo: profile?.sender_email ?? undefined,
   })
+  await outboxAfterSend(sendKey, 'email_outreach', result)
   if (result.error) {
     await unclaim('outreach_targets', id, stamp, before, claim, 'sent_at')
     return NextResponse.json({ error: result.error }, { status: 502 })

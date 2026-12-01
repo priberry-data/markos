@@ -19,15 +19,26 @@ export const CARRIED = ['MARKOS_HOME', 'MARKOS_PORT', 'MARKOS_PG_PORT', 'MARKOS_
  *   XDG_DATA_HOME set (what a scheduler's bare environment would give). Both as supportDir()
  *   gives them (absolute and normalised); compared as given, so this stays pure on every system.
  */
-export function nightSchedule(o) {
+/** The settings a scheduled run carries, and this install's suffix for its job names. */
+function carriedOf(o) {
   const support = o.support
   const carried = {}
   if (support !== o.defaultSupport) carried.MARKOS_HOME = support
   for (const k of CARRIED.slice(1)) if (o.env[k]) carried[k] = o.env[k]
   const suffix = o.env.MARKOS_HOME && support !== o.defaultSupport
     ? crypto.createHash('sha1').update(support).digest('hex').slice(0, 8) : ''
-  const command = [o.node, o.self].map((a) => `"${a}"`).join(' ') + ' night' +
+  return { carried, suffix }
+}
+
+/** `"node" "markos.mjs" <cmd> --set ...`: what a scheduler runs. */
+function commandFor(o, cmd, carried) {
+  return [o.node, o.self].map((a) => `"${a}"`).join(' ') + ` ${cmd}` +
     Object.entries(carried).map(([k, v]) => ` --set "${k}=${v}"`).join('')
+}
+
+export function nightSchedule(o) {
+  const { carried, suffix } = carriedOf(o)
+  const command = commandFor(o, 'night', carried)
   const hh = String(o.hour).padStart(2, '0')
   const unit = `markos-night${suffix ? `-${suffix}` : ''}`
   const cronTag = `# markos-night-shift${suffix ? `-${suffix}` : ''}`
@@ -42,6 +53,39 @@ export function nightSchedule(o) {
     task: `MarkOS Night Shift${suffix ? ` ${suffix}` : ''}`,
     cronTag,
     cronLine: `0 ${o.hour} * * * ${command} >> "${o.log}" 2>&1 ${cronTag}`,
+  }
+}
+
+/** The hours the post check runs (Slice 4b-3, F6): every hour from 07:00 to 23:00, local time. */
+export const POST_HOURS = Array.from({ length: 17 }, (_, i) => 7 + i)
+
+/**
+ * The second entry (Slice 4b-3, F6): the hourly post check, `markos.mjs publish`, 07:00 to 23:00.
+ * It starts nothing when no post is due within the hour (scripts/publish-wake.mjs), and never an
+ * AI call. A missed hour isn't replayed: the next hour's check covers it.
+ * Same inputs as nightSchedule (hour is not used).
+ * @param {{ node: string, self: string, log: string, support: string, defaultSupport: string,
+ *   env: Record<string, string | undefined> }} o
+ */
+export function postSchedule(o) {
+  const { carried, suffix } = carriedOf(o)
+  const command = commandFor(o, 'publish', carried)
+  const unit = `markos-posts${suffix ? `-${suffix}` : ''}`
+  const cronTag = `# markos-posts${suffix ? `-${suffix}` : ''}`
+  return {
+    command,
+    unit,
+    launchdLabel: `local.markos.posts${suffix ? `-${suffix}` : ''}`,
+    launchdEnv: carried,
+    launchdHours: POST_HOURS,
+    service: `[Unit]\nDescription=MarkOS post check\n\n[Service]\nType=oneshot\nKillMode=process\nExecStart=${command}\nStandardOutput=append:${o.log}\nStandardError=append:${o.log}\n`,
+    // No Persistent: a missed hour isn't replayed when the computer wakes.
+    timer: `[Unit]\nDescription=MarkOS post check, hourly 07:00-23:00\n\n[Timer]\nOnCalendar=*-*-* 07..23:00:00\n\n[Install]\nWantedBy=timers.target\n`,
+    task: `MarkOS Post Check${suffix ? ` ${suffix}` : ''}`,
+    // Task Scheduler: daily at 07:00, repeating every 60 minutes for 16 hours and 5 minutes, so 23:00 is the last.
+    schtasksArgs: ['/Create', '/F', '/SC', 'DAILY', '/ST', '07:00', '/RI', '60', '/DU', '16:05'],
+    cronTag,
+    cronLine: `0 7-23 * * * ${command} >> "${o.log}" 2>&1 ${cronTag}`,
   }
 }
 

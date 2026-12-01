@@ -3,6 +3,7 @@ import { db } from '@/lib/db'
 import { buildOutreachEmailHtml, sendEmail } from '@/lib/api/resend'
 import { findPlaceholder } from '@/lib/engine/sources'
 import { CHANGED, RELOAD, claimForSend, readShown, refuseIfPaused, sameAsShown, stillShown, unclaim } from '@/lib/engine/send-guard'
+import { outboxAfterSend, outboxClaim } from '@/lib/company/outbox'
 import { nowIso, nowMs } from '@/lib/utils/clock'
 
 /**
@@ -45,10 +46,14 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   }
 
   const { data: profile } = await supabase.from('profiles').select('name, sender_email').eq('id', 1).single()
+  // The outbox ledger (Slice 4b-3): a record of this send, inside its claim. Never a queue.
+  const sendKey = `email:customers:${id}:${stamp}`
+  await outboxClaim(sendKey, 'email_customer', id, 'email')
   const result = await sendEmail({
     to, subject: subject?.trim() || 'A quick question',
     html: buildOutreachEmailHtml(body, profile?.name ?? ''), replyTo: profile?.sender_email ?? undefined,
   })
+  await outboxAfterSend(sendKey, 'email_customer', result)
   if (result.error) {
     // The draft is still there: it's cleared only once the email has gone.
     await unclaim('customers', id, stamp, before, claim, 'last_contacted_at')

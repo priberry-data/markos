@@ -16,7 +16,12 @@ exec >> "$LOG/night-shift.log" 2>&1
 echo "---- $(date) ----"
 source "$REPO/scripts/lib-start.sh"
 
+# A server started here wakes no queued daytime work at boot: tonight's plan takes it
+# (lib/company/leases.ts wakeAtBoot).
+export MARKOS_NIGHT_BOOT=1
 ensure_server
+# On the post check's server: it becomes a normal one, waking nothing (tonight's plan takes the queue).
+[ -z "$STARTED" ] && adopt_server '{"night":true}' && STARTED=1
 # The token reaches curl through stdin, never as an argument (ps shows arguments to every user).
 printf 'header = "x-markos-token: %s"\n' "$TOKEN" | curl -sf -K - --max-time 30 -X POST -H 'x-markos-trigger: schedule' "$URL/api/night" || fail "Couldn't start the night shift."
 echo

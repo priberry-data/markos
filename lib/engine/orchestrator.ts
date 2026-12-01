@@ -82,9 +82,16 @@ async function step<T>(runId: string, agent: AgentKey, fn: () => Promise<T>): Pr
 
 // ── starting a launch ───────────────────────────────────────────────────────
 
-/** Start a full launch for a product. Any run already in progress for it is stopped first. */
-export async function startLaunch(productId: string): Promise<string> {
+/**
+ * Start a full launch for a product. Any run already in progress for it is stopped first.
+ * signal: the night's Stop. A stopped night starts no launch and writes no run (review 4a, round
+ * 5 follow-up), checked here as well as by the caller, after every wait before the run is written.
+ */
+export async function startLaunch(productId: string, opts: { signal?: AbortSignal } = {}): Promise<string> {
+  const stopped = () => { if (opts.signal?.aborted) throw new Error('Stopped by you.') }
+  stopped()
   await assertNotPaused()   // Pause: no new AI work, and no run row left stuck at running
+  stopped()
   const supabase = db()
 
   const { data: active } = await supabase
@@ -98,6 +105,7 @@ export async function startLaunch(productId: string): Promise<string> {
     await updateRun(run.id, { status: 'cancelled', phase: null, error: 'Replaced by a new launch.' })
   }
 
+  stopped()
   const { data: run, error } = await supabase
     .from('agent_runs')
     .insert({ product_id: productId, run_type: 'launch', status: 'running', phase: 'research', progress_percent: 5 })

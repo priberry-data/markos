@@ -30,5 +30,7 @@ export async function POST(req: Request) {
     if (error) return NextResponse.json({ error: error.message, approved }, { status: 500 })
     approved += data?.length ?? 0
   }
+  // The hourly post check reads when the next post is due (Slice 4b-3).
+  if (approved) { const { writeNextPost } = await import('@/lib/social/next-post'); await writeNextPost() }
   return NextResponse.json({ success: true, approved, skipped, changed: items.length - approved - skipped })
 }

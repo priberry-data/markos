@@ -18,7 +18,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { logDir, supportDir } from './paths.mjs'
-import { isOurCronLine, nightSchedule } from './night-schedule.mjs'
+import { isOurCronLine, nightSchedule, postSchedule } from './night-schedule.mjs'
 
 const REPO = path.resolve(import.meta.dirname, '..')
 const SELF = path.join(REPO, 'scripts', 'markos.mjs')
@@ -47,6 +47,11 @@ delete env.MARKOS_NO_SCHEDULE
 const support = supportDir(env)
 const s = nightSchedule({
   node: NODE, self: SELF, log: path.join(logDir(env), 'night-shift.log'), hour, support,
+  defaultSupport: supportDir({}, process.platform, os.homedir()), env,
+})
+// The second entry (Slice 4b-3): the hourly post check, scheduled and removed with the night.
+const ps = postSchedule({
+  node: NODE, self: SELF, log: path.join(logDir(env), 'post-check.log'), support,
   defaultSupport: supportDir({}, process.platform, os.homedir()), env,
 })
 const marker = path.join(support, 'night-schedule.json')
@@ -82,6 +87,26 @@ function jobExists(how) {
 }
 
 /** Checks the job is there and carries this install's folder and ports. */
+const postPlist = path.join(os.homedir(), 'Library', 'LaunchAgents', `${ps.launchdLabel}.plist`)
+function postJobExists() {
+  if (IS_MAC) return fs.existsSync(postPlist) || run('launchctl', ['print', `gui/${uid()}/${ps.launchdLabel}`]).status === 0
+  if (IS_WIN) return run('schtasks', ['/Query', '/TN', ps.task]).status === 0
+  const files = [`${ps.unit}.service`, `${ps.unit}.timer`].some((f) => fs.existsSync(path.join(unitDir, f)))
+  const cron = (run('crontab', ['-l']).stdout ?? '').split('\n').some((l) => isOurCronLine(l, ps.cronTag))
+  return files || cron
+}
+function removePostJob() {
+  if (IS_MAC) { run('launchctl', ['bootout', `gui/${uid()}/${ps.launchdLabel}`]); fs.rmSync(postPlist, { force: true }); return }
+  if (IS_WIN) { run('schtasks', ['/Delete', '/TN', ps.task, '/F']); return }
+  run('systemctl', ['--user', 'disable', '--now', `${ps.unit}.timer`])
+  for (const f of [`${ps.unit}.service`, `${ps.unit}.timer`]) fs.rmSync(path.join(unitDir, f), { force: true })
+  run('systemctl', ['--user', 'daemon-reload'])
+  const current = run('crontab', ['-l']).stdout ?? ''
+  if (current.split('\n').some((l) => isOurCronLine(l, ps.cronTag))) {
+    run('crontab', ['-'], { input: current.split('\n').filter((l) => l && !isOurCronLine(l, ps.cronTag)).join('\n') + '\n' })
+  }
+}
+
 function verify(how) {
   if (IS_MAC) {
     if (how !== 'launchd') return fail(`expected launchd, the marker says ${how}`)
@@ -157,6 +182,10 @@ function cleanup() {
       }
     }
   }
+  if (postJobExists()) {
+    fail('night-shift remove left the hourly post check; removing it directly')
+    removePostJob()
+  }
   fs.rmSync(tmp, { recursive: true, force: true })
 }
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => { cleanup(); process.exit(130) })
@@ -172,6 +201,7 @@ try {
     if (!m.how) fail('the marker says no scheduler')
     if (m.hour !== hour) fail(`the marker says ${m.hour}:00, expected ${hour}:00`)
     verify(m.how)
+    if (!postJobExists()) fail(`install did not schedule the hourly post check (${IS_MAC ? ps.launchdLabel : IS_WIN ? ps.task : ps.unit})`)
   }
 } catch (e) {
   fail(e instanceof Error ? e.message : String(e))
@@ -179,4 +209,4 @@ try {
   cleanup()
 }
 if (process.exitCode) process.exit(process.exitCode)
-console.log('Night shift: scheduled at install, checked and removed.')
+console.log('Night shift and the hourly post check: scheduled at install, checked and removed.')

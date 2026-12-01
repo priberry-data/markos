@@ -13,6 +13,11 @@ export interface SendEmailOptions {
 export interface SendEmailResult {
   id?: string
   error?: string
+  /**
+   * The request may have reached Resend but no answer came back (a network error): it may have
+   * gone out. The outbox records it as unsure (Slice 4b-3); nothing sends it again by itself.
+   */
+  unsure?: boolean
 }
 
 export async function sendEmail(options: SendEmailOptions): Promise<SendEmailResult> {
@@ -49,7 +54,7 @@ export async function sendEmail(options: SendEmailOptions): Promise<SendEmailRes
     return { id: data?.id }
   } catch (err) {
     console.error('[Resend] Network error:', err)
-    return { error: String(err) }
+    return { error: String(err), unsure: true }
   }
 }
 

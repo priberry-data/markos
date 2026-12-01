@@ -19,205 +19,589 @@
 <meta name="twitter:image" content="https://markos.priberry.com/og.png?v=1">
 <meta name="color-scheme" content="light dark">
 <style>
-:root{--bg:#fbfbfd;--fg:#1d1d1f;--dim:#6e6e73;--line:#e3e3e8;--card:#fff;--accent:#0a6cff;--ok:#1f9d55;--code:#f2f2f5;--shadow:0 20px 60px rgba(0,0,0,.08)}
-@media (prefers-color-scheme:dark){:root{--bg:#0b0b0d;--fg:#f5f5f7;--dim:#a1a1a6;--line:#2a2a2e;--card:#151518;--accent:#4c9bff;--ok:#3ccf7a;--code:#1c1c20;--shadow:0 20px 60px rgba(0,0,0,.5)}}
+/* Brand tokens, as on the previous page, plus two surfaces for alternating sections. */
+:root{--bg:#fbfbfd;--alt:#f5f5f7;--fg:#1d1d1f;--dim:#6e6e73;--line:#e3e3e8;--card:#fff;--accent:#0a6cff;--ok:#1f9d55;--code:#f2f2f5;--shadow:0 20px 60px rgba(0,0,0,.08);--unlit:#c9c9ce;--w:1080px;--pad:max(20px,env(safe-area-inset-left));--ease:cubic-bezier(.2,.7,.2,1);--sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Inter,Roboto,sans-serif}
+@media (prefers-color-scheme:dark){:root{--bg:#0b0b0d;--alt:#131316;--fg:#f5f5f7;--dim:#a1a1a6;--line:#2a2a2e;--card:#151518;--accent:#4c9bff;--ok:#3ccf7a;--code:#1c1c20;--shadow:0 20px 60px rgba(0,0,0,.5);--unlit:#3a3a3f}}
+/* Ink sections are dark in both schemes: they reuse the dark tokens. */
+.ink{--bg:#000;--alt:#000;--fg:#f5f5f7;--dim:#a1a1a6;--line:#2a2a2e;--card:#141416;--accent:#4c9bff;--ok:#3ccf7a;--code:#1c1c20;--shadow:0 30px 80px rgba(0,0,0,.6);--unlit:#3a3a3f;background:var(--bg);color:var(--fg)}
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.55 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Inter,Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.55 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Inter,Roboto,sans-serif;-webkit-font-smoothing:antialiased;overflow-x:clip}
 a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
-.wrap{max-width:1040px;margin:0 auto;padding:0 20px}
-nav{display:flex;align-items:center;justify-content:space-between;padding:18px 0}
-.brand{font-weight:700;letter-spacing:-.02em;font-size:19px;color:var(--fg)}
-.brand span{color:var(--dim);font-weight:500}
-nav .links a{color:var(--dim);margin-left:22px;font-size:15px}
-.hero{text-align:center;padding:64px 0 28px}
-h1{font-size:clamp(38px,7vw,68px);line-height:1.04;letter-spacing:-.035em;margin:0 0 18px;font-weight:700}
-.lede{font-size:clamp(18px,2.4vw,22px);color:var(--dim);max-width:720px;margin:0 auto 30px}
-.install{display:inline-flex;align-items:center;gap:12px;background:var(--code);border:1px solid var(--line);border-radius:14px;padding:12px 14px 12px 18px;max-width:100%}
-.install code{font:14.5px/1.4 ui-monospace,"SF Mono",Menlo,monospace;white-space:nowrap;overflow-x:auto;display:block;max-width:calc(100vw - 150px)}
-.btn{border:0;border-radius:10px;padding:8px 14px;font:600 14px/1 inherit;cursor:pointer;background:var(--fg);color:var(--bg)}
-.sub{color:var(--dim);font-size:14.5px;margin-top:14px}
-.os{display:inline-flex;gap:4px;background:var(--code);border:1px solid var(--line);border-radius:999px;padding:4px;margin:0 0 12px}
-.os button{border:0;background:none;color:var(--dim);font:600 13.5px/1 inherit;padding:7px 14px;border-radius:999px;cursor:pointer}
-.os button[aria-selected="true"]{background:var(--fg);color:var(--bg)}
-.sub b{color:var(--fg);font-weight:600}
-.shot{margin:46px auto 0;max-width:820px;background:var(--card);border:1px solid var(--line);border-radius:20px;box-shadow:var(--shadow);text-align:left;overflow:hidden}
-.bar{display:flex;gap:7px;padding:12px 16px;border-bottom:1px solid var(--line);align-items:center}
+code{font:.88em/1.4 ui-monospace,"SF Mono",Menlo,monospace;overflow-wrap:anywhere}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:6px}
+[id]{scroll-margin-top:64px}
+.wrap{max-width:var(--w);margin:0 auto;padding:0 var(--pad)}
+.skip{position:absolute;left:-9999px;top:8px;z-index:60;background:var(--card);color:var(--fg);padding:8px 14px;border-radius:10px}
+.skip:focus{left:12px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+/* Navigation: a translucent bar that stays on top. */
+.nav{position:sticky;top:0;z-index:50;background:rgba(0,0,0,.74);-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);border-bottom:1px solid rgba(255,255,255,.08)}
+.nav .wrap{display:flex;align-items:center;justify-content:space-between;height:52px;gap:16px}
+.brand{font-weight:700;letter-spacing:-.02em;font-size:18px;color:#f5f5f7;white-space:nowrap}
+.brand span{color:#a1a1a6;font-weight:500}
+.brand:hover{text-decoration:none}
+.nav .links{display:flex;align-items:center;gap:22px}
+.nav .links a{color:#d2d2d7;font-size:13.5px}
+.nav .links a:hover{color:#fff;text-decoration:none}
+.nav .links .pill{color:#fff}
+
+/* Buttons */
+.pill{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:0;border-radius:999px;padding:12px 22px;font:600 16px/1 var(--sans);cursor:pointer;background:#0a6cff;color:#fff;text-decoration:none;white-space:nowrap}
+.pill:hover{text-decoration:none;filter:brightness(1.08)}
+.pill.sm{padding:7px 13px;font-size:13px}
+.pill.ghost{background:transparent;color:var(--accent);box-shadow:inset 0 0 0 1.5px var(--accent)}
+.more{font-size:17px;white-space:nowrap}
+.more::after{content:" ›";font-size:1.15em}
+.btn{border:0;border-radius:10px;padding:8px 14px;font:600 14px/1 var(--sans);cursor:pointer;background:var(--fg);color:var(--bg);white-space:nowrap}
+
+/* Type */
+.eyebrow{display:block;font-size:clamp(17px,1.9vw,21px);font-weight:600;letter-spacing:-.01em;color:var(--dim);margin:0 0 10px}
+h1{font-size:clamp(40px,7.4vw,84px);line-height:1.02;letter-spacing:-.045em;margin:0 0 22px;font-weight:700}
+h2{font-size:clamp(34px,5.6vw,64px);line-height:1.04;letter-spacing:-.038em;margin:0 0 18px;font-weight:700}
+h3{font-size:clamp(20px,2vw,24px);line-height:1.2;letter-spacing:-.02em;margin:0 0 8px}
+.grad{background:linear-gradient(92deg,#4c9bff 10%,#9cc8ff 60%,#d6e8ff);-webkit-background-clip:text;background-clip:text;color:transparent}
+.silver{background:linear-gradient(180deg,var(--fg) 30%,var(--dim));-webkit-background-clip:text;background-clip:text;color:transparent}
+.intro{color:var(--dim);font-size:clamp(18px,2vw,21px);line-height:1.45;max-width:720px;margin:0 0 48px}
+.head{margin-bottom:clamp(40px,5vw,64px)}.head .intro{margin-bottom:0}
+.center{text-align:center}.center .intro{margin-left:auto;margin-right:auto}
+.note{font-size:13.5px;color:var(--dim)}
+
+/* Sections */
+.sec{padding:clamp(88px,11vw,150px) 0}
+.sec.alt{background:var(--alt)}
+@media (prefers-color-scheme:dark){.sec:not(.ink)+.sec:not(.ink){border-top:1px solid var(--line)}}
+
+/* Hero */
+.hero{position:relative;overflow:hidden;padding:clamp(72px,10vw,128px) 0 clamp(72px,9vw,120px);text-align:center;background:radial-gradient(70% 45% at 50% 78%,rgba(76,155,255,.28),transparent 72%),radial-gradient(40% 30% at 18% 60%,rgba(76,155,255,.10),transparent 70%),#000}
+.hero .lede{font-size:clamp(18px,2.2vw,23px);line-height:1.45;color:var(--dim);max-width:760px;margin:0 auto 34px}
+.hero .lede b{color:var(--fg);font-weight:600}
+.cta-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:16px 28px;margin-bottom:34px}
+.cmd{display:flex;align-items:center;gap:12px;max-width:100%;background:var(--code);border:1px solid var(--line);border-radius:14px;padding:10px 10px 10px 16px;text-align:left}
+.cmd code{flex:1;min-width:0;font-size:14.5px;white-space:nowrap;overflow-x:auto;scrollbar-width:none}
+.cmd code::-webkit-scrollbar{display:none}
+.cmd .prompt{color:var(--dim);font:14.5px/1.4 ui-monospace,"SF Mono",Menlo,monospace;user-select:none}
+[data-shell=sh] .prompt::before{content:"$"}
+[data-shell=ps] .prompt::before{content:"PS>"}
+.hero .cmd{display:inline-flex;background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.12)}
+.cmd-for{font-size:14px;color:var(--dim);margin:12px 0 0}
+.chips{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin:26px auto 0;padding:0;list-style:none;max-width:860px}
+.chips li{font-size:13.5px;color:var(--dim);border:1px solid var(--line);border-radius:999px;padding:6px 12px}
+.chips b{color:var(--fg);font-weight:600}
+
+/* The product illustration */
+.stage{position:relative;margin:clamp(56px,7vw,88px) auto 0;max-width:1000px;perspective:1800px}
+.window{--bg:#fbfbfd;--fg:#1d1d1f;--dim:#6e6e73;--line:#e3e3e8;--card:#fff;--accent:#0a6cff;--ok:#1f9d55;--code:#f2f2f5;position:relative;background:var(--card);color:var(--fg);border-radius:18px;text-align:left;overflow:hidden;box-shadow:0 0 0 1px rgba(255,255,255,.12),0 40px 120px rgba(0,0,0,.65),0 0 140px rgba(76,155,255,.18);transform-origin:50% 100%}
+@media (prefers-color-scheme:dark){.window{--bg:#0f0f12;--fg:#f5f5f7;--dim:#a1a1a6;--line:#2a2a2e;--card:#18181b;--accent:#4c9bff;--ok:#3ccf7a;--code:#1f1f23}}
+.bar{display:flex;gap:7px;padding:12px 16px;border-bottom:1px solid var(--line);align-items:center;background:var(--bg)}
 .bar i{width:11px;height:11px;border-radius:50%;background:var(--line);display:block}
 .bar span{margin-left:10px;font-size:13px;color:var(--dim)}
-.brief{padding:22px 24px 26px}
-.brief h3{margin:0 0 4px;font-size:20px;letter-spacing:-.01em}
+.bar .label,.label{margin-left:auto;font:600 11px/1 var(--sans);letter-spacing:.06em;text-transform:uppercase;color:var(--dim);border:1px solid var(--line);border-radius:999px;padding:5px 9px}
+.app{display:grid;grid-template-columns:150px 1fr 210px}
+.side,.team{padding:18px 14px;background:var(--bg);font-size:13.5px}
+.side{border-right:1px solid var(--line)}
+.team{border-left:1px solid var(--line)}
+.side p,.team p{margin:0 0 8px;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--dim)}
+.side ul,.team ul{list-style:none;margin:0;padding:0}
+.side li{padding:7px 10px;border-radius:8px;color:var(--dim);margin-bottom:2px}
+.side li.on{background:var(--code);color:var(--fg);font-weight:600}
+.team li{display:flex;align-items:center;gap:10px;padding:6px 0;color:var(--fg)}
+.team li small{display:block;color:var(--dim);font-size:12px}
+.av{flex:none;display:grid;place-items:center;width:28px;height:28px;border-radius:50%;font:700 11px/1 var(--sans);color:#fff;background:var(--c,#0a6cff)}
+.brief{padding:24px 26px 26px;min-width:0}
+.brief h4{margin:0 0 4px;font-size:21px;letter-spacing:-.015em}
 .brief .when{color:var(--dim);font-size:14px;margin-bottom:16px}
-.row{display:grid;grid-template-columns:118px 1fr;gap:14px;padding:11px 0;border-top:1px solid var(--line);font-size:15.5px}
+.row{display:grid;grid-template-columns:72px 1fr;gap:14px;padding:12px 0;border-top:1px solid var(--line);font-size:15px;line-height:1.5}
 .row b{font-weight:600}
-.tag{display:inline-block;font-size:12px;font-weight:600;padding:2px 8px;border-radius:999px;background:var(--code);color:var(--dim);margin-left:6px}
-.ask{margin-top:16px;display:flex;gap:10px;align-items:center;border:1px solid var(--line);border-radius:12px;padding:10px 12px;color:var(--dim);font-size:15px}
-.ask .btn{margin-left:auto;padding:7px 12px}
-.example{font-size:12.5px;color:var(--dim);text-align:center;margin-top:10px}
-section{padding:72px 0 8px}
-h2{font-size:clamp(28px,4.4vw,40px);letter-spacing:-.03em;line-height:1.1;margin:0 0 14px;text-align:center}
-.intro{color:var(--dim);text-align:center;max-width:680px;margin:0 auto 34px;font-size:18px}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:16px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:22px}
-.card h4{margin:0 0 6px;font-size:17px}
-.card p{margin:0;color:var(--dim);font-size:15.5px}
-.steps{counter-reset:s}
-.steps .card h4:before{counter-increment:s;content:counter(s);display:inline-grid;place-items:center;width:26px;height:26px;border-radius:50%;background:var(--fg);color:var(--bg);font-size:13px;margin-right:10px;vertical-align:1px}
-table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:18px;overflow:hidden;font-size:15.5px}
-th,td{text-align:left;padding:13px 16px;border-top:1px solid var(--line);vertical-align:top}
-tr:first-child th{border-top:0}
-th{font-size:13px;color:var(--dim);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
-td code{font:13px ui-monospace,Menlo,monospace;color:var(--dim)}
-.tablewrap{overflow-x:auto;border-radius:18px}
-.check{color:var(--ok);font-weight:700;margin-right:6px}
-.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:16px;text-align:center}
-.facts .card b{display:block;font-size:30px;letter-spacing:-.03em}
-.facts .card span{color:var(--dim);font-size:14.5px}
-.honest{max-width:720px;margin:0 auto;color:var(--dim);font-size:15.5px}
-.honest li{margin:6px 0}
-.cta{text-align:center;padding:80px 0 40px}
-footer{border-top:1px solid var(--line);margin-top:40px;padding:26px 0 40px;color:var(--dim);font-size:14px}
-footer p{margin:6px 0}
-@media (max-width:640px){.brand{white-space:nowrap}nav .links a{margin-left:14px}nav .links a[href="#how"]{display:none}.row{grid-template-columns:1fr;gap:2px}.hero{padding-top:40px}.install{display:flex;text-align:left}.install code{white-space:normal;word-break:break-all;max-width:none;font-size:13.5px}th:last-child{display:none}td{display:block}td:last-child{border-top:0;padding-top:0}}
+.tag{display:inline-block;font-size:12px;font-weight:600;padding:2px 8px;border-radius:999px;background:var(--code);color:var(--dim);margin-left:4px}
+.tag.wait{background:rgba(10,108,255,.1);color:var(--accent)}
+.askbar{margin-top:16px;display:flex;gap:10px;align-items:center;border:1px solid var(--line);border-radius:12px;padding:9px 10px 9px 14px;color:var(--dim);font-size:15px;background:var(--bg)}
+.askbar .btn{margin-left:auto;padding:7px 12px;background:#0a6cff;color:#fff}
+.float{--card:#fff;--fg:#1d1d1f;--dim:#6e6e73;--line:#e3e3e8;--code:#f2f2f5;--accent:#0a6cff}
+@media (prefers-color-scheme:dark){.float{--card:#1f1f23;--fg:#f5f5f7;--dim:#a1a1a6;--line:#34343a;--code:#2a2a2f;--accent:#4c9bff}}
+.float{position:absolute;right:-28px;bottom:54px;width:270px;background:var(--card);color:var(--fg);border-radius:16px;padding:16px;text-align:left;box-shadow:0 0 0 1px var(--line),0 24px 60px rgba(0,0,0,.35);font-size:14px}
+.float .who{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+.float .who b{display:block;font-size:14.5px}
+.float .who small{color:var(--dim);font-size:12.5px}
+.float .acts{display:flex;gap:6px;margin-top:12px}
+.float .acts span{flex:1;text-align:center;font-weight:600;font-size:12.5px;padding:7px 0;border-radius:8px;background:var(--code)}
+.float .acts span:first-child{background:var(--accent);color:#fff}
+.caption{font-size:13px;color:var(--dim);margin-top:22px}
+
+/* Scroll-lit statement */
+.lit-wrap{padding:clamp(96px,13vw,180px) 0}
+.lit{font-size:clamp(32px,5.4vw,64px);line-height:1.12;letter-spacing:-.035em;font-weight:700;max-width:960px;margin:0}
+.lit span{color:var(--fg)}
+
+/* How it works */
+.steps{display:grid;grid-template-columns:1fr;gap:20px;counter-reset:s}
+.step{background:var(--card);border-radius:24px;padding:32px 28px 30px;box-shadow:0 1px 0 var(--line),0 10px 40px rgba(0,0,0,.04)}
+.step::before{counter-increment:s;content:counter(s);display:block;font-size:64px;line-height:1;font-weight:700;letter-spacing:-.05em;margin-bottom:22px;background:linear-gradient(160deg,var(--accent),#9cc8ff);-webkit-background-clip:text;background-clip:text;color:transparent}
+.step p{margin:0;color:var(--dim);font-size:16px}
+
+/* Bento of the team */
+.bento{display:grid;grid-template-columns:1fr;gap:16px}
+.tile{position:relative;overflow:hidden;background:var(--card);border-radius:26px;padding:30px 28px;border:1px solid rgba(255,255,255,.06)}
+.tile::before{content:"";position:absolute;inset:0;background:radial-gradient(90% 60% at 0% 0%,var(--tint,rgba(76,155,255,.16)),transparent 60%);pointer-events:none}
+.tile>*{position:relative}
+.tile:hover{border-color:rgba(255,255,255,.16);box-shadow:0 30px 80px rgba(0,0,0,.5)}
+.tile p{margin:0;color:var(--dim);font-size:16px}
+.ico{display:grid;place-items:center;width:46px;height:46px;border-radius:13px;margin-bottom:22px;background:var(--tint2,rgba(76,155,255,.18));color:var(--tc,#9cc8ff)}
+.ico svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.tile.big h3{font-size:clamp(26px,3vw,34px);letter-spacing:-.03em}
+.tile.big p{font-size:17px;max-width:620px}
+.route{margin-top:28px;border:1px solid var(--line);border-radius:18px;padding:18px;background:rgba(255,255,255,.03)}
+.route .askbar{margin:0;background:#1c1c20;border-color:#2e2e33;color:#a1a1a6}
+.route .to{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px;align-items:center;font-size:13.5px;color:var(--dim)}
+.route .to b{font-weight:600;color:var(--fg);background:#1c1c20;border:1px solid #2e2e33;border-radius:999px;padding:5px 11px;font-size:13px}
+.route .label{display:inline-block;margin:0 0 12px}
+
+/* Runs on any AI */
+.ai{display:grid;grid-template-columns:1fr;gap:16px}
+.ai .card{background:var(--card);border-radius:24px;padding:30px 28px;box-shadow:0 1px 0 var(--line),0 10px 40px rgba(0,0,0,.04)}
+.ai .card .k{display:block;font-size:13px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--accent);margin-bottom:12px}
+.ai .card p{margin:0;color:var(--dim);font-size:16px}
+.ai-notes{margin:28px 0 0;padding:0;list-style:none;display:grid;gap:10px;color:var(--dim);font-size:15.5px;max-width:820px}
+.ai-notes li{padding-left:22px;position:relative}
+.ai-notes li::before{content:"";position:absolute;left:4px;top:.6em;width:7px;height:7px;border-radius:50%;background:var(--accent)}
+
+/* Nights */
+.nights{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:1fr;gap:16px}
+.nights li{background:var(--card);border-radius:22px;padding:26px 26px 24px;color:var(--dim);font-size:16px;line-height:1.55;box-shadow:0 1px 0 var(--line),0 10px 40px rgba(0,0,0,.04)}
+.nights li b{color:var(--fg);font-weight:600;font-size:17px;letter-spacing:-.01em}
+
+/* Protections */
+.promises{border-top:1px solid var(--line)}
+.promise{display:grid;grid-template-columns:30px 1fr;gap:6px 14px;padding:22px 0;border-bottom:1px solid var(--line)}
+.promise .ck{grid-row:span 2;display:grid;place-items:center;width:26px;height:26px;border-radius:50%;background:rgba(60,207,122,.14);color:var(--ok);font-weight:700;font-size:14px;margin-top:1px}
+.promise .claim{font-size:16.5px;line-height:1.55;color:var(--fg)}
+.promise .claim code{color:var(--dim)}
+.promise .by{font-size:13px;color:var(--dim)}
+.promise .by span{display:block;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;margin-bottom:4px}
+.promise .by code{font-size:12.5px;color:#c7c7cc}
+.promises+.note{margin-top:22px;max-width:760px}
+
+/* Facts */
+.facts{display:grid;grid-template-columns:1fr;gap:16px}
+.fact{background:var(--card);border-radius:24px;padding:30px 26px;box-shadow:0 1px 0 var(--line),0 10px 40px rgba(0,0,0,.04)}
+.fact b{display:block;white-space:nowrap;font-size:clamp(34px,3.6vw,50px);line-height:1.05;letter-spacing:-.045em;margin-bottom:12px;background:linear-gradient(160deg,var(--fg) 40%,var(--accent));-webkit-background-clip:text;background-clip:text;color:transparent}
+.fact span{color:var(--dim);font-size:15px;line-height:1.5}
+
+/* Install */
+.tabs{display:inline-flex;gap:4px;background:var(--code);border:1px solid var(--line);border-radius:999px;padding:4px;margin:0 0 16px}
+.tabs button{border:0;background:none;color:var(--dim);font:600 14px/1 var(--sans);padding:9px 18px;border-radius:999px;cursor:pointer}
+.tabs button[aria-selected="true"]{background:var(--fg);color:var(--bg)}
+.term{max-width:760px;margin:0 auto;border-radius:18px;overflow:hidden;background:#111114;color:#f5f5f7;box-shadow:0 30px 80px rgba(0,0,0,.18);text-align:left}
+.term .bar{background:#1b1b1f;border-color:#2a2a2e}
+.term .bar i{background:#3a3a3f}
+.term .bar span{color:#a1a1a6}
+.term .cmd{background:transparent;border:0;border-radius:0;padding:22px 16px 22px 22px;--dim:#8e8e93}
+.term .cmd code{font-size:15.5px;color:#f5f5f7}
+.term .btn{background:#f5f5f7;color:#111114}
+.install-more{max-width:760px;margin:18px auto 0;color:var(--dim);font-size:15px}
+.need-h{margin:72px 0 22px;font-size:clamp(24px,2.6vw,32px);letter-spacing:-.03em}
+.need{display:grid;grid-template-columns:1fr;gap:16px;text-align:left}
+.need .card{background:var(--card);border-radius:22px;padding:26px;box-shadow:0 1px 0 var(--line),0 10px 40px rgba(0,0,0,.04)}
+.need .card h3{font-size:18px;margin-bottom:6px}
+.need .card p{margin:0;color:var(--dim);font-size:15.5px}
+
+/* FAQ */
+.faq{max-width:820px;margin:0 auto;border-top:1px solid var(--line)}
+.faq details{border-bottom:1px solid var(--line)}
+.faq summary{list-style:none;cursor:pointer;display:flex;justify-content:space-between;align-items:center;gap:20px;padding:24px 0;font-size:clamp(18px,2vw,21px);font-weight:600;letter-spacing:-.015em}
+.faq summary::-webkit-details-marker{display:none}
+.faq summary::after{content:"+";flex:none;font-size:28px;font-weight:300;line-height:1;color:var(--dim)}
+.faq details[open] summary::after{transform:rotate(45deg)}
+.faq .a{padding:0 0 26px;color:var(--dim);font-size:16.5px;max-width:720px}
+.faq .a p{margin:0 0 10px}
+
+/* Closing call to action */
+.cta{text-align:center;background:radial-gradient(60% 70% at 50% 100%,rgba(76,155,255,.26),transparent 70%),#000}
+.cta .intro{margin:0 auto 34px}
+
+/* Footer */
+footer{background:var(--alt);border-top:1px solid var(--line);padding:30px 0 44px;color:var(--dim);font-size:12.5px;line-height:1.6}
+footer p{margin:8px 0}
+footer .top{font-size:13.5px}
+
+/* Larger screens */
+@media (min-width:768px){
+  .bento{grid-template-columns:repeat(2,1fr)}
+  .tile.big{grid-column:span 2}
+  .facts{grid-template-columns:repeat(2,1fr)}
+  .need{grid-template-columns:repeat(2,1fr)}
+  .nights{grid-template-columns:repeat(2,1fr)}
+  .nights li:last-child:nth-child(odd){grid-column:span 2}
+}
+@media (min-width:900px){
+  .steps,.ai{grid-template-columns:repeat(3,1fr)}
+  .promise{grid-template-columns:30px 1fr 300px;gap:6px 28px}
+  .promise .ck{grid-row:auto}
+}
+@media (min-width:1024px){
+  .bento{grid-template-columns:repeat(3,1fr)}
+  .tile.big{grid-row:span 2}
+  .facts{grid-template-columns:repeat(4,1fr)}
+}
+/* Smaller screens */
+@media (max-width:1100px){.float{position:relative;right:auto;bottom:auto;width:auto;max-width:440px;margin:18px 0 0 auto}}
+@media (max-width:1023px){.app{grid-template-columns:150px 1fr}.team{display:none}}
+@media (max-width:767px){
+  .nav .links .opt{display:none}
+  .nav .links{gap:16px}
+  .app{grid-template-columns:1fr}.side{display:none}
+  .float{max-width:none;margin:16px 0 0}
+  .brief{padding:20px 18px 20px}
+  .row{grid-template-columns:1fr;gap:2px}
+  .bar span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .hero .cmd{display:flex}
+  .cmd{flex-wrap:wrap;padding:12px 12px 12px 14px}.cmd .prompt{display:none}
+  .cmd code,.term .cmd code{flex-basis:100%;white-space:normal;overflow-wrap:anywhere;font-size:12.5px}
+  .cmd .btn{margin-left:auto}
+  .term .cmd{padding:16px 14px}
+  .tile,.step,.ai .card,.fact,.need .card{padding:26px 22px}
+  .nights li{padding:22px 20px}
+}
+@media (max-width:420px){.brand span{display:none}}
+
+/* Motion: only for people who haven't asked for less of it. Every element's resting state is above. */
+@media (prefers-reduced-motion:no-preference){
+  html{scroll-behavior:smooth}
+  @keyframes rise{from{opacity:0;transform:translateY(22px)}}
+  .rise{animation:rise 1s var(--ease) both;animation-delay:calc(var(--d,0) * 110ms)}
+  .pill,.btn,.tabs button{transition:filter .2s,background-color .25s,color .25s}
+  .tile{transition:border-color .3s,box-shadow .3s}
+  .faq summary::after{transition:transform .3s var(--ease)}
+  @supports (animation-timeline:view()){
+    @keyframes reveal{from{opacity:0;transform:translateY(48px)}}
+    .reveal{animation:reveal linear both;animation-timeline:view();animation-range:entry 0% entry 70%}
+    @keyframes tilt{from{transform:rotateX(14deg) scale(.93)}}
+    .window{animation:tilt linear both;animation-timeline:view();animation-range:entry 0% cover 45%}
+    @keyframes floatin{from{opacity:0;transform:translateY(40px) scale(.96)}}
+    .float{animation:floatin linear both;animation-timeline:view();animation-range:entry 20% entry 100%}
+    /* The statement lights word by word as it scrolls through a pinned view. */
+    .lit-wrap{height:240vh;padding:0;view-timeline:--lit block}
+    .lit-pin{position:sticky;top:0;height:100vh;display:flex;align-items:center}
+    @keyframes light{from{color:var(--unlit)}}
+    .lit span{animation:light linear both;animation-timeline:--lit;animation-range:contain calc(var(--p) * 5%) contain calc(var(--p) * 5% + 12%)}
+  }
+}
 </style>
 </head>
 <body>
-<div class="wrap">
-<nav>
-  <a class="brand" href="/">MarkOS <span>by Priberry</span></a>
-  <div class="links"><a href="#how">How it works</a><a href="#safe">Protections</a><a href="https://github.com/priberry-data/markos">GitHub</a></div>
+<a class="skip" href="#main">Skip to content</a>
+
+<nav class="nav" aria-label="Main">
+  <div class="wrap">
+    <a class="brand" href="/">MarkOS <span>by Priberry</span></a>
+    <div class="links"><a class="opt" href="#how">How it works</a><a class="opt" href="#team">The team</a><a class="opt" href="#protections">Protections</a><a class="opt" href="#faq">FAQ</a><a href="https://github.com/priberry-data/markos">GitHub</a><a class="pill sm" href="#install">Install</a></div>
+  </div>
 </nav>
 
-<header class="hero">
-  <h1>Your executive team.<br>Running on your computer.</h1>
-  <p class="lede">Every morning, a brief from your Chief of Staff with reports from your CMO, CFO, CPO, CTO and Sales. Write one instruction in any words; it goes to the exec who owns it. Nothing is posted or sent without your click.</p>
-  <div><div class="os" role="tablist" aria-label="Your system"><button type="button" role="tab" data-os="unix" aria-selected="true">Mac</button><button type="button" role="tab" data-os="unix" aria-selected="false">Linux</button><button type="button" role="tab" data-os="win" aria-selected="false">Windows</button></div></div>
-  <div class="install"><code id="cmd">curl -fsSL https://markos.priberry.com/install.sh | sh</code><button class="btn" id="copy" type="button">Copy</button></div>
-  <p class="sub" style="margin-top:8px">Prefer git? <a href="https://github.com/priberry-data/markos#install">Clone it</a> and run <code>./install.sh</code> or <code>install.ps1</code>. Read the installer first: <a href="/install.sh">install.sh</a> · <a href="/install.ps1">install.ps1</a></p>
-  <p class="sub"><b>Free and open source</b> (Apache-2.0) · <b>Mac, Windows and Linux</b> · runs on <b>any AI</b>: your Claude plan, an API key, or free on your computer · no Docker, no cloud</p>
+<main id="main">
 
-  <div class="shot" role="img" aria-label="An example morning brief">
-    <div class="bar"><i></i><i></i><i></i><span>MarkOS · Home</span></div>
-    <div class="brief">
-      <h3>Good morning. Here's your brief.</h3>
-      <div class="when">Written by your Chief of Staff after last night's shift</div>
-      <div class="row"><b>CMO</b><div>Drafted a launch strategy for your newest product from live web research. <span class="tag">waiting for your OK</span></div></div>
-      <div class="row"><b>CTO</b><div>Two pending migrations and one unfinished feature in the repo; flagged before the launch post goes out.</div></div>
-      <div class="row"><b>CFO</b><div>Pricing in your code doesn't match the pricing page. No revenue guessed.</div></div>
-      <div class="row"><b>Sales</b><div>Found 6 possible design partners, each with the page it came from. Pitches drafted, not sent.</div></div>
-      <div class="ask">Tell the team anything…<span class="btn">Send</span></div>
+<header class="hero ink">
+  <div class="wrap">
+    <span class="eyebrow rise">MarkOS</span>
+    <h1 class="rise" style="--d:1">Your executive team.<br><span class="grad">Running on your computer.</span></h1>
+    <p class="lede rise" style="--d:2">Every morning, a brief from your Chief of Staff with reports from your CMO, CFO, CPO, CTO and Sales. Write one instruction in any words; it goes to the exec who owns it. <b>Nothing is posted or sent without your click.</b></p>
+    <div class="rise" style="--d:3">
+      <div class="cta-row"><a class="pill" href="#install">Install MarkOS</a><a class="more" href="https://github.com/priberry-data/markos">View the source on GitHub</a></div>
+      <div class="cmd" data-shell="sh"><span class="prompt" aria-hidden="true"></span><code data-cmd>curl -fsSL https://markos.priberry.com/install.sh | sh</code><button class="btn" type="button" data-copy aria-live="polite">Copy</button></div>
+      <p class="cmd-for">For <span data-os-name>Mac</span>. <a href="#install">Other systems and ways to install</a></p>
+      <ul class="chips" aria-label="At a glance">
+        <li><b>Free and open source</b> (Apache-2.0)</li>
+        <li><b>Mac, Windows and Linux</b></li>
+        <li>runs on <b>any AI</b>: your Claude plan, an API key, or free on your computer</li>
+        <li>no Docker, no cloud</li>
+      </ul>
     </div>
+
+    <figure class="stage rise" style="--d:4;margin-left:auto;margin-right:auto">
+      <div class="window" role="img" aria-label="Illustration: an example morning brief">
+        <div class="bar"><i></i><i></i><i></i><span>MarkOS · Today</span><span class="label">Illustration</span></div>
+        <div class="app">
+          <div class="side"><p>MarkOS</p><ul><li class="on">Today</li><li>Asks</li><li>Team</li><li>Settings</li></ul></div>
+          <div class="brief">
+            <h4>Good morning. Here's your brief.</h4>
+            <div class="when">Written by your Chief of Staff after last night's shift</div>
+            <div class="row"><b>CMO</b><div>Drafted a launch strategy for your newest product from live web research. <span class="tag wait">waiting for your OK</span></div></div>
+            <div class="row"><b>CTO</b><div>Two pending migrations and one unfinished feature in the repo; flagged before the launch post goes out.</div></div>
+            <div class="row"><b>CFO</b><div>Pricing in your code doesn't match the pricing page. No revenue guessed.</div></div>
+            <div class="row"><b>Sales</b><div>Found 6 possible design partners, each with the page it came from. Pitches drafted, not sent.</div></div>
+            <div class="askbar">Tell the team anything…<span class="btn">Send</span></div>
+          </div>
+          <div class="team"><p>The team</p><ul>
+            <li><span class="av" style="--c:#0a6cff">M</span><span>Myra<small>Chief of Staff</small></span></li>
+            <li><span class="av" style="--c:#e8578a">CM</span><span>CMO<small>and marketing team</small></span></li>
+            <li><span class="av" style="--c:#1f9d55">CF</span><span>CFO</span></li>
+            <li><span class="av" style="--c:#8e5cf7">CP</span><span>CPO</span></li>
+            <li><span class="av" style="--c:#5b6472">CT</span><span>CTO</span></li>
+            <li><span class="av" style="--c:#f08a24">S</span><span>Sales</span></li>
+            <li><span class="av" style="--c:#14a3b8">CU</span><span>Customer team</span></li>
+          </ul></div>
+        </div>
+      </div>
+      <div class="float" aria-hidden="true">
+        <div class="who"><span class="av" style="--c:#e8578a">CM</span><span><b>Launch strategy</b><small>From your CMO · waiting for your OK</small></span></div>
+        Researched on the live web. You approve, edit or reject in the morning.
+        <div class="acts"><span>Approve</span><span>Edit</span><span>Reject</span></div>
+      </div>
+      <figcaption class="caption">An example. Your brief comes from your own products and repos.</figcaption>
+    </figure>
   </div>
-  <p class="example">An example. Your brief comes from your own products and repos.</p>
 </header>
 
-<section id="how">
-  <h2>How it works</h2>
-  <p class="intro">Point it at your products once. It works overnight and hands you decisions, not busywork.</p>
-  <div class="grid steps">
-    <div class="card"><h4>Install</h4><p>One command on Mac, Windows or Linux. It checks your computer, sets up a small local database and puts MarkOS on your Desktop.</p></div>
-    <div class="card"><h4>Show it your products</h4><p>Add each product and its repo folder. The team reads it and asks you to confirm what it understood. Where docs disagree, it lists both and guesses nothing.</p></div>
-    <div class="card"><h4>Wake up to a brief</h4><p>The night shift researches, drafts and reports, within a nightly cap you set (MarkOS can't see prices for API keys other than Gemini, Anthropic and OpenRouter: set a spending limit with that provider). Start it from the brief, or run <code>node scripts/markos.mjs night-shift</code> once in the MarkOS folder and it runs every night at 02:00. You approve, edit or reject in the morning.</p></div>
+<section class="lit-wrap" aria-label="What MarkOS does">
+  <div class="lit-pin"><div class="wrap">
+    <p class="lit"><span style="--p:0">Point</span> <span style="--p:1">it</span> <span style="--p:2">at</span> <span style="--p:3">your</span> <span style="--p:4">products</span> <span style="--p:5">once.</span> <span style="--p:6">It</span> <span style="--p:7">works</span> <span style="--p:8">overnight</span> <span style="--p:9">and</span> <span style="--p:10">hands</span> <span style="--p:11">you</span> <span style="--p:12">decisions,</span> <span style="--p:13">not</span> <span style="--p:14">busywork.</span></p>
+  </div></div>
+</section>
+
+<section class="sec alt" id="how">
+  <div class="wrap">
+    <div class="head reveal">
+      <span class="eyebrow">How it works</span>
+      <h2>Install it. Show it your&nbsp;products. Wake&nbsp;up to a&nbsp;brief.</h2>
+    </div>
+    <div class="steps">
+      <div class="step reveal"><h3>Install</h3><p>One command on Mac, Windows or Linux. It checks your computer, sets up a small local database and puts MarkOS on your Desktop.</p></div>
+      <div class="step reveal"><h3>Show it your products</h3><p>Add each product and its repo folder. The team reads it and asks you to confirm what it understood. Where docs disagree, it lists both and guesses nothing.</p></div>
+      <div class="step reveal"><h3>Wake up to a brief</h3><p>The night shift researches, drafts and reports, within a nightly cap you set (MarkOS can't see prices for API keys other than Gemini, Anthropic and OpenRouter: set a spending limit with that provider). Start it from the brief, or run <code>node scripts/markos.mjs night-shift</code> once in the MarkOS folder and it runs every night at 02:00. You approve, edit or reject in the morning.</p></div>
+    </div>
   </div>
 </section>
 
-<section>
-  <h2>A whole team, each with a job</h2>
-  <p class="intro">Each exec works from real sources, carries a playbook from the best operators in its field, and says what isn't happening.</p>
-  <div class="grid">
-    <div class="card"><h4>Chief of Staff</h4><p>Ask in plain words. Myra, your Chief of Staff, passes it to the person who owns it, asks one question when it's unclear, and answers how much is stuck, overdue or waiting on you from MarkOS's own records. When no one on the team can do part of it, you get a card for that part with your choices, and the rest of the ask still runs. She also writes the morning brief.</p></div>
-    <div class="card"><h4>CMO and marketing team</h4><p>Researches the live web, drafts a strategy you approve, writes content and reviews it before you see it.</p></div>
-    <div class="card"><h4>CFO</h4><p>Pricing, unit economics and runway, from your code and the numbers you enter. Never invents revenue.</p></div>
-    <div class="card"><h4>CPO and CTO</h4><p>What shipped, what to announce, where marketing over-promises, and repo risks. Repos are read only.</p></div>
-    <div class="card"><h4>Sales</h4><p>Design partners and customers, each with a source, and pitches drafted for you to send.</p></div>
-    <div class="card"><h4>Customer team</h4><p>Turns customer conversations you paste into bugs, requests and quotes, and drafts check-ins for you to send.</p></div>
+<section class="sec ink" id="team">
+  <div class="wrap">
+    <div class="head reveal">
+      <span class="eyebrow">The team</span>
+      <h2>A whole team, <span class="silver">each with a job.</span></h2>
+      <p class="intro">Each exec works from real sources, carries a playbook from the best operators in its field, and says what isn't happening.</p>
+    </div>
+    <div class="bento">
+      <article class="tile big reveal">
+        <div class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.3 11l7.4-4M8.3 13l7.4 4"/></svg></div>
+        <h3>Chief of Staff</h3>
+        <p>Ask in plain words. Myra, your Chief of Staff, passes it to the person who owns it, asks one question when it's unclear, and answers how much is stuck, overdue or waiting on you from MarkOS's own records. When no one on the team can do part of it, you get a card for that part with your choices, and the rest of the ask still runs. She also writes the morning brief.</p>
+        <div class="route" role="img" aria-label="Illustration: one ask passed to the execs who own each part">
+          <span class="label">Illustration</span>
+          <div class="askbar">Tell the team anything…<span class="btn">Send</span></div>
+          <div class="to" aria-hidden="true">Myra passes it to <b>CMO</b><b>CFO</b><b>Sales</b></div>
+        </div>
+      </article>
+      <article class="tile reveal" style="--tint:rgba(232,87,138,.18);--tint2:rgba(232,87,138,.2);--tc:#ff8fb6">
+        <div class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4h3l7 4V6l-7 4H4z"/><path d="M17.5 9.5a3.5 3.5 0 0 1 0 5"/></svg></div>
+        <h3>CMO and marketing team</h3>
+        <p>Researches the live web, drafts a strategy you approve, writes content and reviews it before you see it.</p>
+      </article>
+      <article class="tile reveal" style="--tint:rgba(60,207,122,.16);--tint2:rgba(60,207,122,.18);--tc:#6ee7a0">
+        <div class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19h16"/><path d="M6 15l4-4 3 3 5-6"/></svg></div>
+        <h3>CFO</h3>
+        <p>Pricing, unit economics and runway, from your code and the numbers you enter. Never invents revenue.</p>
+      </article>
+      <article class="tile reveal" style="--tint:rgba(142,92,247,.18);--tint2:rgba(142,92,247,.22);--tc:#c4a8ff">
+        <div class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 8l-4 4 4 4M15 8l4 4-4 4"/></svg></div>
+        <h3>CPO and CTO</h3>
+        <p>What shipped, what to announce, where marketing over-promises, and repo risks. Repos are read only.</p>
+      </article>
+      <article class="tile reveal" style="--tint:rgba(240,138,36,.16);--tint2:rgba(240,138,36,.2);--tc:#ffb867">
+        <div class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r=".6"/></svg></div>
+        <h3>Sales</h3>
+        <p>Design partners and customers, each with a source, and pitches drafted for you to send.</p>
+      </article>
+      <article class="tile reveal" style="--tint:rgba(20,163,184,.18);--tint2:rgba(20,163,184,.22);--tc:#6fd8e8">
+        <div class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14v9h-9l-4 3v-3H5z"/></svg></div>
+        <h3>Customer team</h3>
+        <p>Turns customer conversations you paste into bugs, requests and quotes, and drafts check-ins for you to send.</p>
+      </article>
+    </div>
   </div>
 </section>
 
-<section id="safe">
-  <h2>Careful by default</h2>
-  <p class="intro">An agent that reads the web can be steered by what it reads. MarkOS is built so that a hostile page can't reach your files, your keys or your accounts. Every line but the last is checked by tests in the repo.</p>
-  <div class="tablewrap"><table>
-    <tr><th>Promise</th><th>Checked by</th></tr>
-    <tr><td><span class="check">✓</span>Agents get only the tools a step needs: web search, or read-only file tools. Never write, edit or shell tools.</td><td><code>tests/llm/claude-code.test.ts</code></td></tr>
-    <tr><td><span class="check">✓</span>One call never gets both the web and your files, so a web page can't steer an agent into leaking a file.</td><td><code>tests/llm/claude-code.test.ts</code></td></tr>
-    <tr><td><span class="check">✓</span>File-reading calls are denied <code>.env*</code>, <code>*.pem</code>, SSH keys and anything in a <code>.ssh</code> folder. Checked against real Claude Code on a Mac; on Windows the rules use Claude Code's documented path form, not yet checked against real Claude Code there.</td><td><code>tests/llm/claude-code.test.ts</code></td></tr>
-    <tr><td><span class="check">✓</span>Any other AI gets no tool that touches your computer: text in, text out (a web search, where the AI does one, runs on the provider's servers). MarkOS reads a digest of your code for it, never <code>.env*</code>, keys, links or anything git ignores.</td><td><code>tests/engine/repo-digest.test.ts</code>, <code>tests/llm/openai-compat.test.ts</code>, <code>tests/llm/gemini.test.ts</code>, <code>tests/llm/anthropic.test.ts</code></td></tr>
-    <tr><td><span class="check">✓</span>An AI that can't search the web is never asked to pretend: searches go to one that can, or the agent says so.</td><td><code>tests/llm/routing.test.ts</code></td></tr>
-    <tr><td><span class="check">✓</span>Text you paste or drop into the Ask bar is marked, and so is a customer conversation you paste on the Customer team's page. Work built from either runs without your files, web search or private numbers.</td><td><code>tests/company/threads.test.ts</code>, <code>tests/company/taint.test.ts</code></td></tr>
-    <tr><td><span class="check">✓</span>The app answers only this computer. Other websites can't change anything.</td><td><code>tests/utils/local-guard.test.ts</code></td></tr>
-    <tr><td><span class="check">✓</span>The database gives nothing to a request without the app's own key, and every table has Row Level Security on.</td><td><code>tests/engine/db-access.test.ts</code></td></tr>
-    <tr><td><span class="check">✓</span>Nothing public happens on its own: a post goes out only after you approve it, an email to anyone else only when you press Send. The one email that comes by itself is the morning brief to your own confirmed address, if you turn it on.</td><td>The product's rules, in the README</td></tr>
-  </table></div>
-  <p class="example">The Claude Code tests check which tools and deny rules MarkOS asks Claude Code for on every call; Claude Code's permission system enforces them.</p>
-</section>
-
-<section id="nights">
-  <h2>Nights you can predict, on any AI</h2>
-  <ul>
-    <li><b>One switch, Keep everything on this computer:</b> MarkOS then uses only an AI running on this computer, with no web search, no cloud AI, no outside page reader and no morning email. Still going out: emails and posts you choose to send, this computer's own visits to your site, databases you connected, and dictation in Chrome. Backups stay on this computer too (on a Mac, not in iCloud Drive, unless you set MARKOS_BACKUP_DIR). It turns on by itself when every seat runs on this computer, and then stays on until you turn it off.</li>
-    <li><b>When your Claude plan runs out at night, MarkOS can carry on with a free model on your computer until 7am:</b> an Ollama model that passed the full-size Test. It's off until you turn it on, it never moves your work to a paid key, and work that needs the web or your files waits for your plan.</li>
-    <li><b>Repeat an ask you typed every night, every week or every month.</b> Press Repeat this on a finished ask that went to one person, with no pasted or customer text. Repeats run in the night shift, inside the same limits, and never act on your behalf.</li>
-    <li><b>Before the night starts, see what it will do:</b> about how many AI calls, when it stops, and who pays. Marketing passes, Data runs and customer drafts that don't fit move to the next night, and a repeat waits for its next turn; your own asks are never held back.</li>
-    <li><b>A $5 nightly cap on paid AI keys, unless you change it.</b> It counts the calls whose price MarkOS knows (the night's 40-call cap covers the rest), and your Claude plan doesn't count toward it. At $0, no paid key is used that night; your own asks wait for one, and other work that would need one is skipped or cancelled.</li>
-    <li><b>When your AI stops answering at night, the night stops and you get one message saying why</b>; no one on the team is blamed for it.</li>
-    <li><b>Ready for a small model on your computer.</b> Run the full-size Test in Settings; if the model's answers aren't reliable, MarkOS asks it for simpler ones.</li>
-  </ul>
-</section>
-
-<section>
-  <h2>Light, local, yours</h2>
-  <div class="facts">
-    <div class="card"><b>~390 MB</b><span>for the whole app, measured on a Mac with every page loaded</span></div>
-    <div class="card"><b>127.0.0.1</b><span>the only address it listens on</span></div>
-    <div class="card"><b>Backed up</b><span>after each scheduled night shift, to MarkOS's data folder, or iCloud Drive on a Mac when it's on and Keep everything on this computer is off (MARKOS_BACKUP_DIR picks another); last 30 kept</span></div>
-    <div class="card"><b>$0</b><span>per call on your Claude plan, or with a free model on your computer (Ollama, LM Studio)</span></div>
+<section class="sec" id="ai">
+  <div class="wrap">
+    <div class="head reveal">
+      <span class="eyebrow">Runs on any AI</span>
+      <h2>Your AI. <span class="silver">Whichever you like.</span></h2>
+      <p class="intro">You pick it when MarkOS opens.</p>
+    </div>
+    <div class="ai">
+      <div class="card reveal"><span class="k">Your Claude plan</span><h3>Through Claude Code</h3><p>$0 per call on your Claude plan.</p></div>
+      <div class="card reveal"><span class="k">An API key</span><h3>Gemini, OpenRouter, OpenAI, Groq, DeepSeek, Mistral and others</h3><p>MarkOS can't see prices for API keys other than Gemini, Anthropic and OpenRouter: set a spending limit with that provider.</p></div>
+      <div class="card reveal"><span class="k">Free, on your computer</span><h3>With <a href="https://ollama.com">Ollama</a> or <a href="https://lmstudio.ai">LM Studio</a></h3><p>$0 per call with a free model on your own computer.</p></div>
+    </div>
+    <ul class="ai-notes reveal">
+      <li>Web search needs Claude Code, OpenRouter, the Anthropic API, or a Gemini key with billing on.</li>
+      <li>CI runs MarkOS against a real local model on every change. The hosted APIs need keys, so they're checked against stubs, not live.</li>
+    </ul>
   </div>
 </section>
 
-<section>
-  <h2>What you need</h2>
-  <ul class="honest">
-    <li>A Mac (Apple silicon or Intel), a Windows 10 or 11 PC (x64), or a Linux machine (x64 or arm64). Every change is installed and tested from scratch on Windows, Linux and an Intel Mac by the repo's CI, and on an Apple-silicon Mac by a CI run every week and before each release.</li>
-    <li>Node 22 or newer.</li>
-    <li>An AI, whichever you like. You pick it when MarkOS opens: your Claude plan through Claude Code, an API key (Gemini, OpenRouter, OpenAI, Groq, DeepSeek, Mistral and others), or a free model on your own computer with <a href="https://ollama.com">Ollama</a> or <a href="https://lmstudio.ai">LM Studio</a>. Web search needs Claude Code, OpenRouter, the Anthropic API, or a Gemini key with billing on.</li>
-    <li>CI runs MarkOS against a real local model on every change. The hosted APIs need keys, so they're checked against stubs, not live.</li>
-    <li>That's all.</li>
-    <li>Want it gone? <code>node scripts/markos.mjs uninstall</code> takes MarkOS off your computer and keeps your data; add <code>--dry-run</code> to see the list first.</li>
-    <li>MarkOS is new and has been used day to day on a Mac. If a step fails on your machine, <a href="https://github.com/priberry-data/markos/issues">open an issue</a> and we'll fix it.</li>
-  </ul>
+<section class="sec alt" id="nights">
+  <div class="wrap">
+    <div class="head reveal">
+      <h2>Nights you can predict, on any AI</h2>
+      <p class="intro">Limits you set, a plan you can see before it starts, and one message if your AI stops answering.</p>
+    </div>
+    <ul class="nights">
+      <li class="reveal"><b>One switch, Keep everything on this computer:</b> MarkOS then uses only an AI running on this computer, with no web search, no cloud AI, no outside page reader and no morning email. Still going out: emails and posts you choose to send, this computer's own visits to your site, databases you connected, and dictation in Chrome. Backups stay on this computer too (on a Mac, not in iCloud Drive, unless you set MARKOS_BACKUP_DIR). It turns on by itself when every seat runs on this computer, and then stays on until you turn it off.</li>
+      <li class="reveal"><b>When your Claude plan runs out at night, MarkOS can carry on with a free model on your computer until 7am:</b> an Ollama model that passed the full-size Test. It's off until you turn it on, it never moves your work to a paid key, and work that needs the web or your files waits for your plan.</li>
+      <li class="reveal"><b>Repeat an ask you typed every night, every week or every month.</b> Press Repeat this on a finished ask that went to one person, with no pasted or customer text. Repeats run in the night shift, inside the same limits, and never act on your behalf.</li>
+      <li class="reveal"><b>Before the night starts, see what it will do:</b> about how many AI calls, when it stops, and who pays. Marketing passes, Data runs and customer drafts that don't fit move to the next night, and a repeat waits for its next turn; your own asks are never held back.</li>
+      <li class="reveal"><b>A $5 nightly cap on paid AI keys, unless you change it.</b> It counts the calls whose price MarkOS knows (the night's 40-call cap covers the rest), and your Claude plan doesn't count toward it. At $0, no paid key is used that night; your own asks wait for one, and other work that would need one is skipped or cancelled.</li>
+      <li class="reveal"><b>When your AI stops answering at night, the night stops and you get one message saying why</b>; no one on the team is blamed for it.</li>
+      <li class="reveal"><b>Ready for a small model on your computer.</b> Run the full-size Test in Settings; if the model's answers aren't reliable, MarkOS asks it for simpler ones.</li>
+    </ul>
+  </div>
 </section>
 
-<div class="cta">
-  <h2>Hire your team tonight.</h2>
-  <p class="intro">Free, open source, and on your own machine.</p>
-  <a class="btn" href="https://github.com/priberry-data/markos" style="display:inline-block;padding:13px 22px;font-size:16px;text-decoration:none">Get MarkOS on GitHub</a>
-</div>
+<section class="sec" id="restarts">
+  <div class="wrap">
+    <div class="head reveal">
+      <h2>Restarts pick the work back up, your asks first</h2>
+      <p class="intro">Cut-off work goes back in the queue and runs again, every send keeps one record, and you see a countdown before anything is withdrawn.</p>
+    </div>
+    <ul class="nights">
+      <li class="reveal"><b>Close MarkOS in the middle of a job:</b> work that was cut off goes back in the queue and runs again from the start, and an ask you just sent still gets passed on; a post that was mid-send goes to drafts, marked “may have gone out”. Daytime work starts again when MarkOS reopens. A scheduled night shift that was cut off is picked up again if MarkOS starts before 07:00, without redoing the steps it finished; otherwise its work waits for the next night.</li>
+      <li class="reveal"><b>Your asks go first.</b> When the team is busy on a model that does one job at a time, you see how long the current job has left, and you can stop it: when that job is a single task, Stop it moves it aside so your ask goes next.</li>
+      <li class="reveal"><b>Approved posts go out within the hour even while MarkOS is closed, between 07:00 and midnight, as long as your computer is on.</b> A check runs every hour from 07:00 to 23:00, starts MarkOS only when a post is due within the hour, keeps it running while another post is due within the hour, then stops it. The last check is at 23:00: a post due between midnight and 07:00, or one that check didn’t see, goes out at the 07:00 check, or earlier while a night shift is running.</li>
+      <li class="reveal"><b>Every post and email has one record: sent, or “may have gone out”.</b> When MarkOS can't tell whether a send went out, Needs you says so, and MarkOS never retries it by itself. A post the platform refuses goes back to drafts with the reason.</li>
+      <li class="reveal"><b>A team member that fails three nights running is turned off until you turn it back on.</b> A failure caused by your AI provider never counts against it. Turn it back on runs the full-size Test first. When one model's answers aren't usable, a card in Needs you asks you to try a larger model.</li>
+      <li class="reveal"><b>Questions you leave unanswered for a week are withdrawn, and you see a countdown first.</b> From day 4 the card says when, with Keep it for 7 more days, once. Nothing is answered for you.</li>
+      <li class="reveal"><b>See how many minutes a day you spend in MarkOS.</b> Only minutes while MarkOS is open and in use count, and they stay on this computer.</li>
+      <li class="reveal"><b>Changing the Customer team's AI provider in Settings now asks you to confirm first,</b> because customer emails go to that provider.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="sec ink" id="protections">
+  <div class="wrap">
+    <div class="head reveal">
+      <span class="eyebrow">Protections</span>
+      <h2>Careful <span class="silver">by default.</span></h2>
+      <p class="intro">An agent that reads the web can be steered by what it reads. MarkOS is built so that a hostile page can't reach your files, your keys or your accounts. Every line but the last is checked by tests in the repo.</p>
+    </div>
+    <div class="promises" role="list">
+      <div class="promise" role="listitem"><span class="ck" aria-hidden="true">✓</span><div class="claim">Agents get only the tools a step needs: web search, or read-only file tools. Never write, edit or shell tools.</div><div class="by"><span>Checked by</span><code>tests/llm/claude-code.test.ts</code></div></div>
+      <div class="promise" role="listitem"><span class="ck" aria-hidden="true">✓</span><div class="claim">One call never gets both the web and your files, so a web page can't steer an agent into leaking a file.</div><div class="by"><span>Checked by</span><code>tests/llm/claude-code.test.ts</code></div></div>
+      <div class="promise" role="listitem"><span class="ck" aria-hidden="true">✓</span><div class="claim">File-reading calls are denied <code>.env*</code>, <code>*.pem</code>, SSH keys and anything in a <code>.ssh</code> folder. Checked against real Claude Code on a Mac; on Windows the rules use Claude Code's documented path form, not yet checked against real Claude Code there.</div><div class="by"><span>Checked by</span><code>tests/llm/claude-code.test.ts</code></div></div>
+      <div class="promise" role="listitem"><span class="ck" aria-hidden="true">✓</span><div class="claim">Any other AI gets no tool that touches your computer: text in, text out (a web search, where the AI does one, runs on the provider's servers). MarkOS reads a digest of your code for it, never <code>.env*</code>, keys, links or anything git ignores.</div><div class="by"><span>Checked by</span><code>tests/engine/repo-digest.test.ts</code>, <code>tests/llm/openai-compat.test.ts</code>, <code>tests/llm/gemini.test.ts</code>, <code>tests/llm/anthropic.test.ts</code></div></div>
+      <div class="promise" role="listitem"><span class="ck" aria-hidden="true">✓</span><div class="claim">An AI that can't search the web is never asked to pretend: searches go to one that can, or the agent says so.</div><div class="by"><span>Checked by</span><code>tests/llm/routing.test.ts</code></div></div>
+      <div class="promise" role="listitem"><span class="ck" aria-hidden="true">✓</span><div class="claim">Text you paste or drop into the Ask bar is marked, and so is a customer conversation you paste on the Customer team's page. Work built from either runs without your files, web search or private numbers.</div><div class="by"><span>Checked by</span><code>tests/company/threads.test.ts</code>, <code>tests/company/taint.test.ts</code></div></div>
+      <div class="promise" role="listitem"><span class="ck" aria-hidden="true">✓</span><div class="claim">The app answers only this computer. Other websites can't change anything.</div><div class="by"><span>Checked by</span><code>tests/utils/local-guard.test.ts</code></div></div>
+      <div class="promise" role="listitem"><span class="ck" aria-hidden="true">✓</span><div class="claim">The database gives nothing to a request without the app's own key, and every table has Row Level Security on.</div><div class="by"><span>Checked by</span><code>tests/engine/db-access.test.ts</code></div></div>
+      <div class="promise" role="listitem"><span class="ck" aria-hidden="true">✓</span><div class="claim">Nothing public happens on its own: a post goes out only after you approve it, an email to anyone else only when you press Send. The one email that comes by itself is the morning brief to your own confirmed address, if you turn it on.</div><div class="by"><span>Checked by</span>The product's rules, in the README</div></div>
+    </div>
+    <p class="note">The Claude Code tests check which tools and deny rules MarkOS asks Claude Code for on every call; Claude Code's permission system enforces them.</p>
+  </div>
+</section>
+
+<section class="sec" id="local">
+  <div class="wrap">
+    <div class="head reveal center">
+      <span class="eyebrow">Light, local, yours</span>
+      <h2>It lives on your&nbsp;computer.</h2>
+    </div>
+    <div class="facts">
+      <div class="fact reveal"><b>~390 MB</b><span>for the whole app, measured on a Mac with every page loaded</span></div>
+      <div class="fact reveal"><b>127.0.0.1</b><span>the only address it listens on</span></div>
+      <div class="fact reveal"><b>Backed up</b><span>after each scheduled night shift, to MarkOS's data folder, or iCloud Drive on a Mac when it's on and Keep everything on this computer is off (MARKOS_BACKUP_DIR picks another); last 30 kept</span></div>
+      <div class="fact reveal"><b>$0</b><span>per call on your Claude plan, or with a free model on your computer (Ollama, LM Studio)</span></div>
+    </div>
+  </div>
+</section>
+
+<section class="sec alt center" id="install">
+  <div class="wrap">
+    <div class="head reveal">
+      <span class="eyebrow">Install</span>
+      <h2>One line. <span class="silver">Mac, Windows or Linux.</span></h2>
+      <p class="intro">Free and open source (Apache-2.0), on Mac, Windows and Linux. No Docker, no cloud.</p>
+    </div>
+    <div class="tabs" role="tablist" aria-label="Your system"><button type="button" role="tab" id="tab-mac" data-os="mac" aria-selected="true" aria-controls="install-cmd">Mac</button><button type="button" role="tab" id="tab-win" data-os="win" aria-selected="false" aria-controls="install-cmd" tabindex="-1">Windows</button><button type="button" role="tab" id="tab-linux" data-os="linux" aria-selected="false" aria-controls="install-cmd" tabindex="-1">Linux</button></div>
+    <div class="term" id="install-cmd" role="tabpanel" aria-labelledby="tab-mac">
+      <div class="bar"><i></i><i></i><i></i><span data-os-term>Terminal</span></div>
+      <div class="cmd" data-shell="sh"><span class="prompt" aria-hidden="true"></span><code data-cmd>curl -fsSL https://markos.priberry.com/install.sh | sh</code><button class="btn" type="button" data-copy aria-live="polite">Copy</button></div>
+    </div>
+    <p class="install-more">Prefer git? <a href="https://github.com/priberry-data/markos#install">Clone it</a> and run <code>./install.sh</code> or <code>install.ps1</code>. Read the installer first: <a href="/install.sh">install.sh</a> · <a href="/install.ps1">install.ps1</a></p>
+
+    <h3 class="need-h reveal">What you need</h3>
+    <div class="need">
+      <div class="card reveal"><h3>A Mac, a PC or a Linux machine</h3><p>A Mac (Apple silicon or Intel), a Windows 10 or 11 PC (x64), or a Linux machine (x64 or arm64). Every change is installed and tested from scratch on Windows, Linux and an Intel Mac by the repo's CI, and on an Apple-silicon Mac by a CI run every week and after each release, when GitHub has an Apple-silicon Mac free (last passing run: 30 Nov 2026).</p></div>
+      <div class="card reveal"><h3>Node 22 or newer</h3><p>And an AI, whichever you like: your Claude plan through Claude Code, an API key, or a free model on your own computer. <a href="#ai">See the choices</a>.</p></div>
+    </div>
+    <p class="install-more">That's all.</p>
+  </div>
+</section>
+
+<section class="sec" id="faq">
+  <div class="wrap">
+    <div class="head reveal center">
+      <span class="eyebrow">Questions</span>
+      <h2>Good to know.</h2>
+    </div>
+    <div class="faq">
+      <details><summary>Does it post or send anything on its own?</summary><div class="a"><p>Nothing public happens on its own: a post goes out only after you approve it, an email to anyone else only when you press Send. The one email that comes by itself is the morning brief to your own confirmed address, if you turn it on.</p></div></details>
+      <details><summary>What does it cost to run?</summary><div class="a"><p>MarkOS is free and open source (Apache-2.0). Calls are $0 on your Claude plan, or with a free model on your computer (Ollama, LM Studio). A $5 nightly cap on paid AI keys, unless you change it. It counts the calls whose price MarkOS knows (the night's 40-call cap covers the rest), and your Claude plan doesn't count toward it.</p></div></details>
+      <details><summary>Does it need Docker or the cloud?</summary><div class="a"><p>No Docker, no cloud. The installer sets up a small local database, and the app listens only on 127.0.0.1.</p></div></details>
+      <details><summary>How do I take it off my computer?</summary><div class="a"><p><code>node scripts/markos.mjs uninstall</code> takes MarkOS off your computer and keeps your data; add <code>--dry-run</code> to see the list first.</p></div></details>
+      <details><summary>What if a step fails on my machine?</summary><div class="a"><p>MarkOS is new and has been used day to day on a Mac. If a step fails on your machine, <a href="https://github.com/priberry-data/markos/issues">open an issue</a> and we'll fix it.</p></div></details>
+    </div>
+  </div>
+</section>
+
+<section class="sec ink cta">
+  <div class="wrap reveal">
+    <h2>Hire your team <span class="grad">tonight.</span></h2>
+    <p class="intro">Free, open source, and on your own machine.</p>
+    <div class="cta-row" style="margin-bottom:0"><a class="pill" href="https://github.com/priberry-data/markos">Get MarkOS on GitHub</a><a class="more" href="#install">Install in one line</a></div>
+  </div>
+</section>
+
+</main>
 
 <footer>
-  <p>MarkOS is made by <a href="https://priberry.com">Priberry</a>. Apache-2.0 · <a href="https://github.com/priberry-data/markos">Source</a> · <a href="https://github.com/priberry-data/markos/issues">Issues</a> · <a href="https://priberry.com/privacy/">Privacy</a></p>
-  <p>Free tools from Priberry: <a href="/">MarkOS</a>, an AI exec team on your own computer · <a href="https://greenlit.priberry.com/blockers/">Launch Blockers</a>, stop leaks before launch · <a href="https://greenlit.priberry.com">Greenlit</a>, grade your app · <a href="https://crumple.priberry.com">Crumple</a>, crash-test your agent · <a href="https://tare.priberry.com">Tare</a>, what your agent wastes</p>
-  <p>Claude and Claude Code are trademarks of Anthropic. MarkOS is independent and not affiliated with Anthropic. This page uses no cookies or trackers.</p>
+  <div class="wrap">
+    <p class="top">MarkOS is made by <a href="https://priberry.com">Priberry</a>. Apache-2.0 · <a href="https://github.com/priberry-data/markos">Source</a> · <a href="https://github.com/priberry-data/markos/issues">Issues</a> · <a href="https://priberry.com/privacy/">Privacy</a></p>
+    <p>Free tools from Priberry: <a href="https://greenlit.priberry.com/blockers/">Launch Blockers</a>, stop leaks before launch · <a href="https://priberry.com/rolelock/">Rolelock</a>, can your users raise their own role · <a href="https://greenlit.priberry.com">Greenlit</a>, grade your app · <a href="https://crumple.priberry.com">Crumple</a>, crash-test your agent · <a href="https://tare.priberry.com">Tare</a>, what your agent wastes · <a href="/">MarkOS</a>, an AI exec team on your own computer</p>
+    <p>Claude and Claude Code are trademarks of Anthropic. MarkOS is independent and not affiliated with Anthropic. This page uses no cookies or trackers.</p>
+  </div>
 </footer>
-</div>
 <script>
-const CMD = {
-  unix: 'curl -fsSL https://markos.priberry.com/install.sh | sh',
-  win: 'irm https://markos.priberry.com/install.ps1 | iex',
+const UNIX = 'curl -fsSL https://markos.priberry.com/install.sh | sh'
+const CMD = { mac: UNIX, linux: UNIX, win: 'irm https://markos.priberry.com/install.ps1 | iex' }
+const NAME = { mac: 'Mac', linux: 'Linux', win: 'Windows' }
+const TERM = { mac: 'Terminal', linux: 'Terminal', win: 'PowerShell' }
+const tabs = [...document.querySelectorAll('[role="tab"][data-os]')]
+const all = sel => document.querySelectorAll(sel)
+const pick = (os, focus) => {
+  tabs.forEach(t => {
+    const on = t.dataset.os === os
+    t.setAttribute('aria-selected', String(on))
+    t.tabIndex = on ? 0 : -1
+    if (on) { document.getElementById('install-cmd').setAttribute('aria-labelledby', t.id); if (focus) t.focus() }
+  })
+  all('[data-cmd]').forEach(c => { c.textContent = CMD[os] })
+  all('[data-os-name]').forEach(n => { n.textContent = NAME[os] })
+  all('[data-os-term]').forEach(n => { n.textContent = TERM[os] })
+  all('[data-shell]').forEach(s => { s.dataset.shell = os === 'win' ? 'ps' : 'sh' })
 }
-const tabs = [...document.querySelectorAll('.os button')]
-const pick = btn => {
-  tabs.forEach(b => b.setAttribute('aria-selected', String(b === btn)))
-  document.getElementById('cmd').textContent = CMD[btn.dataset.os]
-}
-tabs.forEach(b => b.addEventListener('click', () => pick(b)))
-const ua = navigator.userAgent
-if (/Windows/.test(ua)) pick(tabs[2]); else if (/Linux|X11/.test(ua) && !/Android/.test(ua)) pick(tabs[1])
-document.getElementById('copy').addEventListener('click', async e => {
-  const t = document.getElementById('cmd').textContent
-  try { await navigator.clipboard.writeText(t); e.target.textContent = 'Copied' } catch { e.target.textContent = 'Select and copy' }
-  setTimeout(() => { e.target.textContent = 'Copy' }, 1600)
+tabs.forEach((t, i) => {
+  t.addEventListener('click', () => pick(t.dataset.os))
+  t.addEventListener('keydown', e => {
+    const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key]
+    if (step) { e.preventDefault(); pick(tabs[(i + step + tabs.length) % tabs.length].dataset.os, true) }
+  })
 })
+const ua = navigator.userAgent
+pick(/Windows/.test(ua) ? 'win' : /Linux|X11/.test(ua) && !/Android/.test(ua) ? 'linux' : 'mac')
+all('[data-copy]').forEach(b => b.addEventListener('click', async () => {
+  const t = b.parentElement.querySelector('[data-cmd]').textContent
+  try { await navigator.clipboard.writeText(t); b.textContent = 'Copied' } catch { b.textContent = 'Select and copy' }
+  setTimeout(() => { b.textContent = 'Copy' }, 1600)
+}))
 </script>
 </body>
 </html>

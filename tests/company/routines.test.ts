@@ -278,8 +278,8 @@ describe('a run', () => {
     // At most 3 inside the night (one call is kept for the brief, which runs after it).
     expect(seen.filter(q => keys(q).includes('deliverable')).length).toBeLessThanOrEqual(3)
     const { data: run } = await db().from('routine_runs').select('directive_id').eq('routine_id', r.id).single()
-    const { data: t } = await db().from('tasks').select('status, origin').eq('directive_id', run!.directive_id).single()
-    expect(t).toEqual({ status: 'queued', origin: 'routine' })
+    const { data: t } = await db().from('tasks').select('status, origin, wait_reason').eq('directive_id', run!.directive_id).single()
+    expect(t).toEqual({ status: 'waiting', origin: 'routine', wait_reason: 'night_cap' })
   }, 60_000)
 
   it('a repeat’s task left in the queue doesn’t run once the repeat is paused, deleted or held (review 4a, S2)', async () => {

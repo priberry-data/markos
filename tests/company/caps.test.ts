@@ -198,14 +198,15 @@ describe('a call whose price MarkOS can’t compute', () => {
 })
 
 describe('a night task', () => {
-  it('cut off by the night’s cap goes back in the queue, with no “couldn’t finish” post', async () => {
+  it('cut off by the night’s cap waits for the next night, with no “couldn’t finish” post', async () => {
     useModel(PRICED)
     setFakeHandler(req => ({ text: req.jsonSchema ? '{}' : 'notes', usage: QUARTER }))
     const [id] = await createTasks([{ exec: 'cmo', productId, task: 'TEST: capped task', origin: 'night' }])
     const err = await withSpend(spendScope({ scope: 'night', capUsd: 0.05 }), () => executeTask(id, undefined, { budgetUsd: 10 })).catch(e => e)
     expect(err).toBeInstanceOf(CapReached)
-    const { data } = await db().from('tasks').select('status').eq('id', id).single()
-    expect(data!.status).toBe('queued')
+    // It waits for the next night (4b-1, D30): never Couldn't do it.
+    const { data } = await db().from('tasks').select('status, wait_reason, resume_after').eq('id', id).single()
+    expect(data).toEqual({ status: 'waiting', wait_reason: 'night_cap', resume_after: null })
     const { count } = await db().from('run_events').select('id', { count: 'exact', head: true }).eq('task_id', id).eq('kind', 'note').eq('data->>about', 'failed')
     expect(count).toBe(0)
     await db().from('tasks').delete().eq('id', id)

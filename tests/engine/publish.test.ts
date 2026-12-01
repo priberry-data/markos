@@ -85,18 +85,23 @@ describe('publishing approved posts', () => {
     const long = await item({ body: 'x'.repeat(300) })
     expect((await publishDue()).failed).toBe(1)
     expect(posted).toHaveLength(0)
-    const { data } = await db().from('content_items').select('status, performance_json').eq('id', long).single()
-    expect(data!.status).toBe('approved')
+    const { data } = await db().from('content_items').select('status, performance_json, rejected_reason').eq('id', long).single()
+    // Back in drafts with the reason: never tried again by itself (review 4b).
+    expect(data!.status).toBe('draft')
+    expect(data!.rejected_reason).toMatch(/280/)
     expect(data!.performance_json.last_error).toMatch(/280/)
     await db().from('content_items').delete().eq('id', long)
   })
 
   it('stops and asks to reconnect when the platform rejects the login', async () => {
     stubX(401)
-    await item({})
-    await item({})
+    const first = await item({})
+    const second = await item({})
     const res = await publishDue()
     expect(res.failed).toBe(1)          // the second is not attempted
+    // X said no (a 4xx): nothing went out, so the first is back in drafts with the reason; the second waits.
+    const st = async (id: string) => (await db().from('content_items').select('status').eq('id', id).single()).data!.status
+    expect(new Set([await st(first), await st(second)])).toEqual(new Set(['draft', 'approved']))
     const { data: n } = await db().from('notifications').select('action_url').eq('product_id', productId).eq('type', 'post_failed')
       .order('created_at', { ascending: false }).limit(1).single()
     expect(n!.action_url).toBe('/settings#connections')
@@ -176,12 +181,12 @@ describe('an approved post whose words change', () => {
     setFakeHandler(() => ({ text: rewrite('Never saved') }))
     const id = await item({ body: 'Approved words' })
     let refused: Error | null = null
-    stubXMeanwhile(async () => { refused = await refineItem('content_items', id, 'shorter').then(() => null, e => e) }, 503)
+    stubXMeanwhile(async () => { refused = await refineItem('content_items', id, 'shorter').then(() => null, e => e) }, 403)
     expect((await publishDue()).failed).toBe(1)
     expect(refused).toBeInstanceOf(Error)
     expect(refused!.message).toMatch(/going out right now/)
-    // The post failed, so it waits approved, with the words that were approved.
-    expect(await row(id)).toEqual({ status: 'approved', body: 'Approved words' })
+    // X refused it, so it is back in drafts, with the words that were approved.
+    expect(await row(id)).toEqual({ status: 'draft', body: 'Approved words' })
     const { data: versions } = await db().from('item_versions').select('reason').eq('item_id', id)
     expect(versions).toEqual([])
   })
@@ -264,6 +269,37 @@ describe('what goes out is the claimed row, and an unsure post is never retried'
     stubX()
     expect(await publishDue()).toEqual({ posted: 0, failed: 0 })
     expect(posted).toEqual([])
+  })
+
+  it('a 5xx from X is unsure: back to drafts as “may have gone out”, never tried again by itself (review 4b)', async () => {
+    const id = await item({ body: 'Maybe posted' })
+    stubX(502)
+    expect((await publishDue()).failed).toBe(1)
+    const { data } = await db().from('content_items').select('status, rejected_reason').eq('id', id).single()
+    expect(data!.status).toBe('draft')
+    expect(data!.rejected_reason).toMatch(/may have gone out/i)
+    expect((await db().from('outbox').select('state').eq('item_id', id).single()).data!.state).toBe('unsure')
+    stubX()
+    expect(await publishDue()).toEqual({ posted: 0, failed: 0 })
+    expect(posted).toEqual([])
+    await db().from('outbox').delete().eq('item_id', id)
+  })
+
+  it('a 4xx from X is a clear no: back to drafts with the reason, never tried again by itself (review 4b)', async () => {
+    const id = await item({ body: 'Refused words' })
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input)
+      if (!url.startsWith('https://api.twitter.com')) return realFetch(input, init)
+      return new Response('duplicate content', { status: 403 })
+    })
+    expect((await publishDue()).failed).toBe(1)
+    const { data } = await db().from('content_items').select('status, rejected_reason').eq('id', id).single()
+    expect(data!.status).toBe('draft')
+    expect(data!.rejected_reason).toMatch(/X refused the post: duplicate content/)
+    expect((await db().from('outbox').select('state').eq('item_id', id).single()).data!.state).toBe('failed')
+    stubX()
+    expect(await publishDue()).toEqual({ posted: 0, failed: 0 })
+    await db().from('outbox').delete().eq('item_id', id)
   })
 
   it('a 2xx reply with a body it can’t read still counts as posted', async () => {

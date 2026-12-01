@@ -85,6 +85,8 @@ describe('what the status line calls the last shift', () => {
 
   it('“Last night” only for a scheduled night from the last 24 hours', () => {
     expect(shiftLabel({ trigger: 'schedule', started_at: '2099-12-07T02:00:00Z' }, NOW, tz)).toBe('Last night')
+    // A night picked up after MarkOS closed is still last night (review 4b, should-fix 3).
+    expect(shiftLabel({ trigger: 'resume', started_at: '2099-12-07T04:10:00Z' }, NOW, tz)).toBe('Last night')
     expect(statusLine({ running: null, last: last([], { trigger: 'schedule', started_at: '2099-12-07T02:00:00Z' }), schedule: SCHEDULED, now: NOW, tz }).parts[0]).toBe('Last night: 2 done')
   })
 

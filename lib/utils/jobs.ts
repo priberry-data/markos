@@ -57,11 +57,14 @@ export function startJob(id: string, fn: (signal: AbortSignal) => Promise<unknow
   return promise
 }
 
-/** Abort a running job. Returns false if no such job is running. */
-export function cancelJob(id: string, reason = 'Cancelled by you'): boolean {
+/**
+ * Abort a running job. Returns false if no such job is running. `reason` may be a typed error (a
+ * lost lease, a pre-empt), so the job can tell why it was stopped from its signal's reason.
+ */
+export function cancelJob(id: string, reason: string | Error = 'Cancelled by you'): boolean {
   const job = running.get(id)
   if (!job) return false
-  job.controller.abort(new Error(reason))
+  job.controller.abort(typeof reason === 'string' ? new Error(reason) : reason)
   return true
 }
 

@@ -229,12 +229,12 @@ describe('a night whose Claude plan runs out', () => {
     expect(night.fallback).toMatchObject({ model: 'fake:local' })
     expect(log.some(l => /Your Claude plan ran out \(it resets at 10:00\)\. Carrying on with local on this computer until 07:00\./.test(l.detail ?? ''))).toBe(true)
 
-    const { data: tasks } = await db().from('tasks').select('id, status, outcome').in('id', [plain, web])
+    const { data: tasks } = await db().from('tasks').select('id, status, outcome, wait_reason').in('id', [plain, web])
     const byId = new Map((tasks ?? []).map(t => [t.id, t]))
     expect(byId.get(plain)!.status).toBe('done')
     expect(byId.get(plain)!.outcome).toContain('Made on local on this computer because your Claude plan ran out')
-    // Needs the web: back in the queue, never Couldn't do it or failed, and no seat blamed.
-    expect(byId.get(web)!.status).toBe('queued')
+    // Needs the web: waits for the plan (4b-1, D23), never Couldn't do it or failed, and no seat blamed.
+    expect(byId.get(web)).toMatchObject({ status: 'waiting', wait_reason: 'needs_plan' })
     expect(log.some(l => l.detail === NEEDS_WEB_OR_FILES && l.fault === 'provider')).toBe(true)
     expect(log.find(l => l.step.startsWith('Marketing'))).toMatchObject({ status: 'skipped', detail: NEEDS_WEB })
     expect(log.some(l => l.status === 'done' && l.detail?.endsWith(MADE_HERE))).toBe(true)

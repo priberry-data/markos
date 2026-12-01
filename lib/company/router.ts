@@ -11,7 +11,9 @@ import { routedTier } from './tiers'
 import { db } from '@/lib/db'
 import { CHARTER } from '@/lib/engine/charter'
 import { RecordAnswerSchema, RouterSchema, type ExecKey, type RouterOutput } from '@/lib/engine/schemas'
-import { startJob } from '@/lib/utils/jobs'
+import { wake } from './wakes'
+import { randomUUID } from 'node:crypto'
+import { LEASE, LeaseLost, leaseUntil } from './work'
 import { nowIso, nowMs } from '@/lib/utils/clock'
 import { assertNotPaused, heldCount } from './controls'
 import { generateObject } from './llm'
@@ -130,7 +132,8 @@ export async function submitAsk(input: {
   }).select('id').single()
   if (error) throw new Error(`Could not save the instruction: ${error.message}`)
   const id = data.id as string
-  startJob(`directive:${id}`, signal => routeAsk(id, signal))
+  // Through the scheduler (Slice 4b-2): routing your ask goes before any other waiting work.
+  wake('route', id)
   return id
 }
 
@@ -354,6 +357,35 @@ export async function routeAsk(id: string, signal?: AbortSignal): Promise<Routed
   if (!data) return null
   const d = { ...(data as DirectiveRow), pasted: ((data as DirectiveRow).pasted ?? []) as PastedRange[] }
   if (d.status !== 'routing' && d.status !== 'failed') return null
+  // The routing lease (Slice 4b-1): one claim, in one conditional update, so only one process
+  // routes an ask; a live claim (a second server routing it now) is left alone. Every write after
+  // this is fenced by the token.
+  const token = randomUUID()
+  const nowAt = nowIso()
+  const { data: claimed } = await supabase.from('directives').update({ lease_token: token, lease_until: leaseUntil() })
+    .eq('id', id).in('status', ['routing', 'failed']).or(`lease_until.is.null,lease_until.lt.${nowAt}`).select('id')
+  if (!claimed?.length) return null
+  const fenced = (fields: Record<string, unknown>) => supabase.from('directives').update(fields).eq('id', id).eq('lease_token', token)
+  // Cut off after its tasks were written but before it was marked routed (MarkOS stopped): its
+  // tasks are the routing; it is finished without a second call, so no second set of work is made.
+  const { data: made } = await supabase.from('tasks').select('id, status').eq('directive_id', id).like('source_key', `route:${id}:%`)
+  if (made?.length) {
+    await fenced({ status: 'routed', clarify: null, lease_token: null, lease_until: null })
+    const { dispatchTask } = await import('@/lib/engine/execs/tasks')
+    for (const t of made) if (t.status === 'queued') { try { dispatchTask(t.id as string) } catch { /* paused */ } }
+    return null
+  }
+  // Renewed every minute while the routing call runs; a lost claim stops it and keeps nothing.
+  const own = new AbortController()
+  const follow = () => own.abort(signal?.reason)
+  if (signal?.aborted) follow()
+  else signal?.addEventListener('abort', follow, { once: true })
+  const beat = setInterval(() => {
+    supabase.from('directives').update({ lease_until: leaseUntil() }).eq('id', id).eq('lease_token', token).select('id')
+      .then(({ data: held, error }) => { if (!error && !held?.length && !own.signal.aborted) own.abort(new LeaseLost('This ask is being passed on by another run.')) })
+  }, LEASE.heartbeatMs)
+  beat.unref?.()
+  signal = own.signal
   const { applyModelSettings, portfolio, renderPortfolio } = await import('@/lib/engine/execs/context')
   await applyModelSettings()
   const runId = await openSeatRun({ seat: 'chief_of_staff', directiveId: id })
@@ -374,20 +406,32 @@ ${askBlock(d, nowIso().slice(0, 10))}`,
       purpose: 'route',
     })
     const routed = decide(out, { tainted: d.tainted, reg, taskSeatKeys, follow: follow?.length ? follow : undefined })
-    await settleRouted(d, routed, out, products, runId, signal)
+    if (own.signal.reason instanceof LeaseLost) throw own.signal.reason
+    await settleRouted(d, routed, out, products, runId, signal, token)
     await closeSeatRun(runId, 'completed')
     return routed
   } catch (err) {
+    // The claim was lost (another run routes it now): nothing is written; only the run closes.
+    if (own.signal.reason instanceof LeaseLost) {
+      await closeSeatRun(runId, 'cancelled', own.signal.reason.message)
+      return null
+    }
     const { describeFailure } = await import('@/lib/engine/orchestrator')
     const message = describeFailure(err).message
-    await supabase.from('directives').update({ status: 'failed', error_message: message }).eq('id', id)
+    await fenced({ status: 'failed', error_message: message, lease_token: null, lease_until: null })
     await closeSeatRun(runId, signal?.aborted ? 'cancelled' : 'failed', message)
     throw err
+  } finally {
+    clearInterval(beat)
+    void nowAt
   }
 }
 
-async function settleRouted(d: DirectiveRow & { pasted: PastedRange[] }, routed: Routed, out: RouterOutput, products: Array<{ id: string; name: string }>, runId: string, signal?: AbortSignal) {
+async function settleRouted(d: DirectiveRow & { pasted: PastedRange[] }, routed: Routed, out: RouterOutput, products: Array<{ id: string; name: string }>, runId: string, signal: AbortSignal | undefined, token: string) {
   const supabase = db()
+  // Fenced by the routing lease (4b-1); the ask's final status gives the lease up.
+  const done = { lease_token: null, lease_until: null }
+  const directive = (fields: Record<string, unknown>) => supabase.from('directives').update({ ...fields, ...done }).eq('id', d.id).eq('lease_token', token)
   const { createTasks, dispatchTask } = await import('@/lib/engine/execs/tasks')
   const routing = { ...out, decided: { kind: routed.kind, clarify: routed.clarify, gaps: routed.gaps } }
   // What happened: what the router decided (the seats and capabilities only; the founder's
@@ -402,24 +446,24 @@ async function settleRouted(d: DirectiveRow & { pasted: PastedRange[] }, routed:
     },
   })
   if (routed.kind === 'failed') {
-    await supabase.from('directives').update({ status: 'failed', routing, error_message: routed.reason }).eq('id', d.id)
+    await directive({ status: 'failed', routing, error_message: routed.reason })
     return
   }
   if (routed.kind === 'clarify') {
     // The question only (askState shows it as the reason); the options stay in routing, and the
     // question waits in Needs you as a decision with them as buttons.
-    await supabase.from('directives').update({ status: 'needs_clarity', routing, clarify: routed.clarify!.question }).eq('id', d.id)
+    await directive({ status: 'needs_clarity', routing, clarify: routed.clarify!.question })
     const { recordClarify } = await import('./decisions')
     await recordClarify(d.id, { question: routed.clarify!.question, options: routed.clarify!.options, seat: d.target_exec, tainted: d.tainted })
     return
   }
   for (const g of routed.gaps) await recordGap({ directiveId: d.id, capability: g.capability, why: g.why, tainted: d.tainted })
   if (routed.kind === 'unowned') {
-    await supabase.from('directives').update({ status: 'unowned', routing, error_message: routed.reason }).eq('id', d.id)
+    await directive({ status: 'unowned', routing, error_message: routed.reason })
     return
   }
   const byName = new Map(products.map(p => [p.name.toLowerCase(), p.id]))
-  const rows = routed.parts.map(p => ({
+  const rows = routed.parts.map((p, i) => ({
     exec: p.seat as ExecKey,
     productId: p.product ? byName.get(p.product.toLowerCase()) ?? null : null,
     task: p.product && !byName.has(p.product.toLowerCase()) ? `${p.task} (about: ${p.product})` : p.task,
@@ -429,9 +473,11 @@ async function settleRouted(d: DirectiveRow & { pasted: PastedRange[] }, routed:
     origin: d.origin === 'routine' ? 'routine' : 'founder',
     // A marked ask makes marked work: 'pasted' when the founder pasted it, else a customer's words.
     tainted: d.tainted, taintKind: d.tainted ? (d.pasted.length ? 'pasted' as const : 'customer' as const) : null,
+    // Exactly once (4b-1): routing again after a crash finds these and makes no second set.
+    sourceKey: `route:${d.id}:${i}`,
   }))
   const taskIds = await createTasks(rows)
-  await supabase.from('directives').update({ status: 'routed', routing, clarify: null }).eq('id', d.id)
+  await directive({ status: 'routed', routing, clarify: null })
   // Paused since routing began: the tasks exist and stay queued, and the ask stays routed.
   for (const id of taskIds) { try { dispatchTask(id) } catch { /* paused */ } }
   // The answer is kept either way; the ask reads 'answered' (Done) only when no task came of it.

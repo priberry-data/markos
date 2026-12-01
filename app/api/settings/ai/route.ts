@@ -1,8 +1,9 @@
 import { NextResponse } from 'next/server'
 import { db } from '@/lib/db'
-import { clearSeatModels } from '@/lib/company/seats'
+import { clearSeatModels, loadModelOverrides } from '@/lib/company/seats'
+import { customerMoveAsks, customerProviderLine, endpointOf } from '@/lib/ui/settings'
 import { cleanBaseUrl, readConnections, writeConnections, type AiConnections } from '@/lib/llm/connection'
-import { DEFAULT_KEY, allowedRef, validModelId } from '@/lib/llm/models'
+import { AGENTS, DEFAULT_KEY, allowedRef, modelFor, parseRef, validModelId } from '@/lib/llm/models'
 import { isLocalUrl, presetById } from '@/lib/llm/presets'
 import { listCompatModels } from '@/lib/llm/providers/openai-compat'
 import { listOllamaModels } from '@/lib/llm/providers/ollama'
@@ -21,6 +22,8 @@ type Body = {
   apiKey?: string
   model?: string
   provider?: 'gemini' | 'anthropic'
+  /** The founder's own click to move the Customer team to another provider with the team. */
+  confirmCustomerProvider?: boolean
 }
 
 const fail = (error: string, status = 400) => NextResponse.json({ error }, { status })
@@ -39,6 +42,28 @@ function described(body: Body, saved: AiConnections) {
     return { error: `${preset.label} needs an API key. Get one at ${preset.link}` as const }
   }
   return { preset, baseUrl, apiKey }
+}
+
+/**
+ * A team-wide change moves the Customer team too (setTeam clears every seat's own model), and
+ * customers' emails then go to the new provider (FINAL A5). Like changing that one seat
+ * (app/api/settings/models), it needs its own click: without { confirmCustomerProvider: true },
+ * a 409 with the words to show. Returns that response, or null when no confirm is needed.
+ * The server counts, not just the provider (review 4b round 2, must-fix 3): OpenAI-compatible
+ * covers LM Studio on this computer and every cloud company, so LM Studio to DeepSeek, or OpenAI
+ * to DeepSeek, asks too. `conn` is the connection the change saves (the saved one otherwise).
+ */
+async function needsCustomerConfirm(body: Body, ref: string | null, conn: AiConnections = readConnections()): Promise<NextResponse | null> {
+  if (body.confirmCustomerProvider === true) return null
+  await loadModelOverrides()
+  const before = modelFor('cx').provider
+  // Where the Customer team runs after the change, by modelFor's own order with the new team choice.
+  const env = (k: string) => parseRef(process.env[k])
+  const after = (env('MARKOS_FORCE_MODEL') ?? env('MARKOS_MODEL_CX') ?? (ref ? parseRef(ref) : null) ?? env('MARKOS_MODEL_DEFAULT') ?? AGENTS.cx.model).provider
+  const was = endpointOf(before, readConnections())
+  const will = endpointOf(after, conn)
+  if (!customerMoveAsks({ provider: before, key: was.key }, { provider: after, key: will.key, nearby: will.nearby })) return null
+  return NextResponse.json({ error: customerProviderLine(after, will.words), confirm: 'cx' }, { status: 409 })
 }
 
 export async function POST(req: Request) {
@@ -60,12 +85,16 @@ export async function POST(req: Request) {
     if (body.action === 'team') {
       // A known model (Gemini, Anthropic API, Claude Code) for the whole team.
       if (!allowedRef(body.ref)) return fail('Pick a model from the list.')
+      const ask = await needsCustomerConfirm(body, body.ref as string)
+      if (ask) return ask
       await setTeam(body.ref as string)
       return NextResponse.json({ success: true })
     }
 
     if (body.action === 'claude') {
       // Back to the default: Claude Code for the whole team.
+      const ask = await needsCustomerConfirm(body, null)
+      if (ask) return ask
       await setTeam(null)
       return NextResponse.json({ success: true })
     }
@@ -85,6 +114,9 @@ export async function POST(req: Request) {
       const next: AiConnections = { ...saved }
       if (d.preset.provider === 'ollama') next.ollama = { baseUrl: d.baseUrl }
       else next.compat = { preset: d.preset.id, baseUrl: d.baseUrl, apiKey: d.apiKey }
+      // Asked before anything is written, so a Cancel changes nothing.
+      const ask = await needsCustomerConfirm(body, `${d.preset.provider}:${body.model}`, next)
+      if (ask) return ask
       writeConnections(next)
       await setTeam(`${d.preset.provider}:${body.model}`)
       return NextResponse.json({ success: true })

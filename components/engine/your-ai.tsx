@@ -16,9 +16,16 @@ const input = 'w-full bg-mk-bg border border-mk-line rounded-lg px-3 py-2 text-s
 const btn = 'inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-medium bg-mk-accent text-white hover:bg-mk-accent-strong disabled:opacity-50'
 const ghost = 'inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm border border-mk-line text-mk-text hover:border-mk-accent disabled:opacity-50'
 
-async function send(body: unknown) {
-  const res = await fetch('/api/settings/ai', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-  const out = await res.json().catch(() => ({}))
+async function send(body: object) {
+  const post = (b: object) => fetch('/api/settings/ai', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) })
+  let res = await post(body)
+  let out = await res.json().catch(() => ({}))
+  // Moving the whole team would move the Customer team to another provider: your own click first.
+  if (res.status === 409 && out.confirm === 'cx') {
+    if (!window.confirm(out.error)) throw new Error('Nothing changed.')
+    res = await post({ ...body, confirmCustomerProvider: true })
+    out = await res.json().catch(() => ({}))
+  }
   if (!res.ok) throw new Error(out.error ?? 'Something went wrong')
   return out
 }

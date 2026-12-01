@@ -11,6 +11,7 @@ import { needsYou, needsYouCount } from './needs-you'
 import { lastFinishedNight, nightDetail, runningNight } from './nights'
 import { overnightLines, stepCounts, type NightRow } from './what-happened'
 import { tonightLine, type NightPlan } from '@/lib/company/planner'
+import { minutesToday } from '@/lib/company/attention'
 
 export interface StatusInput {
   /** The shift running now, with the step it's on (already safe to show). */
@@ -52,8 +53,10 @@ export function shiftLabel(last: { trigger?: string; started_at?: string | null 
   if (Number.isNaN(at)) return 'Last night'
   const age = now - at
   const day = (ms: number) => new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(ms)
-  if (last.trigger === 'schedule' && age >= 0 && age < 24 * HOUR) return 'Last night'
-  if (last.trigger !== 'schedule' && day(at) === day(now)) {
+  // A night picked up after MarkOS closed (trigger 'resume') is the scheduled night, carried on.
+  const scheduled = last.trigger === 'schedule' || last.trigger === 'resume'
+  if (scheduled && age >= 0 && age < 24 * HOUR) return 'Last night'
+  if (!scheduled && day(at) === day(now)) {
     return `The shift you started at ${new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(at)}`
   }
   if (age < 7 * 24 * HOUR) return `${new Intl.DateTimeFormat('en-GB', { timeZone: tz, weekday: 'long' }).format(at)}’s shift`
@@ -122,6 +125,8 @@ export interface TodayView {
   overnight: Overnight | null
   asks: Ask[]
   tonight?: TonightView | null
+  /** The attention meter (Slice 4b-6): minutes here today, from this computer's minute pings. */
+  minutesToday?: number
 }
 
 export function greetingAt(hour: number, name: string | null): string {
@@ -140,6 +145,8 @@ export async function todayView(): Promise<TodayView> {
   ])
   const schedule = readNightSchedule()
   const tonight = await readTonight(schedule, Boolean(running))
+  // The meter never stops Today from rendering.
+  const minutes = await minutesToday().catch(() => 0)
   const runningStep = runDetail ? (runDetail.rows.at(-1)?.step ?? 'starting') : null
   return {
     greeting: greetingAt(now().getHours(), (profile?.name as string | null)?.split(' ')[0] || null),
@@ -156,5 +163,6 @@ export async function todayView(): Promise<TodayView> {
     overnight: last && lastDetail ? { nightId: last.id, headline: last.brief?.headline ?? null, lines: overnightLines(lastDetail.rows) } : null,
     asks,
     tonight,
+    minutesToday: minutes,
   }
 }

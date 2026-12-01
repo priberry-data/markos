@@ -17,6 +17,7 @@ import { listSeats } from '@/lib/company/seats'
 import { getAsk } from '@/lib/ui/asks'
 import { POST as askPOST } from '@/app/api/directives/route'
 import { cancelJob, isJobRunning, PausedError } from '@/lib/utils/jobs'
+import { isWaking } from '@/lib/company/wakes'
 import { resetControls } from './controls-helpers'
 import { TASK, newProduct } from './work-helpers'
 
@@ -52,7 +53,8 @@ function fake(req: ProviderRequest) {
 }
 
 async function idle(job: string) {
-  for (let i = 0; i < 300 && isJobRunning(job); i++) await new Promise(r => setTimeout(r, 50))
+  // Queued in the scheduler (Slice 4b-2) or running.
+  for (let i = 0; i < 300 && (isWaking(job) || isJobRunning(job)); i++) await new Promise(r => setTimeout(r, 50))
 }
 async function waitFor<T>(fn: () => Promise<T | null | undefined | false>, ms = 30_000): Promise<T> {
   const until = Date.now() + ms
@@ -227,6 +229,9 @@ describe('code decides after the model', () => {
     expect(tasks[0].origin).toBe('routine')
     cancelJob(`task:${tasks[0].id}`)
     await idle(`task:${tasks[0].id}`)
+    // A job still waiting for its place when cancelJob ran isn't cancelled by it (4b-2): close the
+    // task by hand, so `before` never already counts it.
+    await db().from('tasks').update({ status: 'cancelled' }).eq('id', tasks[0].id)
     // Held open (as if still queued), it counts in openLoad: only the founder's own asks are exempt.
     const before = (await openLoad()).get('qa') ?? 0
     await db().from('tasks').update({ status: 'queued' }).eq('id', tasks[0].id)

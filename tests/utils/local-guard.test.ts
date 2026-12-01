@@ -37,8 +37,11 @@ describe('local guard', () => {
     expect(checkLocalRequest({ ...forged, nonce: NONCE }, TOKEN, null).ok).toBe(false)
   })
 
-  it('the local token opens only the night shift', () => {
+  it('the local token opens only the night shift and opening MarkOS on the post check\'s server', () => {
     expect(checkLocalRequest(req({ token: TOKEN, path: '/api/night' }), TOKEN, NONCE).ok).toBe(true)
+    expect(checkLocalRequest(req({ token: TOKEN, path: '/api/opened' }), TOKEN, NONCE).ok).toBe(true)
+    expect(checkLocalRequest(req({ token: 'wrong', path: '/api/opened' }), TOKEN, NONCE).ok).toBe(false)
+    expect(checkLocalRequest(req({ origin: 'https://evil.example', token: TOKEN, path: '/api/opened' }), TOKEN, NONCE).ok).toBe(false)
     expect(checkLocalRequest(req({ token: TOKEN, path: '/api/items/content/1' }), TOKEN, NONCE).ok).toBe(false)
     expect(checkLocalRequest(req({ token: TOKEN, path: '/api/social/post' }), TOKEN, NONCE).ok).toBe(false)
     expect(checkLocalRequest(req({ origin: 'http://localhost:3001', token: TOKEN, path: '/api/outreach/1/send' }), TOKEN, NONCE).ok).toBe(false)

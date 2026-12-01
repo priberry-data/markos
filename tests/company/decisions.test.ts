@@ -11,6 +11,7 @@ import { createTasks, executeTask } from '@/lib/engine/execs/tasks'
 import type { MorningBrief } from '@/lib/engine/schemas'
 import { setClockForTests } from '@/lib/utils/clock'
 import { cancelJob, isJobRunning, PausedError } from '@/lib/utils/jobs'
+import { isWaking } from '@/lib/company/wakes'
 import { read, rel, sourceFiles } from '../ui/source'
 import { resetControls } from './controls-helpers'
 import { TASK, newDirective, newProduct } from './work-helpers'
@@ -167,7 +168,7 @@ describe('Approve', () => {
     const first = await answer(await id(a), 'approve')
     directives.push(first.directiveId!)
     cancelJob(`directive:${first.directiveId}`)
-    for (let i = 0; i < 50 && isJobRunning(`directive:${first.directiveId}`); i++) await new Promise(r => setTimeout(r, 100))
+    for (let i = 0; i < 50 && (isWaking(`directive:${first.directiveId}`) || isJobRunning(`directive:${first.directiveId}`)); i++) await new Promise(r => setTimeout(r, 100))
     const { data: d } = await db().from('directives').select('origin, target_exec, decision_id, tainted').eq('id', first.directiveId!).single()
     expect(d).toEqual({ origin: 'decision', target_exec: 'cfo', decision_id: await id(a), tainted: false })
     expect(await answer(await id(a), 'approve')).toEqual({ ok: true, already: true })

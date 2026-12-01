@@ -483,6 +483,13 @@ describe('the morning brief by email', () => {
     expect(await sendRow(night.id)).toBeNull()
   })
 
+  it('14b. a night picked up after MarkOS closed (trigger resume) sends, like the scheduled night it carries on', async () => {
+    await turnOn()
+    const id = await seedNight({ trigger: 'resume' })
+    await expect(sendMorningEmail(id)).resolves.toMatchObject({ status: 'sent' })
+    expect(sent).toHaveLength(1)
+  })
+
   it('15. sendEmail( is called only from the three send routes and the morning email, which takes only a night id', () => {
     const callers = sourceFiles('app', 'lib', 'components', 'scripts')
       .filter(f => /(^|[^\w.])sendEmail\(/.test(readFileSync(f, 'utf8').replace(/export async function sendEmail\(/, '')))
@@ -729,5 +736,16 @@ describe('Waiting over a day', () => {
     const b = await seedNight()
     await sendMorningEmail(b)
     expect(sent[sent.length - 1].text).toContain('TEST-W Q3?')
+  })
+
+  it('29. a question withdrawn after its countdown (Slice 4b-5) is never listed as waiting', async () => {
+    await turnOn()
+    await waitingDecision('TEST-W Withdrawn after 7 days?', 30, { state: 'withdrawn' })
+    await waitingDecision('TEST-W Still open after 30h?', 30)
+    const night = await seedNight()
+    await sendMorningEmail(night)
+    const text = sent[sent.length - 1].text
+    expect(text).not.toContain('Withdrawn after 7 days?')
+    expect(text).toContain('TEST-W Still open after 30h?')
   })
 })
