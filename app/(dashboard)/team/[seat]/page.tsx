@@ -8,7 +8,12 @@ import { ReportCard } from '@/components/execs/report-card'
 import { FillAskBar } from '@/components/shell/ask-follow-up'
 import { SeatWord } from '@/components/team/seat-word'
 import { CAPABILITIES, ROLES, hiredRole } from '@/lib/engine/execs/roles'
-import { isHireKey } from '@/lib/engine/schemas'
+import { SUPPORT_KEY, isHireKey } from '@/lib/engine/schemas'
+import { supportView } from '@/lib/ui/support-view'
+import { BUG_CATEGORIES, BUG_PAGES } from '@/lib/company/support/actions'
+import { SupportRoom } from '@/components/team/support-room'
+import { ConnectorPanel } from '@/components/team/connector-panel'
+import { connectorPanels } from '@/lib/company/connectors/snapshots'
 import type { ExecReport, TaskResult } from '@/lib/engine/schemas'
 import { hrefFor } from '@/lib/ui/route-map'
 import { SEAT_NAMES, askExecFor, isSeat, plainRole, retiredSeatPage } from '@/lib/ui/seats'
@@ -44,7 +49,7 @@ export default async function DeskPage({ params }: { params: Promise<{ seat: str
     supabase.from('products').select('id, name'),
     supabase.from('tasks').select('*').eq('exec', seat).in('status', [...OPEN_STATUSES, 'failed', 'cannot_do']).order('created_at', { ascending: false }).limit(20),
     supabase.from('tasks').select('*').eq('exec', seat).eq('status', 'done').order('finished_at', { ascending: false }).limit(10),
-    supabase.from('exec_reports').select('product_id, report, created_at').eq('exec', seat).order('created_at', { ascending: false }).limit(30),
+    supabase.from('exec_reports').select('product_id, report, created_at, used_notes').eq('exec', seat).order('created_at', { ascending: false }).limit(30),
     teamView(),
     listSeats(),
     liveRun(seat),
@@ -52,6 +57,10 @@ export default async function DeskPage({ params }: { params: Promise<{ seat: str
   ])
   // Analytics' room: each approved number, when the night last read it, and what went wrong (6a review).
   const numbers = seat === 'data' ? await scorecardStatus() : []
+  // Support's room (6b-1): its messages, their cards and drafts.
+  const support = seat === SUPPORT_KEY ? await supportView() : null
+  // GitHub in Engineering's room, Stripe in Money's (6b-3).
+  const panels = await connectorPanels(seat)
   const name = new Map((products ?? []).map(p => [p.id as string, p.name as string]))
   const task = (t: Record<string, unknown>): TaskView => ({
     id: t.id as string, exec: t.exec as string, product: t.product_id ? name.get(t.product_id as string) ?? null : null,
@@ -59,7 +68,7 @@ export default async function DeskPage({ params }: { params: Promise<{ seat: str
     deliverable: (t.result as TaskResult | null)?.deliverable ?? null, error_message: (t.error_message as string) ?? null,
   })
   // The latest report per product.
-  const latest = new Map<string, { product_id: string | null; report: ExecReport; created_at: string }>()
+  const latest = new Map<string, { product_id: string | null; report: ExecReport; created_at: string; used_notes?: boolean }>()
   for (const r of reports ?? []) if (!latest.has(String(r.product_id))) latest.set(String(r.product_id), r as never)
   const tile = view.bySeat[seat]
   // Who it reports to, from seats.reports_to (5a-6); ROLES.reportsTo is only for /team/more.
@@ -96,6 +105,20 @@ export default async function DeskPage({ params }: { params: Promise<{ seat: str
         <LiveRun seat={seat} name={names.short} initial={live} />
       </section>
 
+      {panels.length > 0 && (
+        <section aria-labelledby="connector-heading" className="space-y-3">
+          <h2 id="connector-heading" className="text-lg font-semibold text-mk-text">{panels[0].title}</h2>
+          <div className="space-y-2">{panels.map(v => <ConnectorPanel key={v.productId} v={v} />)}</div>
+        </section>
+      )}
+
+      {support && (
+        <section aria-labelledby="support-heading" className="space-y-3">
+          <h2 id="support-heading" className="text-lg font-semibold text-mk-text">Customer messages</h2>
+          <SupportRoom view={support} bugCategories={BUG_CATEGORIES} bugPages={BUG_PAGES} />
+        </section>
+      )}
+
       <section aria-labelledby="desk-heading" className="space-y-3">
         <h2 id="desk-heading" className="text-lg font-semibold text-mk-text">On the desk</h2>
         {(open ?? []).length === 0
@@ -108,7 +131,7 @@ export default async function DeskPage({ params }: { params: Promise<{ seat: str
           <h2 id="reports-heading" className="text-lg font-semibold text-mk-text">Latest reports</h2>
           <div className="space-y-2">
             {[...latest.values()].map((r, i) => (
-              <ReportCard key={i} open={i === 0} product={r.product_id ? name.get(r.product_id) ?? '' : 'All products'} report={r.report} at={r.created_at} />
+              <ReportCard key={i} open={i === 0} product={r.product_id ? name.get(r.product_id) ?? '' : 'All products'} report={r.report} at={r.created_at} usedNotes={r.used_notes === true} />
             ))}
           </div>
         </section>

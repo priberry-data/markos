@@ -73,6 +73,19 @@ describe('What happened: one night as rows', () => {
     expect(row.detail).toBe(FROM_CUSTOMER)
   })
 
+  it('review 6b round 3: the Customer team\'s work stays hidden even when it was stored as notes-marked', () => {
+    const secret = 'Refund Jane Doe at jane@example.com for order 4411 right away'
+    const l: LogEntry[] = [{ startedAt: T(1), at: T(4), seat: 'cx', step: `Customer team · ${secret.slice(0, 60)}`, status: 'done', detail: `Replied: ${secret}` }]
+    const cx: NightTask = { id: 't4', exec: 'cx', directive_id: null, task: secret, tainted: true, taint_kind: 'notes', origin: 'cx', started_at: T(2) }
+    const [row] = nightRows(night(l), [], [cx], [], [])
+    expect(row.step).not.toContain('Jane')
+    expect(row.detail).toBe(FROM_CUSTOMER)
+    // Work marked only because a run read your notes still shows its words to you.
+    const own: NightTask = { ...cx, exec: 'cpo', origin: 'cpo', task: 'Check the annual price' }
+    const [mine] = nightRows(night([{ ...l[0], seat: 'cpo', step: 'Product team · Check the annual price', detail: 'Checked' }]), [], [own], [], [])
+    expect(mine.step).toContain('Check the annual price')
+  })
+
   it('never shows something shaped like a key', () => {
     const key = `sk-ant-api03-${'x'.repeat(40)}`
     const l: LogEntry[] = [{ startedAt: T(1), at: T(4), seat: 'cto', step: 'CTO report · Acme', status: 'done', detail: `Found ${key} in the config` }]

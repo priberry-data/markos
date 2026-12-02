@@ -162,6 +162,8 @@ export interface MorningEmailInput {
    * question and the seat only; a marked one shows as HIDDEN_LINE.
    */
   waiting?: Array<{ question: string; seat: string | null; tainted: boolean }>
+  /** Support's alarms (6b-2, D78): code-written lines only, never a customer's words. */
+  supportAlarms?: string[]
 }
 
 export interface BuiltEmail { subject: string; html: string; text: string }
@@ -178,6 +180,7 @@ export function buildMorningEmail(input: MorningEmailInput): BuiltEmail {
   const unfinished = ['partial', 'failed', 'cancelled'].includes(input.nightStatus)
   const why = written(input.stoppedBecause) || written(input.failedSteps[0]) || 'What happened has the details.'
   const failure = unfinished ? safe(`The night shift didn’t finish: ${why}`) : null
+  const alarms = (input.supportAlarms ?? []).map(a => safe(one(a))).filter(Boolean)
   const source = input.decisions ? input.decisions.filter(d => !d.tainted) : (input.brief?.top_decisions ?? [])
   const decisions = source.slice(0, MAX_DECISIONS)
     // A question with nothing recommended shows as the question alone (never "Recommended: ").
@@ -197,6 +200,7 @@ export function buildMorningEmail(input: MorningEmailInput): BuiltEmail {
     headline,
     ...(failure ? ['', failure] : []),
     ...(input.away ? ['', AWAY_LINE] : []),
+    ...(alarms.length ? ['', ...alarms] : []),
     ...(decisions.length ? ['', 'Decisions for you:', ...decisions.flatMap(d => [`- ${d.question}`, ...(d.recommendation ? [`  ${d.recommendation}`] : [])])] : []),
     ...(waiting.length ? ['', `${WAITING_TITLE}:`, ...waiting.map(w => `- ${w}`), `${WAITING_LINK.label}: ${waitingLink}`] : []),
     '',
@@ -216,6 +220,7 @@ export function buildMorningEmail(input: MorningEmailInput): BuiltEmail {
     ${p(headline, ' font-size: 18px; font-weight: 600;')}
     ${failure ? p(failure, ' color: #a12020;') : ''}
     ${input.away ? p(AWAY_LINE) : ''}
+    ${alarms.map(a => p(a, ' color: #a12020;')).join('')}
     ${decisions.length ? `${p('Decisions for you:', ' font-weight: 600;')}<ul style="margin: 0 0 14px; padding-left: 20px;">${decisions.map(d => `<li style="margin: 0 0 8px; line-height: 1.6;">${escapeHtml(d.question)}${d.recommendation ? `<br>${escapeHtml(d.recommendation)}` : ''}</li>`).join('')}</ul>` : ''}
     ${waiting.length ? `${p(`${WAITING_TITLE}:`, ' font-weight: 600;')}<ul style="margin: 0 0 14px; padding-left: 20px;">${waiting.map(w => `<li style="margin: 0 0 8px; line-height: 1.6;">${escapeHtml(w)}</li>`).join('')}</ul><p style="margin: 0 0 14px; line-height: 1.6;"><a href="${escapeHtml(waitingLink)}" style="color: #3b33c4;">${escapeHtml(WAITING_LINK.label)}</a></p>` : ''}
     ${p(drafts)}
@@ -418,7 +423,8 @@ export async function sendMorningEmail(nightId: string): Promise<SendOutcome> {
     claimed = true
 
     const log = (Array.isArray(night.log) ? night.log : []) as Array<{ step?: string; status?: string; detail?: string }>
-    const [marked, drafts, waiting, overADay] = await Promise.all([markedTexts(), draftsWaiting(), nightDecisions(nightId), waitingOverADay(nightId)])
+    const { alarmLines, supportAlarms } = await import('./support/alarms')
+    const [marked, drafts, waiting, overADay, alarms] = await Promise.all([markedTexts(), draftsWaiting(), nightDecisions(nightId), waitingOverADay(nightId), supportAlarms().then(alarmLines)])
     const build = (overADayItems: typeof overADay) => buildMorningEmail({
       brief: (night.brief as MorningBrief | null) ?? null,
       nightStatus: String(night.status),
@@ -431,6 +437,7 @@ export async function sendMorningEmail(nightId: string): Promise<SendOutcome> {
       secrets: liveSecrets(process.env, readLocalToken()),
       decisions: waiting ?? undefined,
       waiting: overADayItems,
+      supportAlarms: alarms,
     })
     let mail = build(overADay)
     // Pause pressed while the email was being put together still holds it.

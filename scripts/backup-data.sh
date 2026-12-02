@@ -26,12 +26,13 @@ FILE="$DEST/markos-$(date +%Y-%m-%d-%H%M).sql.gz"
 
 # Data only, public schema: the schema itself comes from the repo's migration.
 # social_tokens (the X / LinkedIn OAuth tokens) never leave this Mac: after a
-# restore, reconnect the accounts in Settings.
+# restore, reconnect the accounts in Settings. support_bodies (customer message
+# text, Slice 6b-1) never enters a backup either.
 if grep -qx 'MARKOS_DB=native' "$REPO/.env.local" 2>/dev/null; then
   "$NODE" "$REPO/scripts/native-db.mjs" dump "$FILE.partial"
 else
 docker exec "supabase_db_${PID:-markos}" pg_dump -U postgres --data-only --schema=public --no-owner --no-privileges \
-  --exclude-table=public.llm_calls --exclude-table=public.social_tokens --exclude-table=public.run_events postgres | gzip > "$FILE.partial"
+  --exclude-table=public.llm_calls --exclude-table=public.social_tokens --exclude-table=public.run_events --exclude-table=public.support_bodies postgres | gzip > "$FILE.partial"
 fi
 mv "$FILE.partial" "$FILE"
 echo "Backed up to $FILE ($(du -h "$FILE" | cut -f1))"

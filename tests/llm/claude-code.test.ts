@@ -90,6 +90,11 @@ describe('claude code request', () => {
     // and MarkOS's own keys file (Settings → Your AI) and local token
     expect(deny).toContain(`Read(/${ruleDir(join(supportDir(), 'ai.json'))})`)
     expect(deny).toContain(`Read(/${ruleDir(join(supportDir(), 'local-token'))})`)
+    // and every other key, password or erased-sender file in MarkOS's folder (6b: a steered read-only
+    // call must never open the GitHub/Stripe/mailbox keys, the JWT secret or a database password)
+    for (const f of ['jwt-secret', 'native/superuser-password', 'native/authenticator-password', 'outside-keys.json', 'support-erased.json']) {
+      expect(deny, f).toContain(`Read(/${ruleDir(join(supportDir(), f))})`)
+    }
     expect(deny.every(r => r.startsWith('Read(//'))).toBe(true)
 
     await claudeCode.call(base)
@@ -194,5 +199,15 @@ describe('failure classification', () => {
     expect(classifyFailure('Claude AI usage limit reached|1760000000').resetAt?.getTime()).toBe(1760000000 * 1000)
     expect(classifyFailure('API Error: 529 overloaded').kind).toBe('overloaded')
     expect(classifyFailure('something odd').kind).toBe('bad_request')
+  })
+})
+
+describe('MarkOS private files', () => {
+  it('lists the files the outside-keys store and the erased-sender list write', async () => {
+    const { outsideKeysFile } = await import('@/lib/company/outside-keys')
+    const { erasedFile } = await import('@/lib/company/support/erased')
+    const { MARKOS_PRIVATE_FILES } = await import('@/lib/llm/providers/claude-code')
+    const rel = (p: string) => p.slice(supportDir().length + 1).replace(/\\/g, '/')
+    for (const f of [outsideKeysFile(), erasedFile()]) expect(MARKOS_PRIVATE_FILES as readonly string[], f).toContain(rel(f))
   })
 })

@@ -5,7 +5,7 @@ import { db } from '@/lib/db'
 import { setFakeHandler } from '@/lib/llm/providers/fake'
 import type { ProviderRequest } from '@/lib/llm/types'
 import { dataEnvVar } from '@/lib/engine/execs/data'
-import { asOfDay, draftScorecard, errorText, firstNumber, pastWatchOut, rerunScorecards, scorecardExceptions, scorecardRows, scorecardStatus } from '@/lib/company/scorecard'
+import { MARKER_DAYS, asOfDay, draftScorecard, errorText, firstNumber, pastWatchOut, rerunScorecards, scorecardExceptions, scorecardRows, scorecardStatus } from '@/lib/company/scorecard'
 import postgres from 'postgres'
 import { answerNeedsYou } from '@/lib/company/needs-you'
 import { inboxItems } from '@/lib/engine/execs/inbox'
@@ -200,6 +200,21 @@ describe('the scorecard', () => {
       expect((await db().from('scorecard_rows').select('last_run_at').eq('product_id', thirdId)).data).toEqual([{ last_run_at: null }])
     })
 
+    it('W2: a marker older than 14 days is removed and the night drafts again; a younger one still holds', async () => {
+      const at = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString()
+      await db().from('scorecard_rows').insert({ product_id: thirdId, kind: 'none', label: 'Drafted, nothing usable', owner: 'data', created_at: at(MARKER_DAYS - 1) })
+      draft = { rows: [{ label: 'TEST fresh', sql: 'select 5 as n', weekly_target: null, watch_out: null }] }
+      calls = 0
+      expect(await draftScorecard(thirdId)).toBe(0)
+      expect(calls).toBe(0)
+      await clear()
+      await db().from('scorecard_rows').insert({ product_id: thirdId, kind: 'none', label: 'Drafted, nothing usable', owner: 'data', created_at: at(MARKER_DAYS + 1) })
+      expect(await draftScorecard(thirdId)).toBe(1)
+      expect(calls).toBe(1)
+      const { data: rows } = await db().from('scorecard_rows').select('kind, label').eq('product_id', thirdId)
+      expect(rows).toEqual([{ kind: 'sql', label: 'TEST fresh' }])
+    })
+
     it('"select(1)" fails checkQuery as it fails the table, so it never loses the rest of the draft', async () => {
       draft = { rows: [{ label: 'TEST paren', sql: 'select(1)', weekly_target: null, watch_out: null }, { label: 'TEST three', sql: 'select 3 as n', weekly_target: null, watch_out: null }] }
       expect(await draftScorecard(thirdId)).toBe(1)
@@ -227,6 +242,22 @@ describe('the scorecard', () => {
       expect(await answerNeedsYou({ key: `scorecard-${thirdId}`, verb: 'approve' })).toEqual({ ok: true })
       expect(await answerNeedsYou({ key: `scorecard-${thirdId}`, verb: 'approve' })).toEqual({ ok: true, already: true })
       expect(await answerNeedsYou({ key: `scorecard-${thirdId}`, verb: 'no' })).toEqual({ ok: true, already: true })
+    })
+
+    it('Watch, then draft, then Approve: a watched GitHub or Stripe number never stops Analytics’ draft or answers it (review 6b)', async () => {
+      const { watchMetric } = await import('@/lib/company/connectors/snapshots')
+      await db().from('scorecard_rows').delete().eq('product_id', otherId)
+      await watchMetric(otherId, 'stripe_mrr_usd')
+      draft = { rows: [{ label: 'TEST eight', sql: 'select 8 as n', weekly_target: null, watch_out: null }] }
+      calls = 0
+      expect(await draftScorecard(otherId)).toBe(1)
+      expect(calls).toBe(1)
+      // A No on the card before Approve is not "already": the watched row is no answer.
+      const { scorecardAnswered } = await import('@/lib/company/scorecard')
+      expect(await scorecardAnswered(otherId)).toBe(false)
+      expect(await answerNeedsYou({ key: `scorecard-${otherId}`, verb: 'approve' })).toEqual({ ok: true })
+      const { data } = await db().from('scorecard_rows').select('kind, approved_at').eq('product_id', otherId).order('kind')
+      expect(data!.map(r => [r.kind, r.approved_at !== null])).toEqual([['connector', true], ['sql', true]])
     })
 
     it('Analytics’ room shows each approved number’s last error, with no login from a connection string', async () => {

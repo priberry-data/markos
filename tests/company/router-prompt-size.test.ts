@@ -12,9 +12,9 @@ import { toProviderSchema } from '@/lib/llm/schema'
 const LIMIT = 24_000
 
 describe('the router prompt fits a Windows command line', () => {
-  it('system prompt + schema + 10 products stay under 24,000 characters with all 13 seats', async () => {
+  it('system prompt + schema + 10 products stay under 24,000 characters with all 14 seats', async () => {
     const seats = await listSeats()
-    expect(seats).toHaveLength(13)
+    expect(seats).toHaveLength(14)
     const reg = toRegistry(seats)
     const system = routerSystem(reg, seats.map(s => s.key).filter(k => k !== 'chief_of_staff'))
     const schema = JSON.stringify(toProviderSchema(RouterSchema))

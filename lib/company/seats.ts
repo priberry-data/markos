@@ -5,13 +5,14 @@
 // The only app writers to `seats` are setSeatModel, setSeatStatus, clearSeatModels, tripSeat,
 // clearTrip and setSeatLimit, and, since Slice 6a-3, the hiring handlers: hireFromDecision (the
 // only insert, through markos_hire_seat; a Start card is its own hire decision, D67), keepTrial,
-// extendTrial, retireSeat and countTrialNights. The seed comes from markos_ensure_seats() in the migration. Every hiring
+// extendTrial, retireSeat and countTrialNights; since 6b-1, connectSupport and disconnectSupport (Support's first
+// click and Disconnect inbox, both founder clicks). The seed comes from markos_ensure_seats() in the migration. Every hiring
 // handler is a founder click from the Needs-you route (lib/company/decisions.ts answer), except
 // countTrialNights, which the night runs and which only counts
 // (tests/company/seat-writers.test.ts).
 import { cache } from 'react'
 import { db } from '@/lib/db'
-import { RETIRED_SEAT_KEYS, TEAM_KEYS, isHireKey, type TeamKey } from '@/lib/engine/schemas'
+import { RETIRED_SEAT_KEYS, SUPPORT_KEY, TEAM_KEYS, ownsItsRuns, type TeamKey } from '@/lib/engine/schemas'
 import { AGENT_KEYS, DEFAULT_KEY, allowedRef, modelFor, setModelOverrides, type AgentKey } from '@/lib/llm/models'
 import { nowIso } from '@/lib/utils/clock'
 import { marketingRuns } from '@/lib/engine/runs'
@@ -50,9 +51,11 @@ export interface Seat {
   trial_kept_at?: string | null
   /** Each word it took and the seat it came from: Retire gives them back. */
   words_from?: Record<string, string> | null
+  /** Support (6b-1): 'connection' until your first Connect or Paste click; null after. */
+  waiting_for?: string | null
 }
 
-const COLS = 'key, name, title, runs_as, model, reports_to, owns, capabilities, level, status, origin, created_at, tripped_at, tripped_reason, trip_cleared_at, night_calls, trial_started_at, trial_nights, trial_extended, trial_kept_at, words_from'
+const COLS = 'key, name, title, runs_as, model, reports_to, owns, capabilities, level, status, origin, created_at, tripped_at, tripped_reason, trip_cleared_at, night_calls, trial_started_at, trial_nights, trial_extended, trial_kept_at, words_from, waiting_for'
 
 /** On trial: a hired seat whose trial started and wasn't kept, not retired (D65). */
 export function onTrial(s: Pick<Seat, 'origin' | 'status'> & { trial_started_at?: string | null; trial_kept_at?: string | null }): boolean {
@@ -102,13 +105,13 @@ export async function seatFor(key: string): Promise<Seat | null> {
  */
 export function mergeModels(profileModels: Record<string, string> | null | undefined, seats: Array<Pick<Seat, 'runs_as' | 'model'> & { key?: string }>): Partial<Record<AgentKey | typeof DEFAULT_KEY, string>> {
   const out: Record<string, string> = { ...(profileModels ?? {}) }
-  for (const s of seats) if (s.model && !isHireKey(s.key)) out[s.runs_as] = s.model
+  for (const s of seats) if (s.model && !ownsItsRuns(s.key)) out[s.runs_as] = s.model
   return out as Partial<Record<AgentKey | typeof DEFAULT_KEY, string>>
 }
 
 /** Each hired seat's own model (6a-2): retired seats and seats on the team's AI are left out. */
 export function hiredModels(seats: Array<Pick<Seat, 'key' | 'model' | 'status'>>): Record<string, string> {
-  return Object.fromEntries(seats.filter(s => isHireKey(s.key) && s.model && s.status !== 'retired').map(s => [s.key, s.model!]))
+  return Object.fromEntries(seats.filter(s => ownsItsRuns(s.key) && s.model && s.status !== 'retired').map(s => [s.key, s.model!]))
 }
 
 /**
@@ -176,7 +179,7 @@ export function splitModelChoices(
   const team = (profileModels ?? {})[DEFAULT_KEY]
   const profile: Record<string, string> = team ? { [DEFAULT_KEY]: team } : {}
   const seats: Record<string, string | null> = {}
-  const own = seatKeys.filter(k => !isHireKey(k))
+  const own = seatKeys.filter(k => !ownsItsRuns(k))
   for (const k of own) seats[k] = null
   const pickOf = (v: unknown, defaultRef: string | undefined) => typeof v === 'string' && allowedRef(v) && v !== (team ?? defaultRef) ? v : null
   // Each agent's pick goes to the seat that runs as it: its own key, or one whose runs_as names it.
@@ -187,7 +190,7 @@ export function splitModelChoices(
     if (seat) seats[seat] = pick
     else if (pick) profile[key] = pick
   }
-  for (const k of seatKeys.filter(k => isHireKey(k) && Object.hasOwn(body, k))) {
+  for (const k of seatKeys.filter(k => ownsItsRuns(k) && Object.hasOwn(body, k))) {
     seats[k] = pickOf(body[k], agents.find(a => a.key === runsAs[k])?.defaultRef)
   }
   return { profile, seats }
@@ -250,7 +253,7 @@ export const turnedOffText = (name: string) => `You turned ${name} off`
  */
 export async function turnSeatOff(key: string): Promise<number> {
   if (key === 'chief_of_staff') throw new Error(MYRA_STAYS_ON)
-  if (!(TEAM_KEYS as readonly string[]).includes(key) && key !== 'gate') throw new Error('That seat can’t be turned off here.')
+  if (!(TEAM_KEYS as readonly string[]).includes(key) && key !== 'gate' && key !== SUPPORT_KEY) throw new Error('That seat can’t be turned off here.')
   // setSeatStatus's own refusals, checked before anything is stopped.
   const row = (await readSeats()).find(s => s.key === key)
   if (!row) throw new Error('There is no such seat.')
@@ -309,6 +312,8 @@ export async function turnSeatOn(key: string): Promise<void> {
   const seat = (await readSeats()).find(s => s.key === key)
   if (!seat) throw new Error('There is no such seat.')
   if (seat.tripped_at) throw new Error('This seat was turned off after failed nights. Use Turn it back on, which runs the Test first.')
+  // Support waiting for its first click (6b-1, D72): only Connect inbox or Paste an email turns it on.
+  if (seat.waiting_for) throw new Error(SUPPORT_NEEDS_CLICK)
   await setSeatStatus(key, 'active')
   const { forgetSeatStates } = await import('./seat-of')
   forgetSeatStates(key)
@@ -322,7 +327,7 @@ export const SEAT_LIMIT_MAX = 40
 
 /** The seats that can have a night limit: the execs and hired seats (6a-2). Myra writes the brief and passes every ask on; the Checker's reads keep drafts out of Approve all. */
 export function limitable(key: string): boolean {
-  return (TEAM_KEYS as readonly string[]).includes(key) && !RETIRED_SEAT_KEYS.includes(key)
+  return ((TEAM_KEYS as readonly string[]).includes(key) || key === SUPPORT_KEY) && !RETIRED_SEAT_KEYS.includes(key)
 }
 
 /** A limit outside 1–40, or not a whole number. */
@@ -505,4 +510,40 @@ export async function countTrialNights(night: string, onAtStart: readonly string
     n += (done ?? []).length
   }
   return n
+}
+
+// ---- Support (Slice 6b-1, D72) ------------------------------------------------------------
+
+/** Generic Turn on, while Support waits for its first click. */
+export const SUPPORT_NEEDS_CLICK = 'Connect the inbox or paste an email to turn Support on.'
+
+/**
+ * Support's first click: Connect inbox (app/api/settings/connections/imap) or Paste an email (the
+ * Support room's paste route), both founder clicks. Clears `waiting_for` and turns Support on, in
+ * one conditional update on the row as it waits. A seat you turned off since (no `waiting_for`)
+ * stays off: later clicks never turn it back on (Turn on in its room does). The only writer of
+ * `waiting_for` besides disconnectSupport and the seed (tests/company/seat-writers.test.ts).
+ * Returns true when this click turned it on.
+ */
+export async function connectSupport(): Promise<boolean> {
+  const { data, error } = await db().from('seats').update({ status: 'active', waiting_for: null })
+    .eq('key', SUPPORT_KEY).eq('waiting_for', 'connection').neq('status', 'retired').select('key')
+  if (error) throw new Error(`Could not turn Support on: ${error.message}`)
+  const { forgetSeatStates } = await import('./seat-of')
+  forgetSeatStates(SUPPORT_KEY)
+  return (data ?? []).length > 0
+}
+
+/**
+ * Disconnect inbox (a founder click): Support goes back to waiting, off, so it makes no call until
+ * Connect or Paste again. Its open work stops as with Turn off. Returns how many tasks ended cancelled.
+ */
+export async function disconnectSupport(): Promise<number> {
+  const row = (await readSeats()).find(s => s.key === SUPPORT_KEY)
+  if (!row || row.waiting_for) return 0
+  const { seatName } = await import('@/lib/ui/seats')
+  return stopSeat(SUPPORT_KEY, turnedOffText(seatName(SUPPORT_KEY) ?? 'Support'), async () => {
+    const { error } = await db().from('seats').update({ status: 'off', waiting_for: 'connection' }).eq('key', SUPPORT_KEY).neq('status', 'retired')
+    if (error) throw new Error(`Could not turn Support off: ${error.message}`)
+  })
 }

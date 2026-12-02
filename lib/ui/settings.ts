@@ -105,7 +105,7 @@ export function nightShiftWords(schedule: NightSchedule | null): NightShiftWords
 }
 
 /** The words beside Keep everything on this computer: what it stops, and what it doesn't (Slice 4a-1). */
-export const KEEP_LOCAL_LINE = 'Only an AI on this computer is used: no web search, no cloud AI, no outside page reader and no morning email. Still going out: emails and posts you choose to send, this computer’s own visits to your site, databases you connected, and dictation in Chrome.'
+export const KEEP_LOCAL_LINE = 'Only an AI on this computer is used: no web search, no cloud AI, no outside page reader and no morning email. Still going out: emails and posts you choose to send, this computer’s own visits to your site, databases you connected, MarkOS’s own reads of the inbox, GitHub and Stripe you connected, and dictation in Chrome.'
 
 /** Under the switch on a Mac (Slice 4a-1, F7). */
 export const KEEP_LOCAL_BACKUPS = 'Backups stay on this computer too, not in iCloud Drive (unless MARKOS_BACKUP_DIR picks another folder).'

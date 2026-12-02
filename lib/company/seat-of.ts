@@ -10,7 +10,7 @@ import type { SeatKey } from '@/lib/engine/execs/team-status'
 import { AGENT_KEYS, parseRef } from '@/lib/llm/models'
 import type { ModelRef } from '@/lib/llm/types'
 import { isSeat, seatName } from '@/lib/ui/seats'
-import { isHireKey } from '@/lib/engine/schemas'
+import { ownsItsRuns } from '@/lib/engine/schemas'
 import { currentItem } from './item-scope'
 
 /**
@@ -43,7 +43,7 @@ export function seatForAgent(agent: string): SeatKey | null {
 export function seatOfCall(agent: string): SeatKey | null {
   const own = seatForAgent(agent)
   const item = currentItem()
-  if (!item || !isHireKey(item.seat)) return own
+  if (!item || !ownsItsRuns(item.seat)) return own
   if (own === 'gate' || own === 'chief_of_staff') return own
   return item.seat
 }
@@ -55,7 +55,7 @@ export function seatOfCall(agent: string): SeatKey | null {
  */
 export function seatOfRow(agent: string, runSeat: string | null | undefined): SeatKey | null {
   const own = seatForAgent(agent)
-  if (!isHireKey(runSeat) || own === 'gate' || own === 'chief_of_staff') return own
+  if (!ownsItsRuns(runSeat) || own === 'gate' || own === 'chief_of_staff') return own
   return runSeat
 }
 
@@ -84,7 +84,7 @@ export function hiredModelFor(agent: string): ModelRef | null {
 
 /** A hired seat's own model by its key, outside any run (the night's paid-key check), or null. */
 export function hiredModelOf(seat: string | null | undefined): ModelRef | null {
-  if (!isHireKey(seat) || parseRef(process.env.MARKOS_FORCE_MODEL)) return null
+  if (!ownsItsRuns(seat) || parseRef(process.env.MARKOS_FORCE_MODEL)) return null
   return parseRef(modelShared.__markosHiredModels?.[seat])
 }
 

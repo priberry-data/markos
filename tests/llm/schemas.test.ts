@@ -22,6 +22,8 @@ describe('agent schemas', () => {
       'ExecReportSmallSchema', 'MorningBriefSmallSchema', 'TaskResultSmallSchema',
       // The scorecard's draft (Slice 6a-5).
       'ScorecardDraftSchema',
+      // Support's triage (Slice 6b-1).
+      'SupportTriageSchema',
     ].sort())
   })
 

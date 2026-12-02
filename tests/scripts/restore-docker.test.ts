@@ -77,7 +77,7 @@ describe.skipIf(!!reason)(`the Docker restore script under docker and supabase s
     await sql`insert into content_items (product_id, platform, content_type, body, status, approved_at) values (${p.id}, 'x', 'post', 'TEST: approved before the backup', 'approved', now())`
     // As backup-data.sh's Docker branch makes it.
     const dump = runShim('docker', 'exec', 'supabase_db_markos-restore-test', 'pg_dump', '-U', 'postgres', '--data-only', '--schema=public', '--no-owner', '--no-privileges',
-      '--exclude-table=public.llm_calls', '--exclude-table=public.social_tokens', '--exclude-table=public.run_events', 'postgres')
+      '--exclude-table=public.llm_calls', '--exclude-table=public.social_tokens', '--exclude-table=public.run_events', '--exclude-table=public.support_bodies', 'postgres')
     expect(dump.status, dump.stderr).toBe(0)
     fs.writeFileSync(backup, zlib.gzipSync(dump.stdout))
   }, 240_000)
@@ -153,7 +153,7 @@ describe.skipIf(!!reason)(`the Docker restore script under docker and supabase s
     // A backup with Designer on trial; then you retire it; then that backup is restored.
     await hire()
     const dump = runShim('docker', 'exec', 'supabase_db_markos-restore-test', 'pg_dump', '-U', 'postgres', '--data-only', '--schema=public', '--no-owner', '--no-privileges',
-      '--exclude-table=public.llm_calls', '--exclude-table=public.social_tokens', '--exclude-table=public.run_events', 'postgres')
+      '--exclude-table=public.llm_calls', '--exclude-table=public.social_tokens', '--exclude-table=public.run_events', '--exclude-table=public.support_bodies', 'postgres')
     expect(dump.status, dump.stderr).toBe(0)
     const withDesigner = path.join(tmp, 'designer.sql.gz')
     fs.writeFileSync(withDesigner, zlib.gzipSync(dump.stdout))

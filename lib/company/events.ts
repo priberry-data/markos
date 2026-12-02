@@ -12,6 +12,7 @@ import { nowMs } from '@/lib/utils/clock'
 import { readLocalToken } from '@/lib/utils/local-guard'
 import { shown, type TaintKind } from './marks'
 import { hideSecrets, liveSecrets } from './secret-scan'
+import { secretsGeneration } from './outside-keys'
 
 export type EventKind = 'call' | 'action' | 'verdict' | 'status' | 'founder' | 'note'
 
@@ -41,10 +42,12 @@ const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g
 const PHONE = /(?<![\w+])(?:\+\d{1,3}[\s.-]?)?(?:\(\d{1,4}\)[\s.-]?)?\d{2,4}(?:[\s.-]?\d{2,4}){2,4}(?![\w])/g
 const digits = (s: string) => s.replace(/\D/g, '').length
 
-let secretsCache: { at: number; values: string[] } | null = null
+let secretsCache: { at: number; gen: number; values: string[] } | null = null
 function secrets(): string[] {
   const now = performance.now()
-  if (!secretsCache || now - secretsCache.at > 60_000) secretsCache = { at: now, values: liveSecrets(process.env, readLocalToken()) }
+  // A key connected or removed just now (6b-0) clears the cache at once.
+  const gen = secretsGeneration()
+  if (!secretsCache || secretsCache.gen !== gen || now - secretsCache.at > 60_000) secretsCache = { at: now, gen, values: liveSecrets(process.env, readLocalToken()) }
   return secretsCache.values
 }
 

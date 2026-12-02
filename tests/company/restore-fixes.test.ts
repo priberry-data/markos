@@ -229,7 +229,7 @@ describe.skipIf(!usable)('Slice 3a-1 and 3a-4: the seats and decisions tables an
     const r = nativeDb('restore', full)
     expect(r.status, r.stderr).toBe(0)
     const seats = await sql`select key, model from seats order by key`
-    expect(seats).toHaveLength(13)
+    expect(seats).toHaveLength(14)
     expect(seats.find(s => s.key === 'cmo')!.model).toBeNull()
     // Decisions come back as they were, linked both ways, and nothing reopens.
     const decisions = await sql`select key, state, answer_directive_id from decisions where night_id = ${night} order by key`
@@ -241,16 +241,16 @@ describe.skipIf(!usable)('Slice 3a-1 and 3a-4: the seats and decisions tables an
     expect(link.key).toBe(`brief:${night}:0`)
   })
 
-  it('a backup from before 3a (no seats or decisions in it, with marks and an ask waiting) restores to the 13 seeded seats (5a-2: the Checker) and the matching decisions', async () => {
+  it('a backup from before 3a (no seats or decisions in it, with marks and an ask waiting) restores to the 14 seeded seats (5a-2: the Checker; 6b-1: Support) and the matching decisions', async () => {
     const old = path.join(tmp, 'before-3a.sql.gz')
     fs.writeFileSync(old, zlib.gzipSync(without(zlib.gunzipSync(fs.readFileSync(full)).toString('utf8'), ['seats', 'decisions'])))
     const r = nativeDb('restore', old)
     expect(r.status, r.stderr).toBe(0)
     const seats = await sql`select key, status, origin from seats order by key`
-    expect(seats.map(s => s.key)).toEqual(['cfo', 'chief_of_staff', 'cmo', 'coo', 'cpo', 'cto', 'cx', 'data', 'ea', 'gate', 'platform', 'qa', 'sales'])
+    expect(seats.map(s => s.key)).toEqual(['cfo', 'chief_of_staff', 'cmo', 'coo', 'cpo', 'cto', 'cx', 'data', 'ea', 'gate', 'platform', 'qa', 'sales', 'support'])
     expect(seats.every(s => s.origin === 'seed')).toBe(true)
-    // Every seat active, except the ones retired since (3b-4: Myra's calendar seat; 3b-5: the COO).
-    expect(seats.filter(s => s.status !== 'active').map(s => [s.key, s.status])).toEqual([['coo', 'retired'], ['ea', 'retired']])
+    // Every seat active, except the ones retired since (3b-4: Myra's calendar seat; 3b-5: the COO) and Support, off until you connect (6b-1).
+    expect(seats.filter(s => s.status !== 'active').map(s => [s.key, s.status])).toEqual([['coo', 'retired'], ['ea', 'retired'], ['support', 'off']])
     const [cos] = await sql`select owns from seats where key = 'chief_of_staff'`
     expect(cos.owns).toEqual(expect.arrayContaining(['what is stuck or overdue', 'what is waiting on the founder', 'deadlines']))
     const decisions = await sql`select key, kind, state, answer_directive_id from decisions where night_id = ${night} or directive_id = ${waiting} order by key`
@@ -719,6 +719,39 @@ describe.skipIf(!usable)('Slice 4b-4: a tripped seat through a restore (native)'
       throw new Error('rollback')
     }).catch(e => { if ((e as Error).message !== 'rollback') throw e })
     expect(seen).toEqual([['cpo', 6], ['cto', 3], ['data', 4], ['qa', null]])
+  })
+
+  it('a Support you turned off stays off and not waiting through a restore, so a later paste never turns it on (review 6b)', async () => {
+    const [before] = await sql`select status, waiting_for from seats where key = 'support'`
+    // The backup (beforeAll) has Support as the seed left it: off, waiting for a connection.
+    await sql`update seats set status = 'off', waiting_for = null where key = 'support'`
+    try {
+      const r = nativeDb('restore', full)
+      expect(r.status, r.stderr).toBe(0)
+      expect((await sql`select status, waiting_for from seats where key = 'support'`)[0]).toEqual({ status: 'off', waiting_for: null })
+    } finally {
+      await sql`update seats set status = ${before.status}, waiting_for = ${before.waiting_for} where key = 'support'`
+    }
+    // The keep function on its own, inside a rollback: the live row's waiting_for is carried.
+    const cases: Array<[Record<string, unknown>, Record<string, unknown>]> = [
+      // live off by you (not waiting), restored row waiting: off, not waiting
+      [{ status: 'off', waiting_for: null }, { status: 'off', waiting_for: 'connection' }],
+      // live off and waiting, restored row on: off and waiting
+      [{ status: 'off', waiting_for: 'connection' }, { status: 'active', waiting_for: null }],
+    ]
+    const seen: unknown[] = []
+    for (const [live, restored] of cases) {
+      await sql.begin(async tx => {
+        await tx`update seats set status = ${restored.status as string}, waiting_for = ${restored.waiting_for as string | null} where key = 'support'`
+        await tx`select markos_keep_seat_controls(${JSON.stringify([{ key: 'support', tripped_at: null, tripped_reason: null, night_calls: null, ...live }])}::text::jsonb)`
+        seen.push((await tx`select status, waiting_for from seats where key = 'support'`)[0])
+        throw new Error('rollback')
+      }).catch(e => { if ((e as Error).message !== 'rollback') throw e })
+    }
+    expect(seen).toEqual([{ status: 'off', waiting_for: null }, { status: 'off', waiting_for: 'connection' }])
+    for (const f of ['scripts/native-db.mjs', 'scripts/restore-data.sh']) {
+      expect(readSource(path.join(repo, f)), f).toContain(`'waiting_for', to_jsonb(s) -> 'waiting_for'`)
+    }
   })
 
   it('both restore scripts read the night limit through to_jsonb, so a database from before 5b still restores (A28)', () => {

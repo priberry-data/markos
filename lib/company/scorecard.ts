@@ -20,6 +20,9 @@ import { hideSecrets } from './secret-scan'
 
 export const SCORECARD_MAX = 5
 
+/** Which outside service a connector row's metric is read from. */
+const connectorSource = (metric: string): 'github' | 'stripe' => (String(metric).startsWith('github_') ? 'github' : 'stripe')
+
 /** A number from a query's first row's first column, or null. */
 export function firstNumber(rows: Record<string, unknown>[]): number | null {
   const row = rows[0]
@@ -46,7 +49,12 @@ export interface ScorecardRow {
   watchOut: number | null
   /** When the night's rerun read the value (6a review): the line says "as of" it. */
   at?: string | null
+  /** The value is a lower bound (review 6b round 5): the line says "at least". */
+  atLeast?: boolean
 }
+
+/** A connector row's note when its value is a lower bound (review 6b round 5): kept with the value, never instead of it. */
+export const AT_LEAST_NOTE = 'At least this many: not all subscriptions were read'
 
 const fmt = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2))
 /** "2 Dec": the day a value was read, on this computer's calendar. */
@@ -54,18 +62,30 @@ export const asOfDay = (at: string) => new Date(at).toLocaleDateString('en-GB', 
 
 /** The Monday page's lines: each approved number past its watch-out line, with the day it was read. Pure. */
 export function scorecardExceptions(rows: ScorecardRow[]): string[] {
-  return rows.filter(r => pastWatchOut(r.value, r.target, r.watchOut))
-    .map(r => `${r.product} · ${r.label}: ${fmt(r.value!)} (watch-out line ${fmt(r.watchOut!)}${r.target !== null ? `, target ${fmt(r.target)}` : ''})${r.at ? ` · as of ${asOfDay(r.at)}` : ''}`)
+  // A lower bound past a "too high" line is past it; one under a "too low" line may not be (review 6b round 5).
+  const past = (r: ScorecardRow) => pastWatchOut(r.value, r.target, r.watchOut) && (!r.atLeast || (r.target !== null && r.target < r.watchOut!))
+  return rows.filter(past)
+    .map(r => `${r.product} · ${r.label}: ${r.atLeast ? 'at least ' : ''}${fmt(r.value!)} (watch-out line ${fmt(r.watchOut!)}${r.target !== null ? `, target ${fmt(r.target)}` : ''})${r.at ? ` · as of ${asOfDay(r.at)}` : ''}`)
 }
+
+/** How long a "Drafted, nothing usable" marker stops a new draft (W2). */
+export const MARKER_DAYS = 14
 
 /**
  * The draft, in the night's Data step (its scope, so its call counts toward Analytics' limit):
  * one AI call, only when the product has its database connected and no scorecard rows yet (a
- * draft, an approval or a No). Returns how many rows were saved.
+ * draft, an approval, a No, or a marker under 14 days old). Returns how many rows were saved.
  */
 export async function draftScorecard(productId: string, signal?: AbortSignal): Promise<number> {
   const supabase = db()
-  const { count } = await supabase.from('scorecard_rows').select('id', { count: 'exact', head: true }).eq('product_id', productId)
+  // A "nothing usable" marker lasts 14 days (6a verifier, W2): one bad night must not mean no
+  // scorecard ever. An older marker is removed, and this night drafts again.
+  const { error: expired } = await supabase.from('scorecard_rows').delete()
+    .eq('product_id', productId).eq('kind', 'none').lt('created_at', new Date(Date.parse(nowIso()) - MARKER_DAYS * 86_400_000).toISOString())
+  if (expired) throw new Error(`Could not read the scorecard: ${expired.message}`)
+  // Analytics' own drafts and the marker only: a GitHub or Stripe number you chose to Watch is
+  // not a draft, and never stops this one (review 6b).
+  const { count } = await supabase.from('scorecard_rows').select('id', { count: 'exact', head: true }).eq('product_id', productId).in('kind', ['sql', 'none'])
   if ((count ?? 0) > 0) return 0
   const { data: product } = await supabase.from('products').select('name').eq('id', productId).single()
   if (!product) return 0
@@ -155,6 +175,30 @@ export async function rerunScorecards(): Promise<number> {
     await supabase.from('scorecard_rows').update({ last_value: value, last_run_at: nowIso(), last_error: lastError }).eq('id', r.id)
     if (value !== null) n++
   }
+  // Connector rows (6b-3): the value from the latest snapshot the night read, at 0 calls.
+  const { data: connectorRows, error: cError } = await supabase.from('scorecard_rows').select('id, metric, product_id')
+    .eq('kind', 'connector').not('approved_at', 'is', null).is('declined_at', null)
+  if (cError) throw new Error(`Could not read the scorecard: ${cError.message}`)
+  if ((connectorRows ?? []).length) {
+    const { latestSnapshot, metricAtLeast, metricMissing, metricValue } = await import('./connectors/snapshots')
+    const { hasOutsideKey } = await import('./outside-keys')
+    for (const r of connectorRows ?? []) {
+      const source = connectorSource(r.metric as string)
+      const service = source === 'github' ? 'GitHub' : 'Stripe'
+      // Disconnected: no number, and the old one is never read again as this week's (review 6b).
+      if (!hasOutsideKey(r.product_id as string, source)) {
+        await supabase.from('scorecard_rows').update({ last_value: null, last_error: `${service} isn’t connected` }).eq('id', r.id)
+        continue
+      }
+      const snap = await latestSnapshot(r.product_id as string, source)
+      const value = metricValue(r.metric as string, snap)
+      const lastError = !snap ? `${service} hasn’t been read yet` : snap.error ? snap.error.slice(0, 200) : value === null ? metricMissing(r.metric as string, snap) ?? 'That number isn’t in the last read'
+        : metricAtLeast(r.metric as string, snap) ? AT_LEAST_NOTE : null
+      // When the number was read, not now: an old snapshot is never shown as this week's (review 6b).
+      await supabase.from('scorecard_rows').update({ last_value: value, last_run_at: snap?.taken_at ?? null, last_error: lastError }).eq('id', r.id)
+      if (value !== null) n++
+    }
+  }
   return n
 }
 
@@ -164,23 +208,31 @@ export async function rerunScorecards(): Promise<number> {
  * this week's.
  */
 export async function scorecardRows(week?: { since: string; until: string }): Promise<ScorecardRow[]> {
-  let q = db().from('scorecard_rows').select('label, last_value, last_run_at, weekly_target, watch_out, products(name)')
+  let q = db().from('scorecard_rows').select('kind, metric, product_id, label, last_value, last_run_at, last_error, weekly_target, watch_out, products(name)')
     .neq('kind', 'none').not('approved_at', 'is', null).is('declined_at', null)
   if (week) q = q.gte('last_run_at', week.since).lte('last_run_at', week.until)
   const { data, error } = await q
   if (error) throw new Error(`Could not read the scorecard: ${error.message}`)
   const num = (v: unknown) => (v === null || v === undefined ? null : Number(v))
-  return (data ?? []).map(r => ({
+  const { hasOutsideKey } = await import('./outside-keys')
+  // A GitHub or Stripe number whose service you disconnected is left out (review 6b).
+  const live = (data ?? []).filter(r => r.kind !== 'connector' || hasOutsideKey(r.product_id as string, connectorSource(r.metric as string)))
+  return live.map(r => ({
     product: (r.products as unknown as { name?: string } | null)?.name ?? '',
     label: r.label as string, value: num(r.last_value), target: num(r.weekly_target), watchOut: num(r.watch_out),
     at: (r.last_run_at as string | null) ?? null,
+    ...(r.kind === 'connector' && r.last_error === AT_LEAST_NOTE ? { atLeast: true } : {}),
   }))
 }
 
-/** Whether the product's drafted numbers were already answered (Approve or No): a second click is `already` (6a review). */
+/**
+ * Whether the product's drafted numbers were already answered (Approve or No): a second click is
+ * `already` (6a review). Analytics' drafts only: a number you chose to Watch is approved by that
+ * click, and is no answer to the drafts (review 6b).
+ */
 export async function scorecardAnswered(productId: string): Promise<boolean> {
   const { count, error } = await db().from('scorecard_rows').select('id', { count: 'exact', head: true })
-    .eq('product_id', productId).neq('kind', 'none').or('approved_at.not.is.null,declined_at.not.is.null')
+    .eq('product_id', productId).eq('kind', 'sql').or('approved_at.not.is.null,declined_at.not.is.null')
   if (error) throw new Error(`Could not read the scorecard: ${error.message}`)
   return (count ?? 0) > 0
 }

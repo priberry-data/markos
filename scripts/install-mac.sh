@@ -18,7 +18,13 @@ mkdir -p "$SUPPORT"
 echo "1/4  Checking this Mac…"
 ./scripts/preflight.sh "$@"
 echo "\n2/4  Installing (a minute or two)…"
-npm install --no-audit --no-fund --loglevel=error
+# npm has its own short retries; a dropped connection or a registry hiccup can still fail the whole
+# install, so try it three times before giving up.
+n=1
+until npm install --no-audit --no-fund --loglevel=error; do
+  [ "$n" -ge 3 ] && { echo "MarkOS: installing the parts it needs didn't work after 3 tries. Check your connection and run this again."; exit 1; }
+  echo "That didn't work (often a passing network problem). Trying again…"; sleep $((10 * n)); n=$((n + 1))
+done
 echo "\n3/4  Setting up the database…"
 ./scripts/setup-db.sh "$@"
 echo "\n4/4  Putting MarkOS on your Desktop…"

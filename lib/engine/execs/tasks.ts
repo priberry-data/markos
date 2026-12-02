@@ -11,6 +11,7 @@ import { RETIRED_SEAT_KEYS, RETIRED_SEAT_TEXT, TaskResultSchema, TaskResultSmall
 import { SIMPLE_ANSWERS, answersSimply, fromSmallTask, unusableTask } from '@/lib/company/ai-test'
 import { applyModelSettings, publicContext, workContext } from './context'
 import { execFacts } from './exec-facts'
+import { notesFor } from './notes-digest'
 import { repoDigestBlock } from './repo-digest'
 import { analyse, renderAnalytics } from './analytics'
 import { EXECS, profileFor, systemFor } from './roster'
@@ -21,7 +22,7 @@ import { now, nowIso, nowMs } from '@/lib/utils/clock'
 import { hhmm } from '@/lib/company/faults'
 import { LEASE, LeaseLost, OPEN_STATUSES, SupersededError, WIP_LIMIT, canDelegate, closeSeatRun, finishItem, heartbeat, openLoad, reviewItem, setStatus, startItem, type ItemStatus, type WaitReason } from '@/lib/company/work'
 import { recordGap } from '@/lib/company/gaps'
-import type { TaintKind } from '@/lib/company/marks'
+import { strongerTaint, type TaintKind } from '@/lib/company/marks'
 import { recordEvent, recordNote } from '@/lib/company/events'
 import { actionEventData, actionKey, ofSegment, segmentKey, toActions, type Action } from '@/lib/company/actions'
 import { TRIPPED_TEXT, isWorking, listSeats, listSeatsNow, turnedOffText } from '@/lib/company/seats'
@@ -51,6 +52,8 @@ export interface TaskRow {
   root_id?: string | null
   /** A web search ran for this task or the one it was handed from: its hand-offs read no files. */
   web?: boolean
+  /** In memory only: this run read your notes folder (6b-4), so the work it makes is marked 'notes'. */
+  notes_used?: boolean
 }
 
 export type NewTask = {
@@ -86,9 +89,10 @@ export async function createTasksAligned(rows: NewTask[]): Promise<Array<string 
     directive_id: r.directiveId ?? null,
     night_id: r.nightId ?? null,
     // The Customer team works from pasted customer conversations: its tasks are always marked
-    // (as markos_after_restore marks them after a restore).
+    // (as markos_after_restore marks them after a restore), and always as a customer's words,
+    // even when a run that made them also read your notes (review 6b round 3: 'customer' wins).
     tainted: markedRow(r),
-    taint_kind: markedRow(r) ? (r.taintKind ?? 'customer') : null,
+    taint_kind: markedRow(r) ? (originOf(r) === 'cx' ? 'customer' : r.taintKind ?? 'customer') : null,
     parent_id: r.parentId ?? null,
     root_id: r.rootId ?? null,
     checks: (r.checks ?? []).slice(0, 5),
@@ -134,7 +138,7 @@ export function originOf(r: { origin?: string; directiveId?: string | null }): s
 export interface RefusedHandoff { to: string; task: string; reason: string }
 
 /** The task a hand-off comes from: its marks travel with the work. */
-export interface HandoffParent { id: string; root_id?: string | null; tainted?: boolean | null; taint_kind?: TaintKind | null; web?: boolean | null }
+export interface HandoffParent { id: string; root_id?: string | null; tainted?: boolean | null; taint_kind?: TaintKind | null; web?: boolean | null; notes?: boolean }
 
 /**
  * Work one exec hands another. Capped, de-duplicated against open tasks, and
@@ -144,13 +148,13 @@ export interface HandoffParent { id: string; root_id?: string | null; tainted?: 
  */
 export async function queueHandoffs(
   handoffs: Array<{ to: ExecKey; task: string; why: string }>,
-  from: { from: TeamKey; productId: string | null; nightId: string | null; parent?: HandoffParent | null; keyBase?: string },
+  from: { from: TeamKey; productId: string | null; nightId: string | null; parent?: HandoffParent | null; keyBase?: string; marked?: TaintKind | null },
 ): Promise<{ ids: string[]; refused: RefusedHandoff[] }> {
   if (handoffs.length === 0) return { ids: [], refused: [] }
   const refused: RefusedHandoff[] = []
   const parent = from.parent ?? null
   if (parent?.tainted) {
-    const reason = parent.taint_kind === 'pasted' ? 'from pasted text' : 'from a customer’s words'
+    const reason = parent.notes || parent.taint_kind === 'notes' ? FROM_NOTES : parent.taint_kind === 'pasted' ? 'from pasted text' : 'from a customer’s words'
     const all = handoffs.map(h => ({ to: h.to, task: h.task, reason }))
     await noteRefused(all, from, parent)
     return { ids: [], refused: all }
@@ -182,7 +186,9 @@ export async function queueHandoffs(
   const aligned = await createTasksAligned(fresh.map((h, i) => ({
     exec: h.to, productId: from.productId, task: h.task, why: h.why, origin: from.from, nightId: from.nightId,
     parentId: parent?.id ?? null, rootId: parent ? parent.root_id ?? parent.id : null,
-    tainted: parent?.tainted ?? false, taintKind: parent?.taint_kind ?? null, web: parent?.web ?? false,
+    // A report that read your notes (6b-4) hands on marked work, as the Customer team's does.
+    // The stronger mark wins (review 6b round 3): a customer's words stay a customer's words.
+    tainted: (parent?.tainted ?? false) || !!from.marked, taintKind: strongerTaint(parent?.tainted ? parent.taint_kind ?? 'customer' : null, from.marked), web: parent?.web ?? false,
     // The hand-off's place among those passed on, as 4b keyed it (actions.ts segmentKey).
     sourceKey: from.keyBase ? segmentKey(from.keyBase, 'handoff', i) : null,
   })))
@@ -217,7 +223,7 @@ export function refusedText(refused: RefusedHandoff[]): string | null {
 export async function queueOwnMoves(
   exec: ExecKey,
   moves: Array<{ mode: string; task: string | null; why_now: string }>,
-  ctx: { productId: string | null; nightId: string | null },
+  ctx: { productId: string | null; nightId: string | null; marked?: TaintKind | null },
 ): Promise<string[]> {
   const room = WIP_LIMIT - ((await openLoad()).get(exec) ?? 0)
   const doing = moves.filter(m => m.mode === 'doing_it' && m.task?.trim()).slice(0, Math.max(0, Math.min(2, room)))
@@ -228,6 +234,8 @@ export async function queueOwnMoves(
   // Keyed by the night, seat, product and place (4b-1): a report re-run after a crash adds nothing twice.
   const aligned = await createTasksAligned(fresh.map((m, i) => ({
     exec, productId: ctx.productId, task: m.task!, why: m.why_now, origin: exec, nightId: ctx.nightId,
+    // A report that read your notes (6b-4): its own moves are marked work too.
+    tainted: !!ctx.marked, taintKind: ctx.marked ?? null,
     sourceKey: ctx.nightId ? `move:${ctx.nightId}:${exec}:${ctx.productId ?? 'portfolio'}:${i}` : null,
   })))
   await Promise.all(fresh.map((m, i) => aligned[i] ? recordNote({
@@ -298,6 +306,13 @@ export async function executeTask(id: string, signal?: AbortSignal, opts: { budg
     const final = await finishItem(id, runId, {
       result: out.result, sources: out.sources, cannotDo: out.result.cannot_do ?? null, outcome: out.outcome, web: out.web,
     }, token)
+    // Read your notes (6b-4): notes inform but must not steer (review 6b round 2, the founder's
+    // decision). The task itself stays unmarked, with its words, hand-offs and open questions; it
+    // carries the light "informed by your notes folder" label, and only the work it made is marked.
+    if (out.notesUsed && final) {
+      const { error: labelError } = await db().from('tasks').update({ used_notes: true }).eq('id', id)
+      if (labelError) throw new Error(`Could not label the task: ${labelError.message}`)
+    }
     if (final === 'cannot_do') {
       const c = out.result.cannot_do!
       if (c.reason === 'write_code' || c.reason === 'needs_access') {
@@ -473,7 +488,16 @@ async function directiveOf(task: TaskRow): Promise<string | null> {
  * open question (never code-written lines, never a Data task's caveats; none from marked work
  * but the seat's own decision).
  */
-interface DoneWork { result: TaskResult; sources: Source[]; web?: boolean; outcome?: string | null; decision?: Extract<Action, { kind: 'requestDecision' }> | null }
+interface DoneWork {
+  result: TaskResult; sources: Source[]; web?: boolean; outcome?: string | null; decision?: Extract<Action, { kind: 'requestDecision' }> | null
+  /** Your notes went into the call (6b-4): the work it made is marked 'notes'; the task itself is labelled only (review 6b round 2). */
+  notesUsed?: boolean
+}
+
+/** The kind work made from a run that read your notes is marked with (review 6b round 2: its own kind, never 'pasted'). */
+export const NOTES_TAINT: TaintKind = 'notes'
+/** Why a hand-off from work that read your notes was refused. */
+export const FROM_NOTES = 'from your notes folder'
 
 /** Said on a marked Data task, which runs without the product's database. */
 export const TAINTED_DATA_NOTE = 'This came from pasted or customer text, so it ran without your database. Rewrite it in your words to run the queries.'
@@ -580,10 +604,13 @@ ${web ? 'Search the web for what this task needs. ' : ''}${paths.length ? `You m
 
   // The same facts and analytics a report gets, counted by code.
   const since = new Date(nowMs() - 14 * 86400_000)
-  const [facts, analytics] = tainted ? ['', null] : await Promise.all([
+  const [facts, analytics, yourNotes] = tainted ? ['', null, ''] : await Promise.all([
     execFacts(task.exec, task.product_id, since, readPaths),
     analyse(task.product_id),
+    // Your notes folder (6b-4): never on a marked task; this deliver call opens no files and searches nothing.
+    notesFor(task.exec, task.product_id),
   ])
+  const notesUsed = !!yourNotes
   const factsBlock = analytics
     ? `## ANALYTICS (counted by code)\n${renderAnalytics(analytics)}\n\n## FACTS (gathered by code — the only numbers you may state)\n${facts}`
     : '## FACTS\nThis task came from a customer’s words, so it runs without the company’s private numbers. State no numbers; say what the founder should check.'
@@ -611,7 +638,7 @@ content_drafts only if the task asks for posts or emails; pipeline_adds only for
   let data: TaskResult
   if (small) {
     try {
-      const r = await generateObject(call, { system: systemFor(task.exec), prompt: `${prompt}\n\nAnswer with summary, deliverable and cannot_do only.`, schema: TaskResultSmallSchema, purpose: 'task', tier })
+      const r = await generateObject(call, { system: systemFor(task.exec), prompt: `${prompt}\n\nAnswer with summary, deliverable and cannot_do only.`, schema: TaskResultSmallSchema, purpose: 'task', tier, notes: yourNotes })
       data = fromSmallTask(r.data)
     } catch (err) {
       // Two unusable answers (the first and its repair): Couldn't do it, the model's fault, never
@@ -621,7 +648,7 @@ content_drafts only if the task asks for posts or emails; pipeline_adds only for
       data = unusableTask()
     }
   } else {
-    data = (await generateObject(call, { system: systemFor(task.exec), prompt, schema: TaskResultSchema, purpose: 'task', tier })).data
+    data = (await generateObject(call, { system: systemFor(task.exec), prompt, schema: TaskResultSchema, purpose: 'task', tier, notes: yourNotes })).data
   }
   // The deliver call is back: the clean-up below is the item's review step (in_review).
   await hooks.review()
@@ -636,7 +663,8 @@ content_drafts only if the task asks for posts or emails; pipeline_adds only for
       contact: p.contact && evidence.toLowerCase().includes(p.contact.toLowerCase().trim()) ? p.contact : null,
       pitch_body: p.pitch_body && findPlaceholder(p.pitch_body) ? null : p.pitch_body,
     })),
-    // The one-hop rule: only an untainted root the founder asked for hands work on.
+    // The one-hop rule: only an untainted root the founder asked for hands work on. One that read
+    // your notes still does, and what it hands on is marked 'notes' (review 6b round 2).
     handoffs: canDelegate(task) ? verified.handoffs.slice(0, 3) : [],
     // Nothing silent: a search that was meant to run and couldn't is said where the founder reads
     // (the task, What happened and the morning brief all show the summary), and kept on the record.
@@ -648,13 +676,16 @@ content_drafts only if the task asks for posts or emails; pipeline_adds only for
   // Work built from outside text hands nothing on, and says so: what it asked to pass on is
   // written to its outcome as refused (queueHandoffs gives the reason for a marked parent).
   const asked = tainted ? verified.handoffs.slice(0, 3) : []
-  const refused = await applyActions(task, toActions(result), { sources, web: searched !== null, stillOurs: hooks.stillOurs, markedAsks: asked })
+  // A call that read your notes: the task stays the founder's (unmarked); the children it makes
+  // are marked 'notes' (applyActions), so they run on public facts only and hand nothing on.
+  const outTask: TaskRow = notesUsed && !tainted ? { ...task, notes_used: true } : task
+  const refused = await applyActions(outTask, toActions(result), { sources, web: searched !== null, stillOurs: hooks.stillOurs, markedAsks: asked })
   const fallback = currentFallback()
   const outcome = [tainted && task.exec === 'data' ? TAINTED_DATA_NOTE : null, refusedText(refused), small ? SIMPLE_ANSWERS : null, fallback ? madeOnLine(fallback) : null].filter(Boolean).join('\n') || null
   // The web mark is what really happened: a grounded gather ran.
   const decision = toActions({ ...verified, open_questions: tainted ? [] : verified.open_questions })
     .find((a): a is Extract<Action, { kind: 'requestDecision' }> => a.kind === 'requestDecision') ?? null
-  return { result, sources, web: searched !== null, outcome, decision }
+  return { result, sources, web: searched !== null, outcome, decision, notesUsed }
 }
 
 /**
@@ -736,7 +767,9 @@ export async function applyActions(
   const replay = asks.length > 0 && await alreadyKept('tasks', `${base}:handoff:`)
   const { ids, refused } = replay ? { ids: [] as string[], refused: [] as RefusedHandoff[] } : await queueHandoffs(asks, {
     from: task.exec, productId: task.product_id, nightId: task.night_id, keyBase: base,
-    parent: { id: task.id, root_id: task.root_id ?? null, tainted: !!task.tainted, taint_kind: task.taint_kind ?? null, web: opts.web || !!task.web },
+    // Children of a run that read your notes are marked 'notes' (review 6b round 2).
+    marked: task.notes_used && !task.tainted ? NOTES_TAINT : null,
+    parent: { id: task.id, root_id: task.root_id ?? null, tainted: !!task.tainted, taint_kind: task.taint_kind ?? null, web: opts.web || !!task.web, notes: !!task.notes_used },
   })
   if (!task.tainted && !replay) applied.push(...children.filter(c => !refused.some(r => r.to === c.to && r.task === c.task)))
   // The result's own parts (finishItem keeps them with the task): one event each, like the rows.

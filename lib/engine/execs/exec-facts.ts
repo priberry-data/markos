@@ -109,6 +109,13 @@ export async function execFacts(exec: TeamKey, productId: string | null, since: 
 
   if (exec === 'platform') parts.push(await platformFacts(since))
 
+  // GitHub and Stripe (6b-3, D82): numbers only, from the night's last read, dated. Never a title, name or email.
+  if (productId && (exec === 'cto' || exec === 'cpo' || exec === 'cfo' || exec === 'data')) {
+    const { connectorFacts } = await import('@/lib/company/connectors/snapshots')
+    const line = await connectorFacts(exec, productId)
+    if (line) parts.push(line)
+  }
+
   return parts.join('\n\n')
 }
 

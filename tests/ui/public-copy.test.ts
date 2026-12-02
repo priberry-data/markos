@@ -276,6 +276,66 @@ describe('the public copy', () => {
     for (const re of [/reports the failure, not the limit/, /morning brief takes its turn in the one-at-a-time queue/, /put back in the queue and run again/, /finished the next night for the missing platforms/, /no longer replaces a newer check/]) expect(block, String(re)).toMatch(re)
   })
 
+  // Slice 6b: the plan's public lines, matched to what shipped (departures-6b): replies go out from
+  // your own mail app; the inbox read changes nothing; the alarms need 3 failed reads (or a refused
+  // sign-in) or a day's wait; reads every 15 minutes while MarkOS runs and on full nights; numbers
+  // only to the team; notes never to a web search; and live services not tried (F11 unavailable).
+  const AFTER_6B = [
+    /Support sorts customer emails and drafts replies\. It stays off until you paste an email or connect an inbox\. You send each reply from your own mail app: MarkOS never sends one\./,
+    /Code cleans every draft Support writes: links off your site and other people’s addresses and phone numbers are removed, refund and date promises are flagged for you, and a line says the reply was drafted with AI\./,
+    /Support reads your inbox without changing it: it never deletes, moves, flags or marks a message as read\. It reads every 15 minutes while MarkOS runs, and on nights the shift runs in full\./,
+    /If MarkOS can’t read your inbox three times in a row, or a customer has waited more than a day, you see it the next time you open MarkOS\./,
+    /Connect GitHub and Stripe to give the team numbers to work from\. MarkOS’s own code reads them\. Keys stay on this computer and are never shown to the AI\. The team sees counts, totals and the latest release tag only, never issue text or customer names\. MRR is list prices before discounts, coupons and tax; trials and tiered or metered prices are not counted\./,
+    /Point a product at a folder of notes\.(<\/b>|\*\*)? The executives, and a hired Designer, Legal (&amp;|&) Compliance or Security, read them and can cite them\. Notes are treated as outside text: facts to use, never instructions\. They never go to a web search, and Support, Community Manager and Recruiter never get them\./,
+    /Not tried on live accounts yet: the inbox, GitHub and Stripe readers were checked against a scripted mail server and hand-written responses\./,
+  ]
+  const NOT_6B = [/instantly/i, /real time/i, /every night/i, /never leaves? (this|your) computer/i, /emails? (stay|never leave)/i, /answers? (your )?customers? for you/i,
+    /sends? (the )?repl/i, /\bMCP\b/, /any service/i, /tested live/i, /writes? to (GitHub|Stripe)/i]
+  const supportOf = (f: string) => {
+    const text = f === 'CHANGELOG.md' ? unreleased() : read(f)
+    const at = text.search(/Support, a read-only inbox, GitHub and Stripe numbers, and your notes/)
+    expect(at, f).toBeGreaterThan(-1)
+    const end = text.indexOf(f === 'site/index.html' ? '</section>' : f === 'README.md' ? '\n\n**' : '\n\n## ', at + 50)
+    return text.slice(at, end < 0 ? undefined : end).replace(/<\/?b>|\*\*/g, '')
+  }
+  for (const f of ['README.md', 'site/index.html', 'CHANGELOG.md']) {
+    it(`${f} says what 6b made true, in the plan's words, and nothing more`, () => {
+      const block = supportOf(f)
+      for (const re of AFTER_6B) expect(block, String(re)).toMatch(re)
+      for (const re of NOT_6B) expect(block, String(re)).not.toMatch(re)
+      expectPlain(block, f)
+    })
+  }
+  it('the site\'s 6b intro says what is true', () => {
+    expect(supportOf('site/index.html')).toContain('Support drafts and you send from your own mail app; code reads your inbox, GitHub and Stripe without changing anything, and your notes never go to a web search.')
+  })
+  it('the changelog names the fixes carried from the 6a verifier (W1, W2, W4)', () => {
+    const block = supportOf('CHANGELOG.md')
+    for (const re of [/drops a platform now lists it as missing/, /clears after 14 days/, /You retired …/]) expect(block, String(re)).toMatch(re)
+  })
+  it('the app’s own 6b words agree with the copy', async () => {
+    const { AI_LINE } = await import('@/lib/company/support/clean-out')
+    expect(AI_LINE).toMatch(/^This reply was drafted with AI\./)
+    const { POLL_MS } = await import('@/lib/company/support/poll')
+    expect(POLL_MS).toBe(15 * 60_000)
+    const { TROUBLE_FAILS, WAITED_MS } = await import('@/lib/company/support/alarms')
+    expect(TROUBLE_FAILS).toBe(3)
+    expect(WAITED_MS).toBe(24 * 3600_000)
+    // Read-only: the inbox opens read-only and fetches with BODY.PEEK-style source reads; nothing sends mail.
+    const imap = read('lib/company/support/imap.ts')
+    expect(imap).toMatch(/mailboxOpen\('INBOX', \{ readOnly: true \}\)/)
+    expect(imap).not.toMatch(/messageDelete|messageMove|messageFlagsAdd|messageFlagsSet|messageFlagsRemove|\.append\(/)
+    for (const f of ['lib/company/support/actions.ts', 'app/api/support/route.ts', 'lib/company/support/poll.ts']) expect(read(f), f).not.toMatch(/nodemailer|smtp|sendMail/i)
+    // Support's card in Add a role says what the night does: full nights only, never "every night".
+    const { ROLES } = await import('@/lib/engine/execs/roles')
+    expect(ROLES.find(r => r.key === 'support')?.when).toBe('After you connect an inbox or paste an email; on nights the shift runs in full, and every 15 minutes while an inbox is connected and MarkOS runs.')
+    // A draft you edit is yours: code cleans the drafts Support writes.
+    expect(read('lib/company/support/triage.ts')).toMatch(/cleanReply\(/)
+    // The team's GitHub and Stripe facts are numbers: the titles stay on the founder's panel.
+    expect(read('lib/company/connectors/snapshots.ts')).toMatch(/githubLine\(await latestSnapshot/)
+    expect(read('lib/company/connectors/snapshots.ts')).not.toMatch(/githubLine[^\n]*titles/)
+  })
+
   it('the app’s own 6a words agree with the copy', async () => {
     const { HIREABLE, TEMPLATES } = await import('@/lib/company/templates')
     expect(HIREABLE.map(t => t.name)).toEqual(['Designer', 'Community Manager', 'Recruiter', 'Legal & Compliance', 'Security'])
@@ -343,7 +403,7 @@ describe('the public copy', () => {
 
   it('the app’s own words agree: the switch, the reader under it, who pays, the billed hint and the fallback', async () => {
     const { KEEP_LOCAL_LINE, KEEP_LOCAL_READER, KEEP_LOCAL_BACKUPS, fallbackLine } = await import('@/lib/ui/settings')
-    expect(KEEP_LOCAL_LINE).toMatch(/Still going out: emails and posts you choose to send, this computer’s own visits to your site, databases you connected, and dictation in Chrome/)
+    expect(KEEP_LOCAL_LINE).toMatch(/Still going out: emails and posts you choose to send, this computer’s own visits to your site, databases you connected, MarkOS’s own reads of the inbox, GitHub and Stripe you connected, and dictation in Chrome/)
     expect(KEEP_LOCAL_LINE).not.toMatch(/Emails you choose to send still go out/)
     expect(KEEP_LOCAL_BACKUPS).toMatch(/unless MARKOS_BACKUP_DIR/)
     expect(fallbackLine('qwen2.5:7b')).toBe('Carry on with qwen2.5:7b on this computer until 07:00. Work that needs the web or your files waits for your plan.')
@@ -408,5 +468,17 @@ describe('the Apple-silicon run (after 4a: the run is dispatched after a release
     const wf = read('.github/workflows/mac-arm.yml')
     expect(wf).toMatch(/runs-on: macos-14\b/)
     expect(wf).not.toMatch(/retry|rerun/i)
+  })
+})
+
+describe('README privacy list names every 6b door (review 6b)', () => {
+  it('the mail server, GitHub and Stripe, customer emails to Support’s AI, notes to the chosen AI, alarm lines; outside keys out of backups', () => {
+    const text = readSource('README.md')
+    const privacy = text.slice(text.indexOf('## Privacy: what leaves your computer'), text.indexOf('## The executive team'))
+    for (const bullet of ['**Your mail server, once you connect Support\'s inbox**', '**GitHub and Stripe, once you connect them**', '**Customer emails go to Support\'s AI.**', '**Your notes folder goes to the AI you chose**', '**Support\'s alarm lines in the morning email**']) {
+      expect(privacy, bullet).toContain(bullet)
+    }
+    const data = text.slice(text.indexOf('## Your data'), text.indexOf('## Privacy: what leaves your computer'))
+    expect(data.replace(/\s+/g, ' ')).toContain('they stay out of the backups, so connect them again after a restore')
   })
 })

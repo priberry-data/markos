@@ -344,7 +344,7 @@ async function dump(file) {
   const sql = sqlClient()
   try {
     const tables = await sql`select tablename from pg_tables where schemaname = 'public'
-      and tablename not in ('llm_calls', 'social_tokens', 'run_events') order by tablename`
+      and tablename not in ('llm_calls', 'social_tokens', 'run_events', 'support_bodies') order by tablename`
     const parts = ['-- MarkOS data backup (native)\n']
     for (const { tablename } of tables) {
       const cols = (await sql`select column_name from information_schema.columns where table_schema = 'public'
@@ -390,7 +390,7 @@ async function restore(file) {
     // from before 5b (no such column) reads null rather than failing (A28).
     let seatControls = '[]'
     try {
-      const live = await conn`select coalesce(jsonb_agg(jsonb_build_object('key', key, 'status', status, 'tripped_at', tripped_at, 'tripped_reason', tripped_reason, 'night_calls', to_jsonb(s) -> 'night_calls')) filter (where status in ('off', 'retired') or tripped_at is not null or to_jsonb(s) ->> 'night_calls' is not null), '[]'::jsonb)::text as p from public.seats s`
+      const live = await conn`select coalesce(jsonb_agg(jsonb_build_object('key', key, 'status', status, 'tripped_at', tripped_at, 'tripped_reason', tripped_reason, 'night_calls', to_jsonb(s) -> 'night_calls', 'waiting_for', to_jsonb(s) -> 'waiting_for')) filter (where status in ('off', 'retired') or tripped_at is not null or to_jsonb(s) ->> 'night_calls' is not null), '[]'::jsonb)::text as p from public.seats s`
       seatControls = live[0]?.p ?? '[]'
     } catch (err) {
       die(`Couldn't read which team members are off, so nothing was restored: ${err.message}`)

@@ -63,14 +63,15 @@ export function stringsIn(v: unknown, out: string[] = [], depth = 0): string[] {
 /**
  * Text marked as a customer's from the last LOOKBACK_DAYS days, newest first in each source:
  * marked tasks, issues, asks, gaps and decisions; the pasted conversations themselves and what
- * was made of them; the Customer team's reports; and drafted customer emails. Never the event log
+ * was made of them; the Customer team's reports; drafted customer emails; and Support's
+ * messages, their text and their reply drafts (6b-1); GitHub issue titles (6b-3). Never the event log
  * (run_events), which holds the placeholder only, nor the old team room's rows (3b-4: nothing
  * writes them any more).
  */
 export async function markedTexts(): Promise<string[]> {
   const since = new Date(nowMs() - LOOKBACK_DAYS * DAY).toISOString()
   const supabase = db()
-  const [tasks, issues, gaps, asks, notes, reports, customers, decisions] = await Promise.all([
+  const [tasks, issues, gaps, asks, notes, reports, customers, decisions, support, connectors] = await Promise.all([
     supabase.from('tasks').select('task, why, result_summary, error_message').eq('tainted', true).gte('created_at', since)
       .order('created_at', { ascending: false }).limit(MARKED_ROWS),
     supabase.from('issues').select('title, evidence').eq('tainted', true).gte('updated_at', since)
@@ -88,8 +89,14 @@ export async function markedTexts(): Promise<string[]> {
     // A marked decision's words: filled into the Ask bar, cleared and typed back, still marked.
     supabase.from('decisions').select('question, options').eq('tainted', true).gte('created_at', since)
       .order('created_at', { ascending: false }).limit(MARKED_ROWS),
+    // Support (6b-1): every customer message's subject and its reply draft, and the message text.
+    supabase.from('support_messages').select('subject, draft_body, support_bodies(text)').gte('created_at', since)
+      .order('created_at', { ascending: false }).limit(MARKED_ROWS),
+    // GitHub's issue titles (6b-3): shown only on your panel, never in a prompt; marked all the same.
+    supabase.from('connector_snapshots').select('titles').eq('source', 'github').gte('taken_at', since)
+      .order('taken_at', { ascending: false }).limit(MARKED_ROWS),
   ])
-  for (const r of [tasks, issues, gaps, asks, notes, reports, customers, decisions]) {
+  for (const r of [tasks, issues, gaps, asks, notes, reports, customers, decisions, support, connectors]) {
     if (r.error) throw new Error(`Could not read marked text: ${r.error.message}`)
   }
   return [
@@ -101,6 +108,8 @@ export async function markedTexts(): Promise<string[]> {
     ...(reports.data ?? []).flatMap(r => stringsIn(r.report)),
     ...(customers.data ?? []).flatMap(c => [c.draft_subject, c.draft_body]),
     ...(decisions.data ?? []).flatMap(d => [d.question, ...stringsIn(d.options)]),
+    ...(support.data ?? []).flatMap(m => [m.subject, m.draft_body, ...stringsIn(m.support_bodies)]),
+    ...(connectors.data ?? []).flatMap(c => stringsIn(c.titles)),
   ].filter((t): t is string => typeof t === 'string' && t.length > 0)
 }
 

@@ -12,7 +12,7 @@ export const dynamic = 'force-dynamic'
 // (design §9), so this page sends you to Settings > Your product.
 export default async function ProductsPage() {
   const { data } = await db().from('products')
-    .select('id, name, url, repo_paths, night_enabled, intake_status, intake').eq('status', 'active').order('created_at')
+    .select('id, name, url, repo_paths, notes_paths, night_enabled, intake_status, intake').eq('status', 'active').order('created_at')
   const products = (data ?? []) as ProductCardItem[]
   if (products.length === 1) redirect(hrefFor('settingsProduct'))
   return (

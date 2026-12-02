@@ -9,6 +9,7 @@ import { minutesPerDayLine } from '@/lib/ui/attention'
 import type { ControlsView } from '@/lib/company/controls'
 import { Appearance } from './appearance'
 import { Connections } from './connections'
+import { OutsideConnections } from './outside-connections'
 import { HouseRules } from './house-rules'
 import { KeepLocal } from './keep-local'
 import { FullTest } from './full-test'
@@ -110,6 +111,7 @@ export function SettingsScreen({ view, tz }: { view: SettingsView; tz: string })
 
       <Section id="connections" lead="Where MarkOS may post, send and read. Nothing is posted or sent to anyone else without your click.">
         <Connections c={view.connections} />
+        {view.connections.outside && <OutsideConnections rows={view.connections.outside} productId={view.products.active?.id ?? null} productName={view.products.active?.name ?? null} />}
         <MorningEmail m={view.morningEmail} />
       </Section>
 

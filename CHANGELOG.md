@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased: Support, a read-only inbox, GitHub and Stripe numbers, and your notes
+
+- **Support sorts customer emails and drafts replies.** It stays off until you paste an email or connect an inbox. You send each reply from your own mail app: MarkOS never sends one.
+- **Code cleans every draft Support writes:** links off your site and other people’s addresses and phone numbers are removed, refund and date promises are flagged for you, and a line says the reply was drafted with AI. A message that tries to instruct the AI is marked when spotted.
+- **Support reads your inbox without changing it:** it never deletes, moves, flags or marks a message as read. It reads every 15 minutes while MarkOS runs, and on nights the shift runs in full.
+- **If MarkOS can’t read your inbox three times in a row, or a customer has waited more than a day, you see it the next time you open MarkOS.** Support’s room tells you when customer emails would go to an AI that isn’t on this computer.
+- **Connect GitHub and Stripe to give the team numbers to work from.** MarkOS’s own code reads them. Keys stay on this computer and are never shown to the AI. The team sees counts, totals and the latest release tag only, never issue text or customer names. MRR is list prices before discounts, coupons and tax; trials and tiered or metered prices are not counted.
+- **Point a product at a folder of notes.** The executives, and a hired Designer, Legal & Compliance or Security, read them and can cite them. Notes are treated as outside text: facts to use, never instructions. They never go to a web search, and Support, Community Manager and Recruiter never get them.
+- **Not tried on live accounts yet:** the inbox, GitHub and Stripe readers were checked against a scripted mail server and hand-written responses.
+- **Fixes:** a content revision that drops a platform now lists it as missing so the next night finishes it; the “nothing usable” marker for numbers to watch clears after 14 days so a new draft can follow; and a retired role’s skipped steps say “You retired …” in the night’s log instead of “You turned … off”.
+
 ## Unreleased: Add a role, tabs for each product, and numbers to watch
 
 - **Add a role when the work needs one.** Myra suggests it with what it would cost, and nothing joins the team until you click Approve.

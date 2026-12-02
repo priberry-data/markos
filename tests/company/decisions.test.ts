@@ -178,19 +178,23 @@ describe('Approve', () => {
 })
 
 describe('a second night the same day', () => {
+  // "A day" is this computer's day (decisions.ts counts from local midnight), so the times are local:
+  // written in UTC, 14:00Z is already tomorrow at UTC+14 and the test failed there (ci-local.sh).
+  const at = (day: number, hour: number) => new Date(2098, 3, day, hour).getTime()
+  const iso = (day: number, hour: number) => new Date(at(day, hour)).toISOString()
   it('with the day’s 3 already recorded, keeps them open rather than withdrawing them for nothing', async () => {
-    setClockForTests(Date.parse('2098-04-20T09:00:00Z'))
+    setClockForTests(at(20, 9))
     const top = [1, 2, 3].map(i => ({ question: `TEST: same day ${i}?`, recommendation: `R${i}`, exec: 'cmo' }))
-    const first = await newNight('2098-04-20T02:00:00Z')
+    const first = await newNight(iso(20, 2))
     expect(await recordBriefDecisions(first, brief(top), { tainted: false })).toBe(3)
-    setClockForTests(Date.parse('2098-04-20T15:00:00Z'))
-    const runNow = await newNight('2098-04-20T14:00:00Z')
+    setClockForTests(at(20, 15))
+    const runNow = await newNight(iso(20, 14))
     expect(await recordBriefDecisions(runNow, brief([{ question: 'TEST: run now?', recommendation: 'R', exec: 'cfo' }]), { tainted: false })).toBe(0)
     expect((await rows(first)).map(r => r.state)).toEqual(['open', 'open', 'open'])
     expect(await rows(runNow)).toEqual([])
     // The next day there is room again: the old ones are withdrawn, the new one recorded.
-    setClockForTests(Date.parse('2098-04-21T09:00:00Z'))
-    const next = await newNight('2098-04-21T02:00:00Z')
+    setClockForTests(at(21, 9))
+    const next = await newNight(iso(21, 2))
     expect(await recordBriefDecisions(next, brief([{ question: 'TEST: next day?', recommendation: 'R', exec: 'cfo' }]), { tainted: false })).toBe(1)
     expect((await rows(first)).map(r => r.state)).toEqual(['withdrawn', 'withdrawn', 'withdrawn'])
   })

@@ -30,7 +30,9 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci --no-audit --no-fund
+      - name: npm ci (three tries; a registry hiccup is not a failure)
+        shell: bash
+        run: for n in 1 2 3; do npm ci --no-audit --no-fund && exit 0; echo "npm ci didn't work (try $n of 3)"; sleep $((15 * n)); done; exit 1
       - name: doctor (Claude Code isn't on CI machines, so a warning is expected)
         run: node scripts/markos.mjs doctor || true
       - name: install
@@ -202,14 +204,17 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci --no-audit --no-fund
+      - name: npm ci (three tries; a registry hiccup is not a failure)
+        shell: bash
+        run: for n in 1 2 3; do npm ci --no-audit --no-fund && exit 0; echo "npm ci didn't work (try $n of 3)"; sleep $((15 * n)); done; exit 1
       - name: install Ollama and pull a small model
         timeout-minutes: 10
         run: |
-          curl -fsSL https://ollama.com/install.sh | sh
+          # Downloads from ollama.com and its model registry sometimes fail for a moment: three tries each.
+          for n in 1 2 3; do curl -fsSL --retry 3 https://ollama.com/install.sh -o "$RUNNER_TEMP/ollama-install.sh" && sh "$RUNNER_TEMP/ollama-install.sh" && command -v ollama && break; [ "$n" = 3 ] && exit 1; sleep $((15 * n)); done
           curl -sf http://127.0.0.1:11434/api/tags >/dev/null || (nohup ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &)
           for i in $(seq 1 60); do curl -sf http://127.0.0.1:11434/api/tags >/dev/null && break; sleep 1; done
-          ollama pull "$MARKOS_LIVE_OLLAMA"
+          for n in 1 2 3; do ollama pull "$MARKOS_LIVE_OLLAMA" && break; [ "$n" = 3 ] && exit 1; sleep $((15 * n)); done
       - name: MarkOS works with it
         timeout-minutes: 15
         run: npx vitest run tests/llm/live-local.test.ts --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/live-local.json"
@@ -223,6 +228,8 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci --no-audit --no-fund
+      - name: npm ci (three tries; a registry hiccup is not a failure)
+        shell: bash
+        run: for n in 1 2 3; do npm ci --no-audit --no-fund && exit 0; echo "npm ci didn't work (try $n of 3)"; sleep $((15 * n)); done; exit 1
       - run: npx eslint
       - run: npx tsc --noEmit

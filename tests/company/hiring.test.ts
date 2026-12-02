@@ -137,6 +137,15 @@ describe('proposals: made by code, from your words only', () => {
     expect(await hireCards()).toHaveLength(0)
   })
 
+  it('review 6b round 3: 3 legal_filing gaps from runs that read your notes make no proposal', async () => {
+    const ids = await createTasks([0, 1, 2].map(i => ({ exec: 'cpo' as const, productId, task: `TEST hiring: notes-informed ${i}`, origin: 'cpo' })))
+    const { error } = await db().from('tasks').update({ used_notes: true }).in('id', ids)
+    expect(error).toBeNull()
+    for (const taskId of ids) gapIds.push(await recordGap({ directiveId: null, taskId, capability: 'legal_filing', why: 'TEST: hiring gap', tainted: false }))
+    expect(await maybePropose()).toEqual([])
+    expect(await hireCards()).toHaveLength(0)
+  })
+
   it('your answer to Myra’s question: only your words can name a role, never her question', async () => {
     const { data: parent, error } = await db().from('directives').insert({
       text: 'TEST: tidy up the launch page', status: 'needs_clarity', origin: 'founder', clarify: 'Do we need a designer for this, or should Marketing handle it?',

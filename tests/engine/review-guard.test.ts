@@ -45,6 +45,17 @@ describe('a Checker revision keeps the pass’s platform lists', () => {
     expect(kept.missing_platforms).toEqual(['twitter'])
   })
 
+  it('pure (W1): a platform the pass wrote and the revision dropped joins the missing list, once', () => {
+    const previous: ContentOutput = { calendars: [contentFor('linkedin'), contentFor('twitter')], failed_platforms: [], missing_platforms: ['blog'] }
+    const revised: ContentOutput = { calendars: [contentFor('linkedin')], failed_platforms: [], missing_platforms: [] }
+    const kept = keepPassLists(revised, previous)
+    expect(kept.calendars.map(c => c.platform)).toEqual(['linkedin'])
+    expect(kept.missing_platforms).toEqual(['blog', 'twitter'])
+    // Dropping a platform that is already missing doesn't list it twice.
+    const again = keepPassLists({ calendars: [], failed_platforms: [], missing_platforms: [] }, { calendars: [contentFor('twitter')], failed_platforms: [], missing_platforms: ['twitter'] })
+    expect(again.missing_platforms).toEqual(['twitter'])
+  })
+
   it('through reviewAndRevise: a revision that says nothing is missing still leaves twitter missing', async () => {
     await persistContent(brain, { calendars: [contentFor('linkedin')], failed_platforms: ['twitter: the AI failed'], missing_platforms: ['twitter'] }, runId)
     expect(await missingPlatforms(productId)).toEqual(['twitter'])

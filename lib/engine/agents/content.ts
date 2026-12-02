@@ -113,11 +113,18 @@ export interface ContentOutput {
  */
 export function keepPassLists(revised: ContentOutput, previous: ContentOutput): ContentOutput {
   const written = new Set(previous.calendars.map(c => c.platform))
+  const calendars = revised.calendars.filter(c => written.has(c.platform))
+  // A platform the pass wrote and the revision dropped is due again (6a verifier, W1): it joins the
+  // missing list, so the next night writes it instead of losing it.
+  const kept = new Set(calendars.map(c => c.platform))
+  const dropped = [...written].filter(pl => !kept.has(pl))
+  const missing = [...(previous.missing_platforms ?? [])]
+  for (const pl of dropped) if (!missing.includes(pl)) missing.push(pl)
   return {
     ...revised,
-    calendars: revised.calendars.filter(c => written.has(c.platform)),
+    calendars,
     failed_platforms: [...previous.failed_platforms],
-    missing_platforms: [...(previous.missing_platforms ?? [])],
+    missing_platforms: missing,
   }
 }
 

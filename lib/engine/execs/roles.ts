@@ -142,6 +142,16 @@ export const ROLES: Role[] = [
   },
 
   {
+    key: 'support', name: 'Support', title: 'Support', reportsTo: 'Customer team', group: 'teams',
+    purpose: 'Reads customer emails, sorts them and drafts replies for you to send from your own mail app.',
+    duties: ['Sort each customer email you paste or it reads from the inbox you connected: what it is about, how urgent, whether it asks about personal data', 'Draft a short reply; code removes outside links, other people’s addresses and phone numbers, and adds a line saying AI drafted it', 'Mark a message that tries to instruct the AI, when code or the model spots it'],
+    when: 'After you connect an inbox or paste an email; on nights the shift runs in full, and every 15 minutes while an inbox is connected and MarkOS runs.',
+    decidesAlone: ['Sorting'],
+    needsYou: ['Every reply: you send it from your own mail app', 'Refunds, account changes and anything about personal data'],
+    produces: ['Sorted messages', 'Reply drafts'],
+  },
+
+  {
     key: 'platform', name: 'Platform', title: 'Platform team', reportsTo: 'CTO', group: 'teams',
     purpose: 'Keeps MarkOS itself working well — the system the whole team runs on.',
     duties: ['Watch MarkOS’s own records every night: failed tasks, AI errors, slow or wasted calls, stuck work, guardrails that keep tripping', 'Read MarkOS’s code (read-only) to find the cause', 'Propose precise fixes and improvements, ranked by impact'],
@@ -191,5 +201,6 @@ export const CAPABILITIES: Record<string, { tools: string[]; actions: string[] }
   data: { tools: ['Read-only SQL on each connected product database', 'Schema discovery'], actions: ['Compute and save real metrics', 'Answer numbers questions', 'Flag data-quality problems', 'Take on tasks', 'Ask teammates'] },
   platform: { tools: ['MarkOS’s own records (calls, tasks, nights)', 'Read-only repo access to MarkOS'], actions: ['Find failures and waste in MarkOS', 'Propose fixes', 'Take on tasks', 'Ask teammates'] },
   qa: { tools: ['Live page checks (code)', 'Read-only repo access', 'Live web'], actions: ['File and close issues', 'Hand critical bugs to the CTO', 'Take on tasks', 'Ask teammates'] },
+  support: { tools: ['Customer emails you paste or the inbox you connected (read-only)', 'The product’s public facts'], actions: ['Sort messages', 'Draft replies for you to send from your own mail app'] },
   cx: { tools: ['Your customer list', 'Conversations you paste'], actions: ['Draft emails for your approval', 'File bugs, route requests to CPO/CMO', 'Take on tasks', 'Ask teammates'] },
 }

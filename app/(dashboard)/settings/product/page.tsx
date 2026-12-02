@@ -10,7 +10,7 @@ import { settingsHref } from '@/lib/ui/settings'
 
 export const dynamic = 'force-dynamic'
 
-const COLS = 'id, name, url, repo_paths, night_enabled, intake_status, intake'
+const COLS = 'id, name, url, repo_paths, notes_paths, night_enabled, intake_status, intake'
 
 // Settings > Your product, while there is one product. With two or more, Products lists them
 // all, so this page sends you there (and /products sends one product here: no loop).

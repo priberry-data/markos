@@ -51,6 +51,19 @@ describe('who writes the seats table', () => {
     expect(files.filter(f => /\.(update|upsert|insert)\(\{[^}]*night_calls/.test(f.src) && f.path !== 'lib/company/seats.ts').map(f => f.path)).toEqual([])
   })
 
+  it('Support (6b-1): connectSupport and disconnectSupport sit behind your clicks, and only turn on a Support that waits', () => {
+    const callers = (fn: string) => files.filter(f => f.path !== 'lib/company/seats.ts' && f.src.includes(fn)).map(f => f.path).sort()
+    // Paste an email (the Support route's paste) and Connect / Disconnect inbox (the connections route's handlers).
+    expect(callers('connectSupport(').every(p => ['lib/company/support/actions.ts', 'lib/company/connections.ts'].includes(p))).toBe(true)
+    expect(callers('disconnectSupport(').every(p => p === 'lib/company/connections.ts')).toBe(true)
+    expect(callers('pasteMessage(').filter(p => p !== 'lib/company/support/actions.ts')).toEqual(['app/api/support/route.ts'])
+    const seats = files.find(f => f.path === 'lib/company/seats.ts')!.src
+    const i = seats.indexOf('export async function connectSupport(')
+    const body = seats.slice(i, seats.indexOf('\n}\n', i))
+    // Only from waiting: your own Turn off is never undone by a paste or a connection.
+    expect(body).toMatch(/\.eq\('waiting_for', 'connection'\)/)
+  })
+
   it('the seat breaker (4b-4): tripSeat only from lib/company/breaker.ts, clearTrip only from the settings route, and tripSeat never writes status', () => {
     const callers = (fn: string) => files.filter(f => f.path !== 'lib/company/seats.ts' && f.src.includes(fn)).map(f => f.path)
     expect(callers('tripSeat(')).toEqual(['lib/company/breaker.ts'])

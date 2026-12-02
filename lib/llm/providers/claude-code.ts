@@ -69,7 +69,10 @@ const EFFORT = { none: 'low', light: 'medium', deep: 'high' } as const
  * also skips gitignored files such as `.env.local` by default.
  */
 export const SECRET_FILE_GLOBS = ['**/.env*', '**/*.pem', '**/id_rsa*', '**/id_ed25519*', '**/id_ecdsa*', '**/id_dsa*', '**/.ssh/**'] as const
-export const MARKOS_PRIVATE_FILES = ['ai.json', 'local-token'] as const
+// Every file in MarkOS's own folder that holds a key, a password or a list of people who asked to be
+// erased: your AI keys, the local token, the JWT secret and both database passwords (native/), the
+// outside keys (GitHub, Stripe, the support mailbox) and the erased-sender list (6b).
+export const MARKOS_PRIVATE_FILES = ['ai.json', 'local-token', 'jwt-secret', 'native/superuser-password', 'native/authenticator-password', 'outside-keys.json', 'support-erased.json'] as const
 
 /**
  * A folder as Claude Code's permission rules write it. On Windows it matches paths in POSIX
@@ -118,7 +121,7 @@ export function buildArgs(req: ProviderRequest): string[] {
     const deny = [
       ...readPaths.flatMap(dir => SECRET_FILE_GLOBS.map(g => `Read(/${ruleDir(dir)}/${g})`)),
       ...SECRET_FILE_GLOBS.map(g => `Read(//${g})`),
-      // MarkOS's own keys (Settings → Your AI) and local token.
+      // MarkOS's own keys, passwords and erased-sender list (MARKOS_PRIVATE_FILES).
       ...MARKOS_PRIVATE_FILES.map(f => `Read(/${ruleDir(join(/*turbopackIgnore: true*/ supportDir(), f))})`),
     ]
     args.push('--disallowedTools', deny.join(','))

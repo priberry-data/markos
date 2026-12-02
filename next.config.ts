@@ -6,6 +6,9 @@ const nextConfig: NextConfig = {
   turbopack: {
     root: __dirname,
   },
+  // The Support inbox's IMAP client (Slice 6b-2) loads with Node's own require, not the bundler:
+  // its logger dependency uses worker threads that bundling breaks.
+  serverExternalPackages: ['imapflow'],
   images: {
     remotePatterns: [
       { protocol: 'https', hostname: '**' },

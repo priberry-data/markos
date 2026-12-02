@@ -19,7 +19,7 @@ export interface NightInfo {
   paused_reason?: string | null
   error_message?: string | null
 }
-export interface NightTask { id: string; exec: string; directive_id: string | null; task: string; tainted: boolean | null; started_at: string | null }
+export interface NightTask { id: string; exec: string; directive_id: string | null; task: string; tainted: boolean | null; taint_kind?: string | null; origin?: string | null; started_at: string | null }
 export interface NightReport { exec: string; created_at: string }
 export interface NightRun { run_type: string; started_at: string }
 
@@ -75,7 +75,10 @@ export function nightRows(night: NightInfo, calls: CallRow[], tasks: NightTask[]
     prevEnd = end
     const inWin = (iso: string | null) => { if (!iso) return false; const t = Date.parse(iso); return t >= start && t <= end }
     const task = tasks.find(t => inWin(t.started_at) && (!e.seat || t.exec === e.seat)) ?? tasks.find(t => echoes(e.step, t))
-    const fromCustomer = tasks.some(t => t.tainted && (echoes(e.step, t) || (t === task)))
+    // Work marked only because a run that read your notes made it shows its words to you (review 6b
+    // round 2), never the Customer team's work, whatever its kind says (review 6b round 3: rows
+    // written before 'customer' won over 'notes').
+    const fromCustomer = tasks.some(t => t.tainted && (t.taint_kind !== 'notes' || t.origin === 'cx') && (echoes(e.step, t) || (t === task)))
     const seat = e.seat ?? null
     // From events: this step's window and, when both name one, its seat (steps can overlap).
     const win: Array<CallRow & { runMs?: number }> = exact

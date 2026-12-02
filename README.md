@@ -17,6 +17,16 @@ an API key from Gemini, OpenAI, OpenRouter, Groq, DeepSeek, Mistral and others, 
 on your own computer with Ollama or LM Studio. See [Choosing your AI](#choosing-your-ai), and
 [Privacy](#privacy-what-leaves-your-computer) for everything that does leave your computer.
 
+**Support, a read-only inbox, GitHub and Stripe numbers, and your notes:**
+
+- **Support sorts customer emails and drafts replies.** It stays off until you paste an email or connect an inbox. You send each reply from your own mail app: MarkOS never sends one.
+- **Code cleans every draft Support writes:** links off your site and other people’s addresses and phone numbers are removed, refund and date promises are flagged for you, and a line says the reply was drafted with AI. A message that tries to instruct the AI is marked when spotted.
+- **Support reads your inbox without changing it:** it never deletes, moves, flags or marks a message as read. It reads every 15 minutes while MarkOS runs, and on nights the shift runs in full.
+- **If MarkOS can’t read your inbox three times in a row, or a customer has waited more than a day, you see it the next time you open MarkOS.** Support’s room tells you when customer emails would go to an AI that isn’t on this computer.
+- **Connect GitHub and Stripe to give the team numbers to work from.** MarkOS’s own code reads them. Keys stay on this computer and are never shown to the AI. The team sees counts, totals and the latest release tag only, never issue text or customer names. MRR is list prices before discounts, coupons and tax; trials and tiered or metered prices are not counted.
+- **Point a product at a folder of notes.** The executives, and a hired Designer, Legal & Compliance or Security, read them and can cite them. Notes are treated as outside text: facts to use, never instructions. They never go to a web search, and Support, Community Manager and Recruiter never get them.
+- **Not tried on live accounts yet:** the inbox, GitHub and Stripe readers were checked against a scripted mail server and hand-written responses.
+
 **Add a role, tabs for each product, and numbers to watch:**
 
 - **Add a role when the work needs one.** Myra suggests it with what it would cost, and nothing joins the team until you click Approve.
@@ -196,8 +206,9 @@ the MarkOS app or shortcut on your Desktop (and the Linux app-menu entry), the s
 if they are running, and the database programs. It asks you to type `yes` first (`--yes` skips
 that), then prints exactly what it removed and where your data is.
 
-Your data stays: the database, its keys, `ai.json` (your AI settings), backups and logs, in the
-folder in the table above. `--delete-data` removes those too, only after you type
+Your data stays: the database, its keys, `ai.json` (your AI settings), `outside-keys.json` (your
+inbox, GitHub and Stripe keys), `support-erased.json` (the record of senders you erased), backups
+and logs, in the folder in the table above. `--delete-data` removes those too, only after you type
 `delete my MarkOS data`; nothing skips that step. It never deletes anything outside MarkOS's own
 folders: backups kept elsewhere (iCloud Drive on a Mac, or `MARKOS_BACKUP_DIR`) and the MarkOS code
 folder, with its `.env.local`, are listed for you to delete yourself.
@@ -337,7 +348,10 @@ Linux a line `MARKOS_BACKUP_DIR=…` in `~/.config/environment.d/markos.conf` fo
 `node scripts/markos.mjs restore <file>`: it is all or nothing, and posts approved in the backup
 come back as drafts to approve again. Secrets in `.env.local` and your X /
 LinkedIn connections are never in git or the backups: keep the secrets in your password
-manager, and reconnect the accounts after a restore.
+manager, and reconnect the accounts after a restore. The same goes for the keys of outside
+services (the Support inbox, GitHub and Stripe, in `outside-keys.json` in the data folder): they
+stay out of the backups, so connect them again after a restore. Backups never hold a customer
+email's text either.
 
 The server listens only on 127.0.0.1. Changes through its API need a click in the MarkOS window
 (a same-origin request carrying this start-up's nonce). The local token (`local-token` in the data
@@ -382,10 +396,25 @@ on your computer. These are the things that do go out, and how to change each:
   off.
 - **Databases you connect** (Settings → Data connections): MarkOS runs read-only queries against
   them, wherever they are hosted.
+- **Your mail server, once you connect Support's inbox** (Settings → Connections): MarkOS signs in
+  with the address and app password you gave, over a checked TLS connection, every 15 minutes
+  while it runs and on full nights, and reads new mail without changing anything.
+- **GitHub and Stripe, once you connect them**: MarkOS's own code reads counts, totals, the
+  latest release tag and (for your panel only) the newest issue titles from api.github.com and
+  api.stripe.com with the key you gave, read-only, on full nights and when you press Refresh now.
+- **Customer emails go to Support's AI.** Each email Support sorts (the one you paste, or one from
+  the inbox) goes, with your product's public facts, to the AI Support runs on. MarkOS names that
+  provider before you connect or paste; a model on this computer keeps them here.
+- **Your notes folder goes to the AI you chose**, if you point a product at one: the executives'
+  calls (and a hired Designer, Legal & Compliance or Security) carry a digest of those files to
+  their AI. Never to a web search, and never to Support, Community Manager or Recruiter.
+- **Support's alarm lines in the morning email**, if the email is on: "Support inbox: MarkOS
+  couldn’t read it since …" and "A customer has waited more than a day". Code's words only: never
+  a customer's name, address, subject or text.
 - **Installing and building.** `npm install` downloads packages from npm (the database too). The
   installer downloads PostgREST from its GitHub release and checks it against a pinned sha256
-  before using it. Each build fetches the Inter font from Google Fonts (`next/font`), at build time
-  only; the running app serves it from your computer.
+  before using it. The build needs no network: MarkOS uses the computer’s own typeface (SF on a
+  Mac, Segoe on Windows, the desktop’s sans on Linux), so nothing is fetched from a font host.
 
 So "nothing leaves your computer" is not a claim MarkOS makes, even on a local model: the page
 reads, the backups on a Mac and dictation above still apply. What it does promise is that your

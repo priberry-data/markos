@@ -4,9 +4,10 @@ import { ExecReportSchema, ExecReportSmallSchema, type ExecKey, type ExecReport 
 import { answersSimply, fromSmallReport } from '@/lib/company/ai-test'
 import { applyModelSettings, citationOk, lastReport, recentWork, workContext } from './context'
 import { execFacts } from './exec-facts'
+import { notesDigestFor } from './notes-digest'
 import { repoDigestBlock } from './repo-digest'
 import { EXECS, systemFor } from './roster'
-import { queueHandoffs, queueOwnMoves } from './tasks'
+import { NOTES_TAINT, queueHandoffs, queueOwnMoves } from './tasks'
 import { recordNote } from '@/lib/company/events'
 import { analyse, renderAnalytics } from './analytics'
 import { readPathsSafe } from '@/lib/company/read-paths'
@@ -37,10 +38,14 @@ export async function writeReport(args: {
   const readPaths = EXECS[exec].repo ? (exec === 'platform' ? [process.cwd()] : ctx.readPaths) : []
   // Claude Code opens the files itself; any other AI gets a digest MarkOS reads.
   const readFiles = canReadFiles(exec) && (await readPathsSafe(readPaths)) === 'paths'
-  const [facts, work, analytics, digest] = await Promise.all([
+  const [facts, work, analytics, digest, notesRead] = await Promise.all([
     execFacts(exec, productId, since, readPaths), recentWork(exec, productId, since), analyse(productId),
     readFiles ? '' : repoDigestBlock(readPaths),
+    // Your notes folder (6b-4): never with a call that opens files (a role with no folder to read
+    // opens none, so it gets them).
+    readFiles && readPaths.length ? null : notesDigestFor(exec, productId),
   ])
+  const notes = notesRead?.text ?? ''
 
   const call: CallContext = { agent: exec, productId, signal: args.signal, runId: args.runId ?? null, budgetUsd: args.budgetUsd }
   // Small-model mode (Slice 4a-3, D25): headline, summary and findings; code fills the rest.
@@ -66,17 +71,21 @@ Run your skill's daily routine. Analyse first (insights, each with its evidence)
 Moves you can do yourself right now (research, drafts, analysis, plans) are mode "doing_it" with the exact task — the team will do them tonight. Anything public, costly or hard to undo is "needs_your_ok". Don't wait to be asked.
 If nothing happened, say that in one line rather than padding.`
   const data = small
-    ? fromSmallReport((await generateObject(call, { system: systemFor(exec), prompt: `${reportPrompt}\n\nAnswer with headline, summary and up to 5 findings only.`, schema: ExecReportSmallSchema, purpose: 'report', readPaths: readFiles ? readPaths : [] })).data)
-    : (await generateObject(call, { system: systemFor(exec), prompt: reportPrompt, schema: ExecReportSchema, purpose: 'report', readPaths: readFiles ? readPaths : [] })).data
+    ? fromSmallReport((await generateObject(call, { system: systemFor(exec), prompt: `${reportPrompt}\n\nAnswer with headline, summary and up to 5 findings only.`, schema: ExecReportSmallSchema, purpose: 'report', readPaths: readFiles ? readPaths : [], notes })).data)
+    : (await generateObject(call, { system: systemFor(exec), prompt: reportPrompt, schema: ExecReportSchema, purpose: 'report', readPaths: readFiles ? readPaths : [], notes })).data
 
-  const report = sanitizeReport(data, ctx.known, readPaths)
+  const report = sanitizeReport(data, ctx.known, readPaths, notesRead?.files ?? [])
   const { data: row, error } = await db().from('exec_reports')
-    .insert({ night_id: nightId, exec, product_id: productId, report })
+    // used_notes: a report that read your notes carries a light label (review 6b round 2); its
+    // words show, and only the work it makes (hand-offs, moves) is marked 'notes'.
+    .insert({ night_id: nightId, exec, product_id: productId, report, used_notes: !!notes })
     .select('id').single()
   if (error) throw new Error(`Could not save the ${EXECS[exec].title} report: ${error.message}`)
   await recordNote({ seat: exec, about: 'report', nightId, text: report.headline })
-  await queueHandoffs(report.handoffs, { from: exec, productId, nightId })
-  await queueOwnMoves(exec, report.moves, { productId, nightId })
+  // Its hand-offs and its own moves are marked work when it read your notes.
+  const marked = notes ? NOTES_TAINT : null
+  await queueHandoffs(report.handoffs, { from: exec, productId, nightId, marked })
+  await queueOwnMoves(exec, report.moves, { productId, nightId, marked })
   if (productId && report.issues.length) {
     const { error: issueError } = await db().from('issues').upsert(report.issues.map(i => ({
       product_id: productId, title: i.title, severity: i.severity, evidence: i.evidence, area: i.area,
@@ -91,11 +100,12 @@ If nothing happened, say that in one line rather than padding.`
 }
 
 /** Numbers need a basis; citations must be real. Enforced here, not trusted to the model. */
-export function sanitizeReport(report: ExecReport, known: Parameters<typeof citationOk>[1], readPaths: string[]): ExecReport {
+export function sanitizeReport(report: ExecReport, known: Parameters<typeof citationOk>[1], readPaths: string[], notes: Parameters<typeof citationOk>[3] = []): ExecReport {
   return {
     ...report,
     metrics: report.metrics.map(m => (m.value !== null && !m.basis ? { ...m, value: null } : m)),
-    risks: report.risks.map(r => (r.source && !citationOk(r.source, known, readPaths) ? { ...r, source: null } : r)),
+    // A risk may cite a note by its id (review 6b): kept only when it names a file of this digest.
+    risks: report.risks.map(r => (r.source && !citationOk(r.source, known, readPaths, notes) ? { ...r, source: null } : r)),
     decisions_needed: report.decisions_needed.slice(0, 5),
     handoffs: report.handoffs.slice(0, 3),
     insights: report.insights.slice(0, 4),

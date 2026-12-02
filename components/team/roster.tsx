@@ -91,6 +91,7 @@ function Tile({ t }: { t: SeatTile }) {
           <span className="block font-medium text-mk-text">{t.name}</span>
           <span className="block text-sm text-mk-muted">{t.role}</span>
           {t.trial && <span data-trial className="block text-sm text-mk-body">{t.trial}</span>}
+          {t.waiting && <span data-waiting className="block text-sm text-mk-body">{t.waiting}</span>}
         </span>
         <span className="flex flex-col items-end gap-1 lg:items-start">
           <SeatWord word={t.word} detail={t.detail} />

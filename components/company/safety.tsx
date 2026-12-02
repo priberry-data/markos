@@ -7,6 +7,8 @@ import { toast } from 'sonner'
 import { Moon, Pause, Play, X } from 'lucide-react'
 import type { ControlsView } from '@/lib/company/controls'
 import type { NightHealth } from '@/lib/company/night-health'
+import type { SupportAlarm } from '@/lib/company/support/alarms'
+import Link from 'next/link'
 
 const shortDate = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
 
@@ -127,7 +129,7 @@ function subscribe(onChange: () => void) {
 }
 
 /** Above every page: Paused or Away, and last night's shift when it needs you. */
-export function SafetyBanners({ initial, night }: { initial: ControlsView; night: NightHealth | null }) {
+export function SafetyBanners({ initial, night, support = [] }: { initial: ControlsView; night: NightHealth | null; support?: SupportAlarm[] }) {
   const { state, busy, act } = useControls(initial)
   // Hidden on the server and until hydrated, so a banner the founder dismissed doesn't flash back.
   const hidden = useSyncExternalStore(subscribe, () => (night ? dismissed(night.key) : true), () => true)
@@ -154,6 +156,12 @@ export function SafetyBanners({ initial, night }: { initial: ControlsView; night
           <button className={link} disabled={busy} onClick={() => act('/api/controls/release')}>Release</button>
         </div>
       )}
+      {/* Support's alarms (6b-2, D78): code's words only, never a customer's. */}
+      {support.map(a => (
+        <div key={a.key} role="status" data-support-alarm className={`${row} border-mk-warn/40 bg-mk-card text-mk-text`}>
+          <span className="flex-1">{a.text} · <Link href={a.href} className={link}>{a.link}</Link></span>
+        </div>
+      ))}
       {night && !hidden && (
         <div role="alert" className={`${row} ${night.status === 'late' ? 'border-mk-line bg-mk-card' : 'border-mk-bad/40 bg-mk-bad/10'} text-mk-text`}>
           <span className="flex-1">{night.message}</span>

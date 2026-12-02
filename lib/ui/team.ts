@@ -16,7 +16,7 @@ import { statusWord } from '@/lib/company/words'
 // seatForAgent and agentsFor live in lib/company/seat-of.ts since Slice 5a-5 (the gateway reads them).
 export { agentsFor, seatForAgent } from '@/lib/company/seat-of'
 import { seatForAgent, seatOfRow } from '@/lib/company/seat-of'
-import { HIRE_KEYS, isHireKey } from '@/lib/engine/schemas'
+import { HIRE_KEYS, SUPPORT_KEY, isHireKey, ownsItsRuns } from '@/lib/engine/schemas'
 import { trialLine } from '@/lib/company/hiring'
 
 /**
@@ -27,7 +27,7 @@ import { trialLine } from '@/lib/company/hiring'
 export function callsBySeat(rows: Array<{ seat: string | null; agent: string; n?: number }>): Partial<Record<SeatKey, number>> {
   const out: Partial<Record<SeatKey, number>> = {}
   for (const r of rows) {
-    const s = isHireKey(r.seat) ? seatOfRow(r.agent, r.seat) : isSeat(r.seat) ? r.seat : seatForAgent(r.agent)
+    const s = ownsItsRuns(r.seat) ? seatOfRow(r.agent, r.seat) : isSeat(r.seat) ? r.seat : seatForAgent(r.agent)
     if (s) out[s] = (out[s] ?? 0) + (r.n ?? 1)
   }
   return out
@@ -83,6 +83,9 @@ export function todayCallsLabel(n: number): string {
 
 // ── The roster ────────────────────────────────────────────────────────────────
 
+/** Support's tile line before your first Connect or Paste click (6b-1, D72). */
+export const SUPPORT_WAITING = 'Not connected · paste an email'
+
 export interface RosterInput {
   paused: boolean
   status: Partial<Record<SeatKey, Pick<SeatStatus, 'state' | 'queued' | 'doneToday'>>>
@@ -92,7 +95,7 @@ export interface RosterInput {
   activeThisWeek: SeatKey[]
   needs: Partial<Record<SeatKey, number>>
   /** Names and status from the seats table; lib/ui/seats.ts fills in anything missing. */
-  seats?: Array<{ key: string; name: string; title: string; status: string; reports_to?: string | null; origin?: string; trial_started_at?: string | null; trial_nights?: string[] | null; trial_extended?: boolean | null; trial_kept_at?: string | null }>
+  seats?: Array<{ key: string; name: string; title: string; status: string; reports_to?: string | null; origin?: string; trial_started_at?: string | null; trial_nights?: string[] | null; trial_extended?: boolean | null; trial_kept_at?: string | null; waiting_for?: string | null }>
 }
 
 export interface SeatTile extends SeatWord {
@@ -107,6 +110,8 @@ export interface SeatTile extends SeatWord {
   running: boolean
   /** A hired seat on trial (6a-3): "Trial · 3 of 14 full nights"; null otherwise. */
   trial: string | null
+  /** Support waiting for its first click (6b-1): "Not connected · paste an email"; null otherwise. */
+  waiting?: string | null
 }
 
 export interface TeamView {
@@ -132,7 +137,9 @@ export function rosterFrom(input: RosterInput): TeamView {
   const bySeat = {} as Record<SeatKey, SeatTile>
   // Hired seats (6a-2) that aren't retired join the roster after the seed seats, in hiring order.
   const hired = (input.seats ?? []).filter(r => isHireKey(r.key) && r.status !== 'retired').map(r => r.key as SeatKey)
-  const keys: SeatKey[] = [...SEATS, ...hired]
+  // Support (6b-1) joins after them once its seed row exists (markos_ensure_seats adds it, off).
+  const support = (input.seats ?? []).some(r => r.key === SUPPORT_KEY) ? [SUPPORT_KEY as SeatKey] : []
+  const keys: SeatKey[] = [...SEATS, ...support, ...hired]
   for (const seat of keys) {
     const st = input.status[seat]
     const w = {
@@ -149,11 +156,13 @@ export function rosterFrom(input: RosterInput): TeamView {
     const callsToday = input.callsToday[seat] ?? 0
     const active = input.activeThisWeek.includes(seat) || w.needs > 0 || w.running || w.queued > 0 || w.failed > 0 || w.doneToday > 0 || callsToday > 0
     const trial = row ? trialLine(row) : null
-    bySeat[seat] = { seat, ...names, ...seatWord(w), callsToday, href: `/team/${seat}`, active, running: w.running && !input.paused, trial }
+    const waiting = row?.waiting_for === 'connection' ? SUPPORT_WAITING : null
+    bySeat[seat] = { seat, ...names, ...seatWord(w), callsToday, href: `/team/${seat}`, active, running: w.running && !input.paused, trial, waiting }
   }
   const all = keys.map(s => bySeat[s])
   // A seat on trial is always a tile, so you can watch it while you decide (6a-3).
-  const tiles = all.filter(t => t.seat === 'chief_of_staff' || t.active || t.trial !== null)
+  // Support waiting for its first click is a tile too, so you can find Connect and Paste (6b-1).
+  const tiles = all.filter(t => t.seat === 'chief_of_staff' || t.active || t.trial !== null || !!t.waiting)
   return {
     tiles,
     activeCount: all.filter(t => t.active).length,

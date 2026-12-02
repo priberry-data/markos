@@ -2,6 +2,7 @@
 // (components/settings/settings-screen.tsx) renders from this view without a database, so
 // a test can render it from a fixture.
 import fs from 'node:fs'
+import { connectionsView, type ConnectionView } from '@/lib/company/connections'
 import os from 'node:os'
 import path from 'node:path'
 import { db } from '@/lib/db'
@@ -101,6 +102,8 @@ export interface SettingsView {
     social: SocialAccount[]
     data: Array<{ name: string; envVar: string; connected: boolean }>
     email: { ready: boolean; missing: 'key' | 'from' | null }
+    /** The Support inbox, GitHub and Stripe for the active product (6b-0): "Connected" only, never a key. */
+    outside?: ConnectionView[]
   }
   /** The morning brief by email (Connections). */
   morningEmail: MorningEmailView
@@ -180,6 +183,7 @@ export async function settingsView(): Promise<SettingsView> {
       }),
       data: data.map(d => ({ name: d.name, envVar: d.envVar, connected: d.connected })),
       email: { ready: resendKey && resendFrom, missing: !resendKey ? 'key' : !resendFrom ? 'from' : null },
+      outside: connectionsView(product?.id ?? null),
     },
     morningEmail,
     spend: { runBudgetUsd: Number(profile?.run_budget_usd ?? 1), nightBudgetUsd: Number(profile?.night_budget_usd ?? 20), billedUsd: billedCapFrom(profile?.night_billed_usd) },

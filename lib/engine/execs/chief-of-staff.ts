@@ -120,7 +120,7 @@ export async function writeBrief(nightId: string, signal?: AbortSignal): Promise
     .map(c => `- ${p.name} · ${c.topic}: ${c.values.join(' VS ')}`)).join('\n')
   const since = new Date(nowMs() - 36 * 3600_000).toISOString()
   const [{ data: reports }, { data: night }, { data: tasks }, { count: markedIssues }] = await Promise.all([
-    supabase.from('exec_reports').select('id, exec, product_id, report').eq('night_id', nightId),
+    supabase.from('exec_reports').select('id, exec, product_id, report, used_notes').eq('night_id', nightId),
     supabase.from('nights').select('log, paused_reason, started_at').eq('id', nightId).single(),
     supabase.from('tasks').select('id, directive_id, exec, product_id, task, status, result_summary, error_message, tainted, taint_kind').gte('created_at', since),
     supabase.from('issues').select('id', { count: 'exact', head: true }).eq('tainted', true).gte('created_at', since),
@@ -131,11 +131,12 @@ export async function writeBrief(nightId: string, signal?: AbortSignal): Promise
   const scoreboard = [`### Portfolio\n${renderAnalytics(whole)}`, ...products.map((p, i) => `### ${p.name}\n${renderAnalytics(each[i])}`)].join('\n\n')
 
   const where = (pid: unknown) => (pid ? name.get(pid as string) ?? 'a product' : 'all products')
-  const reportIds = (reports ?? []).map(r => ids.add('report', { row: String(r.id), label: `${who(r.exec)}’s report on ${where(r.product_id)}`, seat: String(r.exec), marked: r.exec === 'cx' }))
+  // A report that read your notes carries a light label only (review 6b round 2): its words show.
+  const reportIds = (reports ?? []).map(r => ids.add('report', { row: String(r.id), label: `${who(r.exec)}’s report on ${where(r.product_id)}${r.used_notes === true ? ` (${USED_NOTES})` : ''}`, seat: String(r.exec), marked: reportMarked(r) }))
   const taskIds = (tasks ?? []).map(t => ids.add('task', {
     row: String(t.id), seat: String(t.exec), directive: (t.directive_id as string | null) ?? null, marked: t.tainted === true,
     // A marked task's words never reach a label either: the card shows this line.
-    label: t.tainted === true ? `a task for ${who(t.exec)} built from a customer’s words` : `${who(t.exec)}’s task “${clip(String(t.task))}”`,
+    label: t.tainted === true ? `a task for ${who(t.exec)} ${markedWhy(t.taint_kind)}` : `${who(t.exec)}’s task “${clip(String(t.task))}”`,
   }))
   const todoIds = (founderTodos ?? []).map(t => ids.add('todo', { row: String(t.id), label: `your to-do “${clip(String(t.task))}”`, marked: false }))
   const reportText = (reports ?? []).map((r, i) =>
@@ -193,7 +194,7 @@ EXEC REPORTS:\n${reportText || '(none were written)'}`
   let clean: CleanDecision[] = []
   if (tainted && !answersSimply('chief_of_staff')) {
     clean = await cleanDecisions({
-      reports: (reports ?? []).filter(r => r.exec !== 'cx'),
+      reports: (reports ?? []).filter(r => !reportMarked(r)),
       tasks: (tasks ?? []).filter(t => t.tainted !== true),
       todos: founderTodos ?? [], products: products.map(p => p.name), name, renderGoals,
     }, signal).catch(err => {
@@ -265,7 +266,25 @@ export function keepClean(decisions: Array<{ question: string; recommendation: s
   }).slice(0, 3)
 }
 
-/** Whether a customer's words or pasted text fed a brief: a marked task, a marked issue or a cx report. */
-export function briefFedByMarked(fed: { tasks: Array<{ tainted?: unknown }>; reports: Array<{ exec?: unknown }>; markedIssues: number }): boolean {
-  return fed.tasks.some(t => t.tainted === true) || fed.reports.some(r => r.exec === 'cx') || fed.markedIssues > 0
+/**
+ * A report is outside text when it is the Customer team's. One that read your notes folder is not
+ * (review 6b round 2, the founder's decision: notes inform but must not steer): its words show,
+ * with the light USED_NOTES label, and only the moves and hand-offs it made are marked 'notes'.
+ * Pure.
+ */
+export function reportMarked(r: { exec?: unknown; used_notes?: unknown }): boolean {
+  return r.exec === 'cx'
+}
+
+/** The light label on a report that read your notes folder. */
+export const USED_NOTES = 'used your notes'
+
+/** Why a marked task's words are left out, by its kind. Pure. */
+export function markedWhy(kind: unknown): string {
+  return kind === 'notes' ? 'informed by your notes folder' : kind === 'pasted' ? 'built from text you pasted' : 'built from a customer’s words'
+}
+
+/** Whether a customer's words, pasted text or work marked from your notes fed a brief: a marked task, a marked issue, or a cx report. */
+export function briefFedByMarked(fed: { tasks: Array<{ tainted?: unknown }>; reports: Array<{ exec?: unknown; used_notes?: unknown }>; markedIssues: number }): boolean {
+  return fed.tasks.some(t => t.tainted === true) || fed.reports.some(reportMarked) || fed.markedIssues > 0
 }

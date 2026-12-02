@@ -46,6 +46,8 @@ const DATA_FILES = [
   ['jwt-secret', "the database's signing secret"],
   ['local-token', 'the local token'],
   ['ai.json', 'your AI settings and keys'],
+  ['outside-keys.json', 'your keys for outside services (inbox, GitHub, Stripe)'],
+  ['support-erased.json', 'the record of senders you erased'],
   ['backups', 'backups'],
   ['restored', 'the restore marker'],
 ]
@@ -362,7 +364,7 @@ export async function uninstall(c) {
   if (flags.dryRun) { keepNotes(); report(c, { removed, kept, left, failed, dry: true }); return out(0) }
 
   if (flags.deleteData) {
-    c.say(`\nThis deletes your MarkOS data on this computer for good: the database, its keys, your settings${keptData.some(([p]) => p.endsWith('backups')) ? ' and the backups in its folder' : ''}.`)
+    c.say(`\nThis deletes your MarkOS data on this computer for good: the database, its keys, your settings, your keys for outside services${keptData.some(([p]) => p.endsWith('backups')) ? ' and the backups in its folder' : ''}.`)
     const typed = (await c.ask(`Type "${DELETE_PHRASE}" to continue: `)).trim()
     if (typed !== DELETE_PHRASE) { c.say('That was not the phrase. Nothing was removed.'); return out(1) }
   } else if (!flags.yes) {

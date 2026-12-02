@@ -19,6 +19,8 @@ import { seatName } from '@/lib/ui/seats'
 export const PASTED_WORK = 'Built from text you pasted, so it ran without your files, the web or private numbers. Rewrite it in your words to give the team those.'
 /** Said on a result built from a customer's words. */
 export const FROM_A_CUSTOMER = 'From a customer'
+/** Said on work that read your notes folder, or was made by work that did (review 6b round 2). */
+export const INFORMED_BY_NOTES = 'Informed by your notes folder'
 /** Results show at most this many words; the rest is one click away (the task's full result). */
 export const RESULT_WORDS = 150
 
@@ -117,7 +119,8 @@ function AskTurn({ a, products }: { a: ThreadAsk; products: Map<string, string> 
           {a.tasks.map(t => (
             <div key={t.id} className="space-y-1">
               <TaskRow t={view(t)} />
-              {t.tainted && t.taint_kind !== 'pasted' && <p className="px-1 text-xs text-mk-muted">{FROM_A_CUSTOMER}</p>}
+              {t.tainted && t.taint_kind !== 'pasted' && t.taint_kind !== 'notes' && <p className="px-1 text-xs text-mk-muted">{FROM_A_CUSTOMER}</p>}
+              {(t.taint_kind === 'notes' || (!t.tainted && t.used_notes)) && <p className="px-1 text-xs text-mk-muted">{INFORMED_BY_NOTES}</p>}
               {t.outcome && <p className="whitespace-pre-wrap px-1 text-sm text-mk-body">{t.outcome}</p>}
             </div>
           ))}

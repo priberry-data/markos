@@ -9,6 +9,10 @@ import { nowMs } from '@/lib/utils/clock'
 import { eventText } from './ask-events'
 import { callsLabel, costLabel, tagEventCalls, type CallRow } from './calls'
 import { hrefFor } from './route-map'
+import { SUPPORT_KEY } from '@/lib/engine/schemas'
+
+/** Support's switch line while it waits for its first click (6b-1). */
+export const SUPPORT_WAITING_LINE = 'Off until you connect an inbox or paste an email below. It makes no AI calls until then.'
 
 const DAY = 24 * 60 * 60 * 1000
 const PAGE = 1000
@@ -93,7 +97,7 @@ export async function seatWeek(seat: SeatKey): Promise<string> {
 }
 
 /** What the seat room's switch says and offers. Pure. */
-export function switchFor(seat: string, row: { status: string; tripped_at?: string | null } | null | undefined): { line: string; button: 'off' | 'on' | null; href?: string } {
+export function switchFor(seat: string, row: { status: string; tripped_at?: string | null; waiting_for?: string | null } | null | undefined): { line: string; button: 'off' | 'on' | null; href?: string } {
   if (seat === 'chief_of_staff') return { line: 'Myra passes every ask on, so she can’t be turned off. Use Pause to stop everything.', button: null }
   if (!row || row.status === 'retired') return { line: 'This seat is retired.', button: null }
   if (row.tripped_at) return { line: 'The seat breaker turned it off after 3 failed nights. Turn it back on in Settings runs the Test first.', button: null, href: hrefFor('settings') }
@@ -102,6 +106,8 @@ export function switchFor(seat: string, row: { status: string; tripped_at?: stri
     if (row.status === 'off') return { line: CHECKER_OFF_LINE, button: 'on' }
     return { line: 'Turn off stops the check it is reading now. New drafts then show “Not checked yet” and stay out of Approve all until you turn it back on.', button: 'off' }
   }
+  // Support waiting for its first click (6b-1, D72): only Connect inbox or Paste an email turns it on.
+  if (seat === SUPPORT_KEY && row.status === 'off' && row.waiting_for) return { line: SUPPORT_WAITING_LINE, button: null }
   if (row.status === 'off') return { line: 'Off: it makes no AI calls, and its work goes to Myra as a draft card, until you turn it back on.', button: 'on' }
   return { line: 'Turn off stops what it is doing now and cancels its open work. It makes no AI calls until you turn it back on.', button: 'off' }
 }

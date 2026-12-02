@@ -65,9 +65,13 @@ describe('an ask\'s What happened', () => {
     const id = await submitAsk({ text: 'TEST: events write a post', origin: 'founder' })
     asks.push(id)
     await idle(`directive:${id}`)
+    // Every task done, and its 'done' status event written too: the event is recorded just after the
+    // task row changes, so reading the thread on the status alone can miss "Marketing: Done".
     await waitFor(async () => {
-      const { data } = await db().from('tasks').select('status').eq('directive_id', id)
-      return (data ?? []).length > 0 && (data ?? []).every(t => t.status === 'done')
+      const { data } = await db().from('tasks').select('id, status').eq('directive_id', id)
+      if (!(data ?? []).length || !(data ?? []).every(t => t.status === 'done')) return false
+      const { data: done } = await db().from('run_events').select('task_id').eq('kind', 'status').eq('data->>to', 'done').in('task_id', data!.map(t => t.id))
+      return new Set((done ?? []).map(e => e.task_id)).size === data!.length
     })
     const thread = await getThread(id)
     const lines = thread!.asks[0].events!.map(e => e.text)

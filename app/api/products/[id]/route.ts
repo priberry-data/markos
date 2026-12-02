@@ -1,6 +1,9 @@
 import { NextResponse } from 'next/server'
 import { db } from '@/lib/db'
-import { checkRepoPaths } from '@/lib/utils/repo-paths'
+import { checkRepoPaths, cleanRepoPath } from '@/lib/utils/repo-paths'
+import { notesPathProblem } from '@/lib/engine/execs/notes-digest'
+import { supportDir } from '@/lib/utils/app-dirs'
+import { deleteProductKeys } from '@/lib/company/outside-keys'
 
 const TEXT = ['name', 'url', 'description', 'category', 'stage', 'target_audience', 'target_geography', 'currency',
   'competitors', 'already_tried', 'brand_voice', 'primary_color', 'secondary_color', 'logo_url'] as const
@@ -35,6 +38,19 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     if (!checked.ok) return NextResponse.json({ error: `Not a folder on this computer: ${checked.missing.join(', ')}` }, { status: 400 })
     update.repo_paths = checked.paths
   }
+  if (Array.isArray(body.notes_paths)) {
+    // Your notes folders (6b-4): each must be a folder on this computer, not a drive root, your
+    // home folder or MarkOS's own folder. At most 5.
+    const paths: string[] = []
+    for (const raw of body.notes_paths.slice(0, 5)) {
+      if (typeof raw !== 'string' || !raw.trim()) continue
+      const full = cleanRepoPath(raw)
+      const problem = full ? notesPathProblem(full, supportDir()) : 'Type the folder’s full path.'
+      if (problem) return NextResponse.json({ error: `${raw.trim()}: ${problem}` }, { status: 400 })
+      paths.push(full!)
+    }
+    update.notes_paths = [...new Set(paths)]
+  }
 
   const { error } = await db().from('products').update(update).eq('id', id)
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
@@ -45,5 +61,11 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ id: 
   const { id } = await params
   const { error } = await db().from('products').delete().eq('id', id)
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+  // Its outside keys (inbox, GitHub, Stripe) go with it (review 6b): they live in a file, not the database.
+  try {
+    deleteProductKeys(id)
+  } catch {
+    return NextResponse.json({ success: true, warning: 'The product was deleted, but MarkOS couldn’t remove its outside keys from outside-keys.json. Fix or delete that file in MarkOS’s folder.' })
+  }
   return NextResponse.json({ success: true })
 }

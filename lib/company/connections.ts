@@ -1,0 +1,187 @@
+// Settings → Connections for outside services (Slice 6b-0): the Support inbox, GitHub and Stripe.
+// Connect, Test and Disconnect are founder clicks (app/api/settings/connections/[service], behind
+// the window's nonce like every change, proxy.ts). Keys go to ./outside-keys.ts only. No answer
+// from here ever carries a key: the screens show "Connected" and the plain settings (the address,
+// the repo), never the value.
+import { db } from '@/lib/db'
+import { nowIso } from '@/lib/utils/clock'
+import { deleteOutsideKey, envKeyProblem, hasOutsideKey, readOutsideKey, writeOutsideKey, type OutsideService } from './outside-keys'
+import { githubTokenProblem, isTestKey, stripeKeyProblem } from './key-shapes'
+
+export interface ConnectionView {
+  service: OutsideService
+  name: string
+  connected: boolean
+  /** Plain settings to show (the mailbox address, the repo, "test data"); never a key. */
+  detail: string | null
+  /** From an env override (MARKOS_…): Disconnect can't remove it. */
+  fromEnv: boolean
+  /** Why the env override's key is refused (the same checks as Connect), or null; a refused one is never used. */
+  envProblem: string | null
+}
+
+export const SERVICE_NAMES: Record<OutsideService, string> = { imap: 'Support inbox', github: 'GitHub', stripe: 'Stripe' }
+
+const ENV_NAMES: Record<OutsideService, string> = { imap: 'MARKOS_IMAP_PASSWORD', github: 'MARKOS_GITHUB_TOKEN', stripe: 'MARKOS_STRIPE_KEY' }
+
+/** What Settings shows for one product: one row per service. */
+export function connectionsView(productId: string | null, env: Record<string, string | undefined> = process.env): ConnectionView[] {
+  return (['imap', 'github', 'stripe'] as const).map(service => {
+    const k = productId ? readOutsideKey(productId, service, env) : null
+    const envProblem = envKeyProblem(service, env)
+    const fromEnv = !!(env[ENV_NAMES[service]] ?? '').trim() && !envProblem
+    const c = k?.config ?? {}
+    const detail = service === 'imap' ? (c.address ?? null)
+      : service === 'github' ? (c.repo ? `github.com/${c.repo}${k?.secret ? '' : ' · no token (public repo)'}` : null)
+      : (k?.secret ? (isTestKey(k.secret) ? 'test data' : 'live data') : null)
+    return { service, name: SERVICE_NAMES[service], connected: !!k && (service === 'github' ? !!c.repo || !!k.secret : !!k.secret), detail, fromEnv, envProblem: envProblem ? `${ENV_NAMES[service]} isn’t used: ${envProblem}` : null }
+  })
+}
+
+// ---- the checks at Connect (D80, D81) ------------------------------------------------------
+
+// The shape checks live in ./key-shapes.ts, shared with the key file's env overrides (review 6b).
+export { CLASSIC_TOKEN_REFUSED, GITHUB_TOKEN_SHAPE, SECRET_KEY_REFUSED, STRIPE_KEY_SHAPE, githubTokenProblem, isTestKey, stripeKeyProblem } from './key-shapes'
+
+/** "owner/repo" from what was typed or a remote URL (https, ssh or git@); null when it isn't one. */
+export function parseRepo(text: string): string | null {
+  const t = text.trim().replace(/\.git$/, '').replace(/\/+$/, '')
+  const m = t.match(/^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/|github\.com\/)?([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/([A-Za-z0-9._-]{1,100})$/)
+  if (!m || m[2] === '.' || m[2] === '..') return null
+  return `${m[1]}/${m[2]}`
+}
+
+// ---- the Support inbox (D76) --------------------------------------------------------------
+
+export { IMAP_PROVIDERS, type ImapProvider } from './connections-text'
+import { IMAP_PROVIDERS, type ImapProvider } from './connections-text'
+
+export const MICROSOFT_REFUSED = 'Microsoft needs a sign-in MarkOS doesn’t support yet. Forward support mail to a mailbox with app passwords, or paste emails.'
+
+const MICROSOFT = /(^|\.)(outlook\.com|hotmail\.com|live\.com|msn\.com|office365\.com|outlook\.office365\.com)$/i
+
+/** A Microsoft mailbox (which allows only its own sign-in): by address or by server name. */
+export function isMicrosoft(address: string, host: string): boolean {
+  const domain = address.split('@')[1] ?? ''
+  return MICROSOFT.test(domain) || MICROSOFT.test(host)
+}
+
+/** A server name MarkOS may connect to: letters, digits, dots and dashes, never a URL or a port. */
+export const hostOk = (h: string) => /^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}[A-Za-z0-9])?)+$/.test(h)
+export const addressOk = (a: string) => /^[^\s@<>"]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,}$/.test(a)
+
+// ---- the founder's clicks ------------------------------------------------------------------
+
+export type ConnectResult = { ok: true; text: string } | { ok: false; error: string }
+
+async function productExists(productId: string): Promise<boolean> {
+  const { data } = await db().from('products').select('id').eq('id', productId).maybeSingle()
+  return !!data
+}
+
+/**
+ * Connect: checks what was typed, by code, and saves it. Nothing is read from the service here
+ * (Test does that). Returns code's words; never echoes the key.
+ */
+export async function connectService(productId: string, service: OutsideService, body: Record<string, unknown>): Promise<ConnectResult> {
+  if (!(await productExists(productId))) return { ok: false, error: 'Pick a product first.' }
+  const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '')
+  if (service === 'stripe') {
+    const key = str(body.key)
+    const problem = stripeKeyProblem(key)
+    if (problem) return { ok: false, error: problem }
+    writeOutsideKey(productId, 'stripe', { secret: key, config: {} }, nowIso())
+    return { ok: true, text: `Connected${isTestKey(key) ? ' (test data)' : ''}. MarkOS reads it tonight, or when you press Refresh now.` }
+  }
+  if (service === 'github') {
+    const token = str(body.token)
+    const problem = githubTokenProblem(token)
+    if (problem) return { ok: false, error: problem }
+    const typed = str(body.repo)
+    let repo = typed ? parseRepo(typed) : null
+    if (typed && !repo) return { ok: false, error: 'Type the repo as owner/name, for example you/app.' }
+    if (!repo) {
+      const { repoFromProductFolder } = await import('./connectors/repo-origin')
+      const found = await repoFromProductFolder(productId)
+      if (!found.repo) return { ok: false, error: found.why }
+      repo = found.repo
+    }
+    writeOutsideKey(productId, 'github', { secret: token || null, config: { repo } }, nowIso())
+    return { ok: true, text: `Connected to github.com/${repo}. MarkOS reads it tonight, or when you press Refresh now.` }
+  }
+  // The Support inbox.
+  const provider = (str(body.provider) || 'other') as ImapProvider
+  if (!Object.hasOwn(IMAP_PROVIDERS, provider)) return { ok: false, error: 'Pick your mail provider.' }
+  const address = str(body.address)
+  const password = typeof body.password === 'string' ? body.password : ''
+  const host = provider === 'other' ? str(body.host).toLowerCase() : IMAP_PROVIDERS[provider].host
+  if (!addressOk(address)) return { ok: false, error: 'Type the inbox’s email address.' }
+  if (isMicrosoft(address, host)) return { ok: false, error: MICROSOFT_REFUSED }
+  if (!hostOk(host)) return { ok: false, error: 'Type the mail server’s name, for example imap.example.com.' }
+  if (!password || password.length > 512) return { ok: false, error: 'Paste the app password.' }
+  // The same mailbox again (a new app password after an outage, say: review 6b round 2) keeps its
+  // place and when you first connected it, so mail that came in meanwhile is sorted, not set aside
+  // as "from before you connected". The place is used only while the server's UIDVALIDITY matches
+  // (imap.ts). Only a new address or server is a fresh connect.
+  const prior = readOutsideKey(productId, 'imap')?.config
+  const same = !!prior && String(prior.address ?? '').toLowerCase() === address.toLowerCase() && String(prior.host ?? '').toLowerCase() === host
+  writeOutsideKey(productId, 'imap', { secret: password, config: { provider, address, host } }, nowIso())
+  const { data: was } = same ? await db().from('support_inbox_state').select('connected_at').eq('product_id', productId).maybeSingle() : { data: null }
+  // Either way, the health starts afresh: no old failures keep the trouble alarm on.
+  const { error: stateError } = was?.connected_at
+    ? await db().from('support_inbox_state').update({ failures: 0, failing_since: null, last_error: null }).eq('product_id', productId)
+    : await db().from('support_inbox_state').upsert({
+      product_id: productId, uidvalidity: null, last_uid: null, last_ok_at: null, failures: 0, failing_since: null, last_error: null, connected_at: nowIso(),
+      stuck_uid: null, stuck_tries: 0,
+    })
+  if (stateError) return { ok: false, error: 'MarkOS saved the key but couldn’t reset the inbox’s place. Press Connect again.' }
+  // Connect inbox is Support's first click (6b-1, D72): a Support still waiting turns on. One you
+  // turned off yourself stays off.
+  const { connectSupport } = await import('./seats')
+  await connectSupport()
+  return { ok: true, text: 'Connected. Press Test to sign in and read the last 7 days. Nothing in your inbox is changed.' }
+}
+
+/** Disconnect: removes the key from this computer. A key from the environment stays (it isn't MarkOS's to remove). */
+export async function disconnectService(productId: string, service: OutsideService): Promise<ConnectResult> {
+  const had = deleteOutsideKey(productId, service)
+  if (!had && hasOutsideKey(productId, service)) return { ok: false, error: `${SERVICE_NAMES[service]} is set by ${ENV_NAMES[service]} in .env.local. Remove it there.` }
+  // Disconnect inbox (6b-2): with no inbox left on any product, Support goes back to waiting, off.
+  if (service === 'imap' && had) {
+    // The inbox's place and health go with the key (review 6b): no trouble alarm for an inbox you removed.
+    await db().from('support_inbox_state').delete().eq('product_id', productId)
+    const { data: products } = await db().from('products').select('id')
+    if (!(products ?? []).some(p => hasOutsideKey(p.id as string, 'imap'))) {
+      const { disconnectSupport } = await import('./seats')
+      await disconnectSupport()
+    }
+  }
+  return { ok: true, text: had ? 'Disconnected. The key was removed from this computer.' : 'It wasn’t connected.' }
+}
+
+/** What Test says after reading the inbox (6b-2). */
+export const inboxTestText = (n: number) => `Read ${n} message${n === 1 ? '' : 's'} from the last 7 days. Nothing in your inbox was changed.`
+
+/**
+ * Test: signs in or reads once, by code, and says what happened in code's words. The Support inbox
+ * reads the last 7 days without changing anything (./support/imap.ts); GitHub and Stripe read their
+ * numbers once (./connectors). Never echoes a key or the service's own error text.
+ */
+export async function testService(productId: string, service: OutsideService): Promise<ConnectResult> {
+  if (!hasOutsideKey(productId, service)) return { ok: false, error: `${SERVICE_NAMES[service]} isn’t connected.` }
+  if (service === 'imap') {
+    const { InboxError, readInbox } = await import('./support/imap')
+    try {
+      const r = await readInbox(productId, { testOnly: true })
+      return { ok: true, text: inboxTestText(r.read) }
+    } catch (err) {
+      return { ok: false, error: err instanceof InboxError ? err.message : 'MarkOS couldn’t read the inbox.' }
+    }
+  }
+  // GitHub and Stripe (6b-3): one read now, kept as the latest snapshot.
+  const { readConnection, githubLine, stripeLine } = await import('./connectors/snapshots')
+  const snap = await readConnection(productId, service)
+  if (!snap) return { ok: false, error: `${SERVICE_NAMES[service]} isn’t connected.` }
+  if (snap.error) return { ok: false, error: snap.error }
+  return { ok: true, text: (service === 'github' ? githubLine(snap, true) : stripeLine(snap, true)).replace(/\n/g, ' ') }
+}

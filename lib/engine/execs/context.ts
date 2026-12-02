@@ -8,6 +8,7 @@ import { normalizeUrl } from '../sources'
 import { knownSources } from '../store'
 import type { ExecKey } from '../schemas'
 import { isSecretFile } from './repo-digest'
+import { citesKnownNote, type NotesDigest } from './notes-digest'
 import { shown } from '@/lib/company/marks'
 
 export type PortfolioProduct = Pick<ProductRow, 'id' | 'name' | 'url' | 'description'> & {
@@ -91,9 +92,14 @@ function readableFile(file: string, readPaths: string[]): boolean {
   }
 }
 
-/** A cited source is kept only if it's a retrieved page, or a real file inside a folder the exec could read. */
-export function citationOk(value: string | null, known: Source[], readPaths: string[]): boolean {
+/**
+ * A cited source is kept only if it's a retrieved page, a real file inside a folder the exec could
+ * read, or a note of this call's notes digest cited by its id ("From your notes: pricing.md [N1]",
+ * review 6b).
+ */
+export function citationOk(value: string | null, known: Source[], readPaths: string[], notes: NotesDigest['files'] = []): boolean {
   if (!value) return false
+  if (/\[N\d{1,3}\]/.test(value)) return citesKnownNote(value, notes)
   // A file path, on any system (/repo/x on Mac and Linux, C:\repo\x on Windows): it must sit inside
   // a folder the exec could read, not merely start with the same letters (/repo2 isn't in /repo).
   if (path.isAbsolute(value.trim())) return readableFile(withoutLine(value), readPaths)

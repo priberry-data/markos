@@ -16,7 +16,8 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { billedHold, billedOff, billedRef, deadlineForRef, guarded } from './call'
 import { LocalOnlyRefused, fallbackAllowed, onThisComputer } from './local'
 import { keepEverythingLocal } from './privacy'
-import { hiredModelFor, refuseIfSeatOff, seatGate } from './seat-of'
+import { hiredModelFor, refuseIfSeatOff, seatGate, seatOfCall } from './seat-of'
+import { NO_NOTES_SEATS, notesBlock } from '@/lib/engine/execs/notes-digest'
 
 export * from '@/lib/llm'
 
@@ -55,7 +56,10 @@ function inFallback<A extends CallArgs>(args: A, kind: CallKind, opts: { deadlin
   return { args: { ...args, model: ref }, opts: { ...opts, deadlineMs: opts.deadlineMs ?? deadlineForRef(ref) } }
 }
 
-interface CallArgs { grounded?: boolean; readPaths?: string[]; model?: ModelRef; tier?: 'main' | 'shape' }
+interface CallArgs { grounded?: boolean; readPaths?: string[]; model?: ModelRef; tier?: 'main' | 'shape'; notes?: string }
+
+/** Your notes folder's digest, passed as its own argument (6b-4): the gateway adds it to the prompt. */
+type WithNotes = { notes?: string }
 
 // Tests only (round 3): a seat priced as if on another model, while every call still goes to the
 // fake AI the tests force. Lets a test put one seat on a paid key (`fake:billed`) and see the $0
@@ -109,8 +113,40 @@ export function reachableModels(agent: AgentKey, args: CallArgs, kind: CallKind)
   return [targetModel(agent, args)]
 }
 
+/** A call that would carry your notes where they never go (Slice 6b-4, D83). */
+export class NotesRefused extends Error {
+  override name = 'NotesRefused'
+}
+
+/**
+ * Your notes (lib/engine/execs/notes-digest.ts) travel only as a call's own `notes` argument, and
+ * this decides on that argument alone (review 6b): never a search of the prompt for the notes
+ * heading, which a customer's email can contain too. A call with notes is refused with a web
+ * search (grounded or research), with files to open (readPaths), for a Support, Community or
+ * Recruiter call, and with a model off this computer while Keep everything on this computer is on.
+ * Checked on every call.
+ */
+export function assertNotesAllowed(ctx: CallContext, args: unknown, kind: CallKind): void {
+  const a = (args ?? {}) as { notes?: unknown; grounded?: boolean; readPaths?: string[] } & CallArgs
+  if (typeof a.notes !== 'string' || !a.notes.trim()) return
+  if (kind === 'research' || a.grounded) throw new NotesRefused('Your notes never go with a web search.')
+  if (a.readPaths?.length) throw new NotesRefused('Your notes never go with a call that opens files.')
+  const seat = seatOfCall(ctx.agent)
+  if (seat && NO_NOTES_SEATS.has(seat)) throw new NotesRefused('Your notes never go to Support, Community or Recruiter.')
+  if (keepEverythingLocal() && !onThisComputer(targetModel(ctx.agent, a))) throw new NotesRefused('Your notes stay on this computer: this call’s AI isn’t on it.')
+}
+
+/** The args lib/llm gets: the notes moved into the prompt as their quoted block, the argument itself gone. */
+export function withNotesInPrompt<A extends { prompt?: unknown } & WithNotes>(args: A): Omit<A, 'notes'> {
+  const { notes, ...rest } = args
+  if (typeof notes !== 'string' || !notes.trim()) return rest
+  if (typeof rest.prompt !== 'string') throw new NotesRefused('Your notes go in a written prompt only.')
+  return { ...rest, prompt: `${rest.prompt}\n\n${notesBlock(notes)}` }
+}
+
 /** Throws LocalOnlyRefused when this computer's settings don't allow the call. */
 export function assertAllowed(ctx: CallContext, args: CallArgs, kind: CallKind): void {
+  assertNotesAllowed(ctx, args, kind)
   if (!keepEverythingLocal()) return
   if (kind === 'research' || args.grounded) throw new LocalOnlyRefused('web')
   if (args.readPaths?.length) throw new LocalOnlyRefused('files')
@@ -152,32 +188,36 @@ export function pinUnbilled(list: ModelRef[]): ModelRef | null {
   return list.find(m => !billedRef(m)) ?? null
 }
 
-export async function generateText(ctx: CallContext, args: Parameters<typeof llm.generateText>[1], opts: { deadlineMs?: number } = {}) {
+export async function generateText(ctx: CallContext, args: Parameters<typeof llm.generateText>[1] & WithNotes, opts: { deadlineMs?: number } = {}) {
   // Turn off (5a-5): a call for a seat that is off never starts, and one in flight stops (the gate:
   // Turn off aborts it, and every try, repair and limiter turn reads the seat again). Myra and the
   // full-size Test pass.
   await refuseIfSeatOff(ctx.agent, (args as { purpose?: string }).purpose)
   const f = inFallback(withHiredModel(ctx.agent, unbilledSearch(ctx.agent, args)), 'text', opts)
   assertAllowed(ctx, f.args, 'text')
-  return guarded(ctx, c => llm.generateText(c, f.args), { ...f.opts, billed: billedHold([reachableModels(ctx.agent, f.args, 'text')]), gate: seatGate(ctx.agent, (args as { purpose?: string }).purpose) })
+  const sent = withNotesInPrompt(f.args)
+  return guarded(ctx, c => llm.generateText(c, sent), { ...f.opts, billed: billedHold([reachableModels(ctx.agent, f.args, 'text')]), gate: seatGate(ctx.agent, (args as { purpose?: string }).purpose) })
 }
 
-export async function generateObject<T>(ctx: CallContext, args: Parameters<typeof llm.generateObject<T>>[1], opts: { deadlineMs?: number } = {}) {
+export async function generateObject<T>(ctx: CallContext, args: Parameters<typeof llm.generateObject<T>>[1] & WithNotes, opts: { deadlineMs?: number } = {}) {
   // Turn off (5a-5): a call for a seat that is off never starts, and one in flight stops (the gate:
   // Turn off aborts it, and every try, repair and limiter turn reads the seat again). Myra and the
   // full-size Test pass.
   await refuseIfSeatOff(ctx.agent, (args as { purpose?: string }).purpose)
   const f = inFallback(withHiredModel(ctx.agent, args), 'object', opts)
   assertAllowed(ctx, f.args, 'object')
-  return guarded(ctx, c => llm.generateObject<T>(c, f.args), { ...f.opts, billed: billedHold([reachableModels(ctx.agent, f.args, 'object')]), gate: seatGate(ctx.agent, (args as { purpose?: string }).purpose) })
+  const sent = withNotesInPrompt(f.args)
+  return guarded(ctx, c => llm.generateObject<T>(c, sent), { ...f.opts, billed: billedHold([reachableModels(ctx.agent, f.args, 'object')]), gate: seatGate(ctx.agent, (args as { purpose?: string }).purpose) })
 }
 
-export async function researchThenShape<T>(ctx: CallContext, args: Parameters<typeof llm.researchThenShape<T>>[1]) {
+export async function researchThenShape<T>(ctx: CallContext, args: Parameters<typeof llm.researchThenShape<T>>[1] & WithNotes) {
   // Turn off (5a-5): a call for a seat that is off never starts, and one in flight stops (the gate:
   // Turn off aborts it, and every try, repair and limiter turn reads the seat again). Myra and the
   // full-size Test pass.
   await refuseIfSeatOff(ctx.agent, (args as { purpose?: string }).purpose)
   inFallback({}, 'research', {})
+  // Notes never go with a web search: refused on the argument, whatever the prompts say.
+  assertNotesAllowed(ctx, args, 'research')
   assertAllowed(ctx, {}, 'research')
   // Two stages: the web search (any AI that can search), then the shape half on the shape tier.
   const billed = billedHold([reachableModels(ctx.agent, {}, 'research'), [targetModel(ctx.agent, { tier: 'shape' })]])

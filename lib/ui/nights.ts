@@ -86,7 +86,7 @@ export async function nightDetail(n: Night): Promise<{ rows: NightRow[]; calls: 
   const until = n.finished_at ?? nowIso()
   const [{ calls: events, complete }, { data: tasks }, { data: reports }, { data: runs }] = await Promise.all([
     nightEventCalls(n.id),
-    supabase.from('tasks').select('id, exec, directive_id, task, tainted, started_at').eq('night_id', n.id).order('started_at'),
+    supabase.from('tasks').select('id, exec, directive_id, task, tainted, taint_kind, origin, started_at').eq('night_id', n.id).order('started_at'),
     supabase.from('exec_reports').select('exec, created_at').eq('night_id', n.id),
     marketingRuns(supabase.from('agent_runs').select('run_type, started_at')).gte('started_at', n.started_at).lte('started_at', until),
   ])

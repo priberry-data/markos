@@ -31,6 +31,8 @@ export const SEAT_NAMES: Record<SeatKey, SeatName> = {
   qa: { name: 'Quality checks', role: 'QA', short: 'Quality checks' },
   platform: { name: 'Platform', role: 'keeps MarkOS itself working', short: 'Platform' },
   cx: { name: 'Customers', role: 'Customer team', short: 'Customers' },
+  // Support (6b-1): a seed seat, off until you connect the inbox or paste an email.
+  support: { name: 'Support', role: 'reads customer messages and drafts replies', short: 'Support' },
   // The roles you can add (6a, lib/company/templates.ts). Named here so every screen names them
   // the same way; they appear on Team only once you approved one.
   ...Object.fromEntries(HIREABLE.map(t => [t.key, { name: t.name, role: t.role, short: t.short }])) as Record<HireKey, SeatName>,

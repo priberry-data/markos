@@ -9,7 +9,7 @@ import { CapReached, ZERO_BILLED, billedRef, spendCapHit, spendScope, withNight,
 import { DEFAULT_BILLED_USD, billedCapFrom, billedUsd, isLocalModel, modelPriceUnknown, spendLabel, summariseSpend } from '@/lib/company/spend'
 import { describeFailure, startAgentRun, startLaunch } from '../orchestrator'
 import { notify } from '../store'
-import { isHireKey, type ExecKey, type MorningBrief, type Platform, type TeamKey } from '../schemas'
+import { SUPPORT_KEY, isHireKey, type ExecKey, type MorningBrief, type Platform, type TeamKey } from '../schemas'
 import { missingPlatforms } from '../agents/content'
 import { writeBrief } from './chief-of-staff'
 import { applyModelSettings, portfolio, type PortfolioProduct } from './context'
@@ -21,7 +21,7 @@ import { runChecks } from './qa'
 import { draftOutreach } from './customers'
 import { purgeOldEvents } from '@/lib/company/events'
 import { NOTHING_USABLE, aiCauseOf, faultOf, hhmm, type Fault } from '@/lib/company/faults'
-import { TRIPPED_TEXT, isWorking, limitable, listSeatsNow, turnedOffText } from '@/lib/company/seats'
+import { TRIPPED_TEXT, isWorking, limitable, listSeatsNow, retiredText, turnedOffText, type Seat as SeatRow } from '@/lib/company/seats'
 import { SeatOff, agentsFor, hiredModelOf, isSeatOff, trackSeatWork } from '@/lib/company/seat-of'
 import type { SeatKey } from './team-status'
 import { seatName } from '@/lib/ui/seats'
@@ -56,6 +56,16 @@ const NOTHING_NEW = 'Nothing new since the last report'
 const DAY = 86400_000
 /** Stop waiting for a usage-limit reset after this local hour; the founder is up. */
 const MORNING_HOUR = 7
+/**
+ * Why a seat that isn't working skips its steps: tripped by the breaker, retired (6a verifier, W4:
+ * a retired role's repeats read "You retired <name>", not "You turned <name> off"), or off.
+ */
+export function offReason(s: Pick<SeatRow, 'key' | 'status'> & { tripped_at?: string | null }): string {
+  const name = seatName(s.key) ?? s.key
+  if (s.status === 'retired') return retiredText(name)
+  return s.tripped_at ? TRIPPED_TEXT : turnedOffText(name)
+}
+
 /** A night is at most this many AI calls on a plan (FINAL.md section 5, Caps). */
 export const NIGHT_ATTEMPTS = 40
 /** On a model running on this computer, the night's limit is minutes. */
@@ -88,7 +98,7 @@ export type LogEntry = {
   carried?: Record<string, number>
 }
 /** A step's seat: an exec key, or 'chief_of_staff'. */
-type Seat = TeamKey | 'chief_of_staff'
+type Seat = TeamKey | 'chief_of_staff' | typeof SUPPORT_KEY
 
 /**
  * How small tonight is (design §9, Pause and Away):
@@ -333,6 +343,8 @@ async function runNightSteps(nightId: string, signal: AbortSignal, opts: NightOp
   /** A seat on a paid key while billed AI is at $0: its work is refused, so it isn't started (round 3). */
   // A hired seat (6a-2): its own model, else the model of the AI key it runs as.
   const seatRef = (seat: TeamKey) => isHireKey(seat) ? (hiredModelOf(seat) ?? seatModel(profileFor(seat)!.agent)) : seatModel(seat)
+  /** Support's model (6b-1): its own pick, else the model Customers' AI key runs on. */
+  const supportModelRef = () => hiredModelOf(SUPPORT_KEY) ?? seatModel('cx')
   const paidOff = (seat: TeamKey) => !(billedCap > 0) && !fallback && billedRef(seatRef(seat))
   const inScope = <T>(fn: () => Promise<T>) => (fallback ? withFallback(fallback, fn) : fn())
   /** Your asks refused at $0 tonight (a paid search or shape model): not tried again tonight (round 4). */
@@ -348,7 +360,7 @@ async function runNightSteps(nightId: string, signal: AbortSignal, opts: NightOp
     const rows = await listSeatsNow()
     limits = new Map(rows.filter(s => s.night_calls && limitable(s.key)).map(s => [s.key, s.night_calls!]))
     return new Map<string, string>(rows.filter(s => !isWorking(s))
-      .map(s => [s.key, s.tripped_at ? TRIPPED_TEXT : turnedOffText(seatName(s.key) ?? s.key)]))
+      .map(s => [s.key, offReason(s)]))
   }
   let offSeats = await readOffSeats()
   /**
@@ -487,7 +499,7 @@ async function runNightSteps(nightId: string, signal: AbortSignal, opts: NightOp
         const fault = faultOf(err) ?? undefined
         const cause = aiCauseOf(err) ?? undefined
         // A model fault names the model that answered, for the model card (4b-4).
-        const model = fault === 'model' && seat ? refToString(fallback ?? (seat === 'chief_of_staff' ? seatModel(seat) : seatRef(seat))) : undefined
+        const model = fault === 'model' && seat ? refToString(fallback ?? (seat === 'chief_of_staff' ? seatModel(seat) : seat === SUPPORT_KEY ? supportModelRef() : seatRef(seat))) : undefined
         const stamped = (status: LogEntry['status'], detail?: string): LogEntry => ({ ...entry(status, detail), ...(fault ? { fault } : {}), ...(cause ? { cause } : {}), ...(model ? { model } : {}) })
         if (fallback && err instanceof LocalOnlyRefused) {
           // The model is no longer on this computer (an OLLAMA_HOST changed in the night): the
@@ -740,6 +752,52 @@ async function runNightSteps(nightId: string, signal: AbortSignal, opts: NightOp
       if (count && !(await movedStep(`outreach:${p.id}`, `Customer outreach · ${p.name}`, 'cx'))) await step(`Customer outreach · ${p.name}`, async () => `${await draftOutreach(p.id, signal)} drafts for you to approve`, 'cx')
     }
 
+    // 4a. The Support inbox (Slice 6b-2): read before triage, code only (no AI call), so it uses
+    // none of Support's limit. Skipped while Support is off, like every step of its.
+    {
+      const { hasOutsideKey } = await import('@/lib/company/outside-keys')
+      if (products.some(p => hasOutsideKey(p.id, 'imap'))) {
+        await step('Support inbox', async () => {
+          const { pollInboxes } = await import('@/lib/company/support/poll')
+          const polled = await pollInboxes()
+          const kept = polled.reduce((n, r) => n + r.kept, 0)
+          const failed = polled.filter(r => r.error).length
+          return `${kept} new message${kept === 1 ? '' : 's'}${failed ? ` · couldn’t read ${failed} inbox${failed === 1 ? '' : 'es'}: ${polled.find(r => r.error)!.error}` : ''}`
+        }, SUPPORT_KEY, { noLimit: true })
+      }
+    }
+
+    // 4a. Support (Slice 6b-1): sorts the customer messages waiting for it, oldest first, within its
+    // daily cap, three a sender a day, its own night limit and the night's caps. Support is off
+    // until you connect an inbox or paste an email, so step() skips it until then. Small nights
+    // (Paused, Away) end above, so they never reach it.
+    for (const p of products) {
+      const { count: waiting } = await db().from('support_messages').select('id', { count: 'exact', head: true }).eq('product_id', p.id).eq('state', 'new')
+      if (!waiting) continue
+      await step(`Support triage · ${p.name}`, async stepSignal => {
+        const { nextToTriage, notTriagedLine } = await import('@/lib/company/support/messages')
+        const { LeaseLost, triageMessage, wasCountedTry } = await import('@/lib/company/support/triage')
+        let sorted = 0
+        let failed = 0
+        for (const id of await nextToTriage(p.id)) {
+          if (stepSignal.aborted) break
+          try {
+            if ((await triageMessage(id, { signal: stepSignal, nightId })).state === 'triaged') sorted++
+          } catch (err) {
+            // Another pass took this message while its call ran (review 6b round 3): skipped, and
+            // never the step's failure.
+            if (err instanceof LeaseLost) continue
+            // One message failing on its own (counted, set aside after 3) never stops the rest;
+            // a refusal (Paused, off, a cap, the AI unreachable) ends the step as before.
+            if (!wasCountedTry(err)) throw err
+            failed++
+          }
+        }
+        const left = await notTriagedLine(p.id)
+        return `${sorted} message${sorted === 1 ? '' : 's'} sorted${failed ? ` · ${failed} couldn’t be sorted` : ''}${left ? ` · ${left}` : ''}`
+      }, SUPPORT_KEY)
+    }
+
     // 4b. Drafts from before the Checker (Slice 5a-2): up to 10 groups a day, inside this step so
     // its calls count in the night's caps. Whole nights only, and only when there are some.
     if (!scoped) {
@@ -749,6 +807,21 @@ async function runNightSteps(nightId: string, signal: AbortSignal, opts: NightOp
           const { queueUnchecked } = await import('@/lib/company/checker')
           const ids = await queueUnchecked({ night: true, signal })
           return ids.length ? `${ids.length} checked` : 'Nothing to check today'
+        })
+      }
+    }
+
+    // 4c. Read connections (Slice 6b-3, D82): GitHub and Stripe, by code, 0 AI calls, before the
+    // reports so their facts are fresh. A broken connection never fails the step: it says what
+    // went wrong in code's words, and the seats carry on.
+    {
+      const { hasOutsideKey } = await import('@/lib/company/outside-keys')
+      const withConnections = products.filter(p => hasOutsideKey(p.id, 'github') || hasOutsideKey(p.id, 'stripe'))
+      for (const p of withConnections) {
+        await step(`Read connections · ${p.name}`, async () => {
+          const { readConnections } = await import('@/lib/company/connectors/snapshots')
+          const snaps = await readConnections(p.id)
+          return snaps.map(s => `${s.source === 'github' ? 'GitHub' : 'Stripe'}: ${s.error ? `couldn’t read · ${s.error}` : 'read'}`).join(' · ') || 'Nothing to read'
         })
       }
     }

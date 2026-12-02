@@ -90,7 +90,10 @@ describe('the one applier (Slice 5a-1)', () => {
     expect(calls.length).toBe(1)
     expect(calls[0] > apply.start && calls[0] < apply.end).toBe(true)
     const doTask = src.slice(fn('doTask').start, fn('doTask').end)
-    expect(doTask).toMatch(/applyActions\(task, toActions\(result\)/)
+    // outTask is the task itself, flagged in memory when it read your notes, never marked: the
+    // children it makes are marked 'notes' (review 6b round 2).
+    expect(doTask).toMatch(/const outTask: TaskRow = notesUsed && !tainted \? \{ \.\.\.task, notes_used: true \} : task/)
+    expect(doTask).toMatch(/applyActions\(outTask, toActions\(result\)/)
     expect(doTask).not.toMatch(/from\('(content_items|pipeline)'\)|createTasks/)
     expect(src).not.toMatch(/async function persist\(/)
   })

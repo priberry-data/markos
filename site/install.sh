@@ -19,7 +19,16 @@ elif [ -z "$MARKOS_NO_GIT" ] && command -v git >/dev/null 2>&1 && [ ! -e "$DIR" 
 else
   echo "Downloading MarkOS into $DIR…"
   mkdir -p "$DIR"
-  curl -fsSL "$REPO/archive/refs/heads/$REF.tar.gz" | tar -xz -C "$DIR" --strip-components=1
+  # GitHub sometimes answers a download with a passing error (a 502 or 504): try three times, into a
+  # file first so a half download is never unpacked.
+  TGZ="$(mktemp "${TMPDIR:-/tmp}/markos-download.XXXXXX")"
+  n=1
+  until curl -fsSL "$REPO/archive/refs/heads/$REF.tar.gz" -o "$TGZ"; do
+    [ "$n" -ge 3 ] && { rm -f "$TGZ"; echo "MarkOS: the download from GitHub didn't work after 3 tries. Check your connection and run this again."; exit 1; }
+    echo "The download didn't work. Trying again…"; sleep $((5 * n)); n=$((n + 1))
+  done
+  tar -xzf "$TGZ" -C "$DIR" --strip-components=1
+  rm -f "$TGZ"
   rm -f "$DIR/.next/markos-build-stamp"   # no git to compare against: rebuild on next open
 fi
 

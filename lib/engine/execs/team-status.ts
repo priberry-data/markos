@@ -1,6 +1,6 @@
 import { db } from '@/lib/db'
 import { OPEN_STATUSES, isOpen } from '@/lib/company/words'
-import { HIRE_KEYS, type ExecReport, type HireKey } from '../schemas'
+import { HIRE_KEYS, SUPPORT_KEY, type ExecReport, type HireKey, type SupportKey } from '../schemas'
 import { now as clockNow } from '@/lib/utils/clock'
 
 // What each member of the team is doing right now — for their card on Home
@@ -11,7 +11,7 @@ import { now as clockNow } from '@/lib/utils/clock'
 // (SeatKey includes its key), but it exists only once you approved it: lists of hired seats are
 // read from the seats table, never from this constant.
 export const SEATS = ['chief_of_staff', 'gate', 'cmo', 'sales', 'cfo', 'data', 'cpo', 'cto', 'qa', 'platform', 'cx'] as const
-export type SeatKey = (typeof SEATS)[number] | HireKey
+export type SeatKey = (typeof SEATS)[number] | HireKey | SupportKey
 
 export interface SeatStatus {
   seat: SeatKey
@@ -34,7 +34,7 @@ export async function teamStatus(): Promise<Record<SeatKey, SeatStatus>> {
   ])
   const out = {} as Record<SeatKey, SeatStatus>
   // Hired seats (6a-2) too: a key with no row simply reads idle, and only rows reach the roster.
-  for (const seat of [...SEATS, ...HIRE_KEYS] as SeatKey[]) {
+  for (const seat of [...SEATS, ...HIRE_KEYS, SUPPORT_KEY] as SeatKey[]) {
     const mine = (open ?? []).filter(t => t.exec === seat)
     // Running or in its clean-up step: working now. Anything else open is waiting its turn.
     const running = mine.find(t => t.status === 'running' || t.status === 'in_review')

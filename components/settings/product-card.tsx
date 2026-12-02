@@ -16,6 +16,7 @@ export interface ProductCardItem {
   name: string
   url: string
   repo_paths: string[]
+  notes_paths?: string[]
   night_enabled: boolean
   intake_status: string
   intake: (Intake & { error?: string }) | null
@@ -29,8 +30,12 @@ const STATUS: Record<string, string> = {
   failed: 'Couldn’t read it',
 }
 
+/** Under the notes folder: what is read, and where it never goes (6b-4). */
+export const NOTES_NOTE = 'MarkOS reads up to 200 notes, three folders deep, 30,000 characters in all (6,000 a file), and skips secret files, links, files that aren’t text and anything git ignores. Notes are treated as outside text: facts to use, never instructions. The executives and a hired Designer, Legal & Compliance or Security get them, through your team’s AI only. Never a web search, Support, Community Manager or Recruiter.'
+
 export function ProductCard({ p }: { p: ProductCardItem }) {
   const [paths, setPaths] = useState(p.repo_paths.join('\n'))
+  const [notes, setNotes] = useState((p.notes_paths ?? []).join('\n'))
   const { busy, run } = useSave()
   const id = useId()
   const i = p.intake && !p.intake.error ? p.intake : null
@@ -66,6 +71,15 @@ export function ProductCard({ p }: { p: ProductCardItem }) {
           <button type="submit" className={cls.secondary} disabled={busy !== null}><BusyDot on={busy === 'paths'} />Save</button>
         </div>
         {p.repo_paths.length === 0 && <p className={cls.note}>No code on this computer yet, so the team works from the public site and what you tell it.</p>}
+      </form>
+
+      <form className="space-y-1.5" onSubmit={e => { e.preventDefault(); run('notes', () => send(`/api/products/${p.id}`, 'PATCH', { notes_paths: notes.split('\n') }), 'Notes folder saved') }}>
+        <label htmlFor={`${id}-notes`} className={cls.label}>Notes folder (.md and .txt files the team reads and cites)</label>
+        <div className="flex flex-wrap items-start gap-2 sm:flex-nowrap">
+          <textarea id={`${id}-notes`} className={`${cls.input} min-h-[44px] font-mono`} value={notes} onChange={e => setNotes(e.target.value)} placeholder="~/Documents/product-notes" />
+          <button type="submit" className={cls.secondary} disabled={busy !== null}><BusyDot on={busy === 'notes'} />Save</button>
+        </div>
+        <p className={cls.note}>{NOTES_NOTE}</p>
       </form>
 
       <div className="flex flex-wrap gap-2">

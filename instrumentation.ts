@@ -1,6 +1,8 @@
 // Runs once when the MarkOS server starts.
 export async function register() {
   if (process.env.NEXT_RUNTIME !== 'nodejs') return
+  // `next build` loads this file too: nothing here may run then (no database, no timers).
+  if (process.env.NEXT_PHASE === 'phase-production-build') return
   // While Paused, no AI call starts: every guarded call (lib/company/call.ts) asks the controls.
   const { setPauseCheck } = await import('@/lib/company/call')
   const { isPaused } = await import('@/lib/company/controls')
@@ -38,6 +40,15 @@ export async function register() {
   }
   // Then every minute: a frozen run's lease runs out and its work goes back.
   startLeaseSweep(pickUp)
+  // The Support inbox (Slice 6b-2): read every 15 minutes while MarkOS runs, never while Paused or
+  // while Support is off. Not in the post check's server.
+  // Senders you erased are erased again first: a restore can bring their rows back (review 6b).
+  const { eraseAgain } = await import('@/lib/company/support/actions')
+  await eraseAgain().catch(err => console.error('[markos] could not erase again what a restore brought back:', (err as Error).message))
+  if (process.env.MARKOS_NO_WAKE !== '1') {
+    const { startInboxPoll } = await import('@/lib/company/support/poll')
+    startInboxPoll({ restored })
+  }
   // Approved posts go out at their scheduled time while MarkOS is running. startPublisher
   // first applies expiry, Away and restore holds (lib/company/boot.ts), so nothing stale
   // can post on the first tick after a long time off.

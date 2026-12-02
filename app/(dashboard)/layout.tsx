@@ -15,13 +15,14 @@ import { aiStatus } from '@/lib/llm/ai-status'
 import { applyModelSettings } from '@/lib/engine/execs/context'
 import { askPrice, priceText } from '@/lib/company/price'
 import { localZone, now } from '@/lib/utils/clock'
+import { supportAlarms } from '@/lib/company/support/alarms'
 
 // Every page shows live data (products, drafts, the night shift): never pre-render.
 export const dynamic = 'force-dynamic'
 
 export default async function DashboardLayout({ children }: { children: React.ReactNode }) {
   const supabase = db()
-  const [{ data: products }, items, hold, { data: lastNight }, seats, week] = await Promise.all([
+  const [{ data: products }, items, hold, { data: lastNight }, seats, week, , alarms] = await Promise.all([
     supabase.from('products').select('id, name').eq('status', 'active').order('created_at'),
     needsYou(),
     holdState().then(toView),
@@ -31,6 +32,8 @@ export default async function DashboardLayout({ children }: { children: React.Re
     // This week (5b-5) is in the palette once the first finished night is 7 days old.
     weekIsReady().catch(() => ({ ready: false, today: false })),
     applyModelSettings(),
+    // Support's alarms (6b-2): code's words only.
+    supportAlarms().catch(() => []),
   ])
 
   // No login and no separate onboarding gate: with no products yet, the only
@@ -58,7 +61,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
         </div>
         <Presence initial={hold} />
         <Attention />
-        <SafetyBanners initial={hold} night={nightNeedsBanner(night) ? night : null} />
+        <SafetyBanners initial={hold} night={nightNeedsBanner(night) ? night : null} support={alarms} />
         <main id="main" tabIndex={-1} className="focus:outline-none">
           {children}
         </main>

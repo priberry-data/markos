@@ -5,13 +5,16 @@ import type { ExecReport } from '@/lib/engine/schemas'
 // One exec report, readable at a glance: the headline, then (opened) what the
 // numbers say, the moves, what was done, decisions, risks and metrics.
 
-export function ReportCard({ product, report, at, open = false }: { product: string; report: ExecReport; at: string; open?: boolean }) {
+/** The light label on a report that read your notes folder (review 6b round 2): its words still show. */
+export const REPORT_USED_NOTES = 'Used your notes'
+
+export function ReportCard({ product, report, at, open = false, usedNotes = false }: { product: string; report: ExecReport; at: string; open?: boolean; usedNotes?: boolean }) {
   const when = new Date(at).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })
   return (
     <div className={`${tone.inset} px-4 py-3`}>
       <Collapsible defaultOpen={open}
         title={<span className="text-sm"><span className="text-mk-accent-soft">{product}</span> <span className="text-mk-body">— {report.headline}</span></span>}
-        right={<span className="text-[10px] text-mk-muted whitespace-nowrap">{when}</span>}>
+        right={<span className="text-[10px] text-mk-muted whitespace-nowrap">{usedNotes ? `${REPORT_USED_NOTES} · ` : ''}{when}</span>}>
         <div className="space-y-3 text-sm">
           {(report.insights ?? []).length > 0 && (
             <div>

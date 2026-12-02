@@ -36,7 +36,7 @@ export function isSecretFile(file: string): boolean {
  * the folder's real path, as git does: a product folder reached through a link (or a Windows
  * junction) belongs to the repository the link leads into, not to the folders around the link.
  */
-function inGitRepo(root: string): boolean {
+export function inGitRepo(root: string): boolean {
   let start: string
   try { start = realpathSync(root) } catch { start = path.resolve(/*turbopackIgnore: true*/ root) }
   for (let dir = start; ; dir = path.dirname(dir)) {
@@ -50,7 +50,7 @@ function inGitRepo(root: string): boolean {
  * plus new ones it doesn't ignore, never what .gitignore hides (null when git won't run there,
  * because MarkOS won't guess which files are ignored). Anywhere else, a short walk.
  */
-async function listFiles(root: string): Promise<{ files: string[]; git: boolean } | null> {
+export async function listFiles(root: string): Promise<{ files: string[]; git: boolean } | null> {
   if (inGitRepo(root)) {
     try {
       // -z: names exactly as they are, never quoted, so the secret-file check sees the real name.

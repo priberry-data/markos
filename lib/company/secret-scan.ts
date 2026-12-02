@@ -1,6 +1,8 @@
 // Key-shaped text, kept off founder-facing lists that show what agents wrote (What happened).
 // A model can echo a key it read; code hides the key-shaped part. The morning brief email also
-// matches this install's own secret values exactly (liveSecrets, holdsSecret).
+// matches this install's own secret values exactly (liveSecrets, holdsSecret), outside keys
+// (./outside-keys.ts, Slice 6b-0) included.
+import { storedOutsideSecrets } from './outside-keys'
 
 const PATTERNS: RegExp[] = [
   /sk-ant-[A-Za-z0-9_-]{8,}/g,              // Anthropic
@@ -13,6 +15,8 @@ const PATTERNS: RegExp[] = [
   /\bre_[A-Za-z0-9_]{20,}/g,                 // Resend
   /\br8_[A-Za-z0-9]{20,}/g,                  // Replicate
   /\bfc-[A-Za-z0-9]{20,}/g,                  // Firecrawl
+  /\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{10,}/g, // Stripe secret, restricted and publishable keys (6b-0)
+  /\bwhsec_[A-Za-z0-9]{10,}/g,               // Stripe webhook signing secret
   /\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:[^\s@]+@\S*/gi, // a URL with a password in it (database URLs)
   /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, // JWT
   /\b[0-9a-f]{40,}\b/gi,                     // long hex
@@ -38,12 +42,12 @@ const SECRET_NAME = /(?:_KEY|_TOKEN|_SECRET|_PASSWORD|_PASS|_PWD|_DSN)$|^DATA_UR
 
 /**
  * This install's own secret values, read when called: every env value whose name marks it as a
- * secret (…_KEY, …_TOKEN, …_SECRET, …_PASSWORD, the product database URLs DATA_URL_…) and the
- * local token. Empty and very short values are left out.
+ * secret (…_KEY, …_TOKEN, …_SECRET, …_PASSWORD, the product database URLs DATA_URL_…), the
+ * local token, and every key in outside-keys.json (6b-0). Empty and very short values are left out.
  */
-export function liveSecrets(env: Record<string, string | undefined> = process.env, localToken: string | null = null): string[] {
+export function liveSecrets(env: Record<string, string | undefined> = process.env, localToken: string | null = null, stored: string[] = storedOutsideSecrets()): string[] {
   const named = Object.entries(env).filter(([k]) => SECRET_NAME.test(k)).map(([, v]) => v)
-  return [...new Set([...named, localToken]
+  return [...new Set([...named, localToken, ...stored]
     .map(v => (v ?? '').trim())
     .filter(v => v.length >= MIN_SECRET_LENGTH))]
 }

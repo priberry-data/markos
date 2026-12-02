@@ -42,9 +42,11 @@ export interface AskTask {
   created_at: string
   finished_at: string | null
   parent_id?: string | null
-  /** Built from outside text: 'pasted' (the founder's paste) or 'customer'. */
+  /** Built from outside text: 'pasted' (the founder's paste), 'customer', or 'notes' (made by a run that read your notes folder). */
   tainted?: boolean
   taint_kind?: string | null
+  /** Read your notes folder and stayed unmarked (a root you asked for): a light label only (review 6b round 2). */
+  used_notes?: boolean
   /** What the work said on its way out, e.g. hand-offs it wasn't allowed to pass on. */
   outcome?: string | null
 }
@@ -155,11 +157,11 @@ async function workOf(ids: string[]): Promise<{ tasks: AskTask[]; gaps: GapOfAsk
   if (!ids.length) return { tasks: [], gaps: [] }
   const supabase = db()
   const [{ data: roots }, { data: gaps }] = await Promise.all([
-    supabase.from('tasks').select(`${TASK_COLS}, parent_id, tainted, taint_kind, outcome`).in('directive_id', ids).order('created_at'),
+    supabase.from('tasks').select(`${TASK_COLS}, parent_id, tainted, taint_kind, used_notes, outcome`).in('directive_id', ids).order('created_at'),
     supabase.from('gaps').select('id, directive_id, capability, state, draft').in('directive_id', ids).order('created_at'),
   ])
   const rootIds = (roots ?? []).map(t => t.id as string)
-  const { data: kids } = rootIds.length ? await supabase.from('tasks').select(`${TASK_COLS}, parent_id, tainted, taint_kind, outcome`).in('root_id', rootIds).order('created_at') : { data: [] }
+  const { data: kids } = rootIds.length ? await supabase.from('tasks').select(`${TASK_COLS}, parent_id, tainted, taint_kind, used_notes, outcome`).in('root_id', rootIds).order('created_at') : { data: [] }
   const seen = new Set<string>()
   const tasks = [...(roots ?? []), ...(kids ?? [])].filter(t => !seen.has(t.id as string) && seen.add(t.id as string)) as AskTask[]
   return { tasks, gaps: (gaps ?? []) as GapOfAsk[] }

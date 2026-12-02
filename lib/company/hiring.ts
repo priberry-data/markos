@@ -162,14 +162,20 @@ export async function proposeFromAsk(text: string, tainted: boolean): Promise<st
  */
 export async function maybePropose(): Promise<string[]> {
   const since = new Date(nowMs() - GAP_WINDOW_DAYS * DAY).toISOString()
-  const { data: gaps, error } = await db().from('gaps').select('capability, tainted, directive_id').gte('created_at', since).lte('created_at', nowIso())
+  const { data: gaps, error } = await db().from('gaps').select('capability, tainted, directive_id, task_id').gte('created_at', since).lte('created_at', nowIso())
   if (error) throw new Error(`Could not read the gaps: ${error.message}`)
+  // A gap from a run that read your notes counts as marked here (review 6b round 3): the task
+  // stays unmarked with the light label, but notes inform and never steer, and a hire is steering.
+  const taskIds = [...new Set((gaps ?? []).map(g => g.task_id as string | null).filter((x): x is string => !!x))]
+  const { data: informed, error: taskErr } = taskIds.length ? await db().from('tasks').select('id').in('id', taskIds).eq('used_notes', true) : { data: [], error: null }
+  if (taskErr) throw new Error(`Could not read the gaps' tasks: ${taskErr.message}`)
+  const fromNotes = new Set((informed ?? []).map(t => t.id as string))
   const askIds = [...new Set((gaps ?? []).map(g => g.directive_id as string | null).filter((x): x is string => !!x))]
   const { data: asks } = askIds.length ? await db().from('directives').select('id, text, tainted, origin').in('id', askIds) : { data: [] }
   const typed = new Map((asks ?? []).map(a => [a.id as string, { text: String(a.text ?? ''), tainted: a.tainted === true || a.origin !== 'founder' }]))
   const counts = new Map<RoleTag, number>()
   for (const g of gaps ?? []) {
-    const tag = roleTag({ capability: String(g.capability), tainted: g.tainted as boolean }, g.directive_id ? typed.get(g.directive_id as string) ?? null : null)
+    const tag = roleTag({ capability: String(g.capability), tainted: g.tainted === true || fromNotes.has(g.task_id as string) }, g.directive_id ? typed.get(g.directive_id as string) ?? null : null)
     if (tag) counts.set(tag, (counts.get(tag) ?? 0) + 1)
   }
   const made: string[] = []

@@ -19,7 +19,7 @@ import { readSource } from '../source'
 // The seats table (Slice 3a-1): the seed, the registry rules (R1), the level and capability
 // limits, and seat models that survive every place that loads the founder's model choices.
 
-const SEED = ['chief_of_staff', 'ea', 'cmo', 'sales', 'cfo', 'data', 'cpo', 'cto', 'qa', 'platform', 'cx', 'coo', 'gate']
+const SEED = ['chief_of_staff', 'ea', 'cmo', 'sales', 'cfo', 'data', 'cpo', 'cto', 'qa', 'platform', 'cx', 'coo', 'gate', 'support']
 const repo = path.resolve(__dirname, '../..')
 let sql: ReturnType<typeof postgres>
 
@@ -30,7 +30,7 @@ afterAll(async () => {
 })
 
 describe('the seed', () => {
-  it('holds exactly today\'s 13 seats (5a-2: the Checker), and every seat key the code uses is one of them (R1)', async () => {
+  it('holds exactly today\'s 14 seats (5a-2: the Checker; 6b-1: Support), and every seat key the code uses is one of them (R1)', async () => {
     const keys = (await listSeats()).map(s => s.key).sort()
     expect(keys).toEqual([...SEED].sort())
     // A hired seat's key (6a-2) has a name but no seed row: it joins only by a founder's click.
@@ -152,7 +152,7 @@ describe('the seed', () => {
     try {
       expect(await ensureSeats()).toBe(1)
       const seats = await listSeats()
-      expect(seats).toHaveLength(13)
+      expect(seats).toHaveLength(14)
       expect(seats.find(s => s.key === 'cx')!.owns).toEqual(cx.owns)
     } finally {
       await sql`insert into seats ${sql(cx)} on conflict (key) do nothing`

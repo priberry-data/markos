@@ -36,7 +36,9 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci --no-audit --no-fund
+      - name: npm ci (three tries; a registry hiccup is not a failure)
+        shell: bash
+        run: for n in 1 2 3; do npm ci --no-audit --no-fund && exit 0; echo "npm ci didn't work (try $n of 3)"; sleep $((15 * n)); done; exit 1
         if: steps.keys.outputs.run == 'yes'
       - name: the full-size Test on each hosted AI
         if: steps.keys.outputs.run == 'yes'
