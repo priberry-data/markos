@@ -48,6 +48,6 @@ describe('the database runtime’s system', () => {
   it('native-db.mjs checks it in install and start', () => {
     const src = readSource(path.join(__dirname, '../../scripts/native-db.mjs'))
     expect(src.slice(src.indexOf('async function install()'), src.indexOf('async function migrate()'))).toMatch(/runtimeTarget\(/)
-    expect(src.slice(src.indexOf('async function start()'), src.indexOf('function stop()'))).toMatch(/runtimeTarget\(/)
+    expect(src.slice(src.indexOf('async function start('), src.indexOf('function stop()'))).toMatch(/runtimeTarget\(/)
   })
 })

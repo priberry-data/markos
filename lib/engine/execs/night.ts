@@ -9,7 +9,8 @@ import { CapReached, ZERO_BILLED, billedRef, spendCapHit, spendScope, withNight,
 import { DEFAULT_BILLED_USD, billedCapFrom, billedUsd, isLocalModel, modelPriceUnknown, spendLabel, summariseSpend } from '@/lib/company/spend'
 import { describeFailure, startAgentRun, startLaunch } from '../orchestrator'
 import { notify } from '../store'
-import type { ExecKey, MorningBrief } from '../schemas'
+import { isHireKey, type ExecKey, type MorningBrief, type Platform, type TeamKey } from '../schemas'
+import { missingPlatforms } from '../agents/content'
 import { writeBrief } from './chief-of-staff'
 import { applyModelSettings, portfolio, type PortfolioProduct } from './context'
 import { runIntake } from './intake'
@@ -21,11 +22,11 @@ import { draftOutreach } from './customers'
 import { purgeOldEvents } from '@/lib/company/events'
 import { NOTHING_USABLE, aiCauseOf, faultOf, hhmm, type Fault } from '@/lib/company/faults'
 import { TRIPPED_TEXT, isWorking, limitable, listSeatsNow, turnedOffText } from '@/lib/company/seats'
-import { SeatOff, agentsFor, isSeatOff, trackSeatWork } from '@/lib/company/seat-of'
+import { SeatOff, agentsFor, hiredModelOf, isSeatOff, trackSeatWork } from '@/lib/company/seat-of'
 import type { SeatKey } from './team-status'
 import { seatName } from '@/lib/ui/seats'
 import { MADE_HERE, NEEDS_WEB, NEEDS_WEB_OR_FILES, madeOnLine, nextMorning, readyFallback } from '@/lib/company/fallback'
-import { MOVED, REPEAT_SKIPPED, atLimitText, isLimitText, limitCutText, type PlanStep } from '@/lib/company/planner'
+import { MOVED, REPEAT_SKIPPED, atLimitText, isLimitText, limitCutText, limitHeldText, type PlanStep } from '@/lib/company/planner'
 import { yoursQueued } from '@/lib/company/tonight'
 import { seatModel, withFallback } from '@/lib/company/llm'
 import type { QueuedTask } from '@/lib/company/routines'
@@ -33,7 +34,7 @@ import type { ModelRef } from '@/lib/llm/types'
 import { refToString } from '@/lib/llm/models'
 import { LocalOnlyRefused } from '@/lib/company/local'
 import { MOVED_ASIDE, Preempted, priorityOf, withPlace } from '@/lib/company/wakes'
-import { EXECS } from './roster'
+import { EXECS, profileFor } from './roster'
 import { hrefFor } from '@/lib/ui/route-map'
 import { sendMorningEmail } from '@/lib/company/brief-email'
 
@@ -87,7 +88,7 @@ export type LogEntry = {
   carried?: Record<string, number>
 }
 /** A step's seat: an exec key, or 'chief_of_staff'. */
-type Seat = ExecKey | 'chief_of_staff'
+type Seat = TeamKey | 'chief_of_staff'
 
 /**
  * How small tonight is (design §9, Pause and Away):
@@ -126,7 +127,7 @@ export const NIGHT_BILLED_USD = DEFAULT_BILLED_USD
  * countdowns: withdraw unanswered questions on a scoped night too (tests only; likewise).
  * resumedFrom: the interrupted night this one picks up (trigger 'resume', Slice 4b-1).
  */
-export async function startNight(trigger: NightTrigger = 'manual', opts: { onlyProducts?: string[]; budgets?: NightBudgets; routines?: boolean; breaker?: boolean; countdowns?: boolean; resumedFrom?: string } = {}): Promise<string> {
+export async function startNight(trigger: NightTrigger = 'manual', opts: { onlyProducts?: string[]; budgets?: NightBudgets; routines?: boolean; breaker?: boolean; countdowns?: boolean; trials?: boolean; scorecard?: boolean; resumedFrom?: string } = {}): Promise<string> {
   // Decided before the row is written, so a Paused night is a small night, never a refusal that
   // leaves a row stuck at "running" (which would block every later night).
   const small = smallNightFor(await holdState(), trigger)
@@ -162,7 +163,7 @@ export function isLateStart(at: Date): boolean {
   return at.getHours() >= MORNING_HOUR && at.getHours() < 20
 }
 
-type NightOpts = { onlyProducts?: string[]; small?: SmallNight; budgets?: NightBudgets; routines?: boolean; breaker?: boolean; countdowns?: boolean; token?: string; resumedFrom?: string }
+type NightOpts = { onlyProducts?: string[]; small?: SmallNight; budgets?: NightBudgets; routines?: boolean; breaker?: boolean; countdowns?: boolean; trials?: boolean; scorecard?: boolean; token?: string; resumedFrom?: string }
 
 export async function runNight(nightId: string, signal: AbortSignal, opts: NightOpts = {}) {
   // The night's lease (Slice 4b-1): renewed every minute on a timer. A renewal that finds the claim
@@ -218,6 +219,8 @@ async function runNightSteps(nightId: string, signal: AbortSignal, opts: NightOp
    * carried over and not run again (by step name, which names the product), so the brief covers both.
    */
   const doneBefore = new Set<string>()
+  /** When the night this one picks up started: a picked-up night is the same calendar night (trials, 6a review). */
+  let firstStartedAt = started.toISOString()
   /** Each seat's calls in the night this one picks up, done or not (5b-4: its limit counts them). */
   const carriedCalls = new Map<string, number>()
   if (opts.resumedFrom) {
@@ -242,6 +245,7 @@ async function runNightSteps(nightId: string, signal: AbortSignal, opts: NightOp
       void _carried
       log.push({ ...copy, detail: `${l.detail ? `${l.detail} ` : ''}(before MarkOS closed)` })
     }
+    if (prev?.started_at) firstStartedAt = prev.started_at as string
     const at = (prev?.log as LogEntry[] | undefined)?.at(-1)?.at ?? prev?.started_at
     log.push({
       at: nowIso(), step: 'Picked up', status: 'done', detail: `Last night stopped${at ? ` at ${hhmm(new Date(at as string))}` : ''} when MarkOS closed. Picking up where it stopped.`,
@@ -249,6 +253,10 @@ async function runNightSteps(nightId: string, signal: AbortSignal, opts: NightOp
     })
   }
   if (!opts.small) await resumeWaitingForNight().catch(() => 0)
+  // The seats on trial that are on as the night starts (6a review): only these can count it.
+  const trialSeatsAtStart = (!scoped || opts.trials) && !opts.small
+    ? await import('@/lib/company/seats').then(m => m.trialSeatsOn()).catch(() => [] as string[])
+    : []
   const { data: profile } = await supabase.from('profiles').select('night_budget_usd, run_budget_usd, night_billed_usd').eq('id', 1).maybeSingle()
   const budget = opts.budgets?.nightUsd ?? Number(profile?.night_budget_usd ?? 20)
   /** Billed per call (API keys), apart from the API-equivalent cap above (F3). Null in Settings: $5. */
@@ -323,7 +331,9 @@ async function runNightSteps(nightId: string, signal: AbortSignal, opts: NightOp
   let fallback: ModelRef | null = null
   let fallbackAt: Date | null = null
   /** A seat on a paid key while billed AI is at $0: its work is refused, so it isn't started (round 3). */
-  const paidOff = (seat: ExecKey) => !(billedCap > 0) && !fallback && billedRef(seatModel(seat))
+  // A hired seat (6a-2): its own model, else the model of the AI key it runs as.
+  const seatRef = (seat: TeamKey) => isHireKey(seat) ? (hiredModelOf(seat) ?? seatModel(profileFor(seat)!.agent)) : seatModel(seat)
+  const paidOff = (seat: TeamKey) => !(billedCap > 0) && !fallback && billedRef(seatRef(seat))
   const inScope = <T>(fn: () => Promise<T>) => (fallback ? withFallback(fallback, fn) : fn())
   /** Your asks refused at $0 tonight (a paid search or shape model): not tried again tonight (round 4). */
   const refusedTonight = new Set<string>()
@@ -343,8 +353,9 @@ async function runNightSteps(nightId: string, signal: AbortSignal, opts: NightOp
   let offSeats = await readOffSeats()
   /**
    * Each seat's calls tonight for its own night work (5b-4): one scope per seat for the whole night,
-   * counting only calls made as its own agents (so the Checker's read of its drafts isn't charged to
-   * it), with its limit, if any, as the scope's cap. Counted for every seat a limit can apply to,
+   * counting only calls that belong to it (seatOfCall, 6a-2: its own agents, and inside a hired
+   * seat's run every call but the Checker's, so the Checker's read of its drafts isn't charged to
+   * it and a hired Designer's calls as `creative` aren't Marketing's), with its limit, if any, as the scope's cap. Counted for every seat a limit can apply to,
    * so a limit set in the middle of the night counts what the seat already did tonight. Your own
    * asks never run inside it.
    */
@@ -352,13 +363,13 @@ async function runNightSteps(nightId: string, signal: AbortSignal, opts: NightOp
   const seatScopeOf = (seat: string): SpendScope => {
     let sc = seatScopes.get(seat)
     if (!sc) {
-      sc = spendScope({ scope: 'seat', agents: agentsFor(seat as SeatKey) }, { attempts: carriedCalls.get(seat) ?? 0 })
+      sc = spendScope({ scope: 'seat', seat, agents: agentsFor(seat as SeatKey) }, { attempts: carriedCalls.get(seat) ?? 0 })
       seatScopes.set(seat, sc)
     }
     // Read before every step: a limit changed or removed during the night applies from the next step.
     const limit = limits.get(seat)
     sc.maxAttempts = limit
-    sc.messages = limit ? { attempts: limitCutText(seatName(seat) ?? seat, limit) } : undefined
+    sc.messages = limit ? { attempts: limitCutText(seatName(seat) ?? seat, limit), held: limitHeldText(seatName(seat) ?? seat, limit) } : undefined
     return sc
   }
   /** Why this seat's step is skipped now that it is off. */
@@ -476,7 +487,7 @@ async function runNightSteps(nightId: string, signal: AbortSignal, opts: NightOp
         const fault = faultOf(err) ?? undefined
         const cause = aiCauseOf(err) ?? undefined
         // A model fault names the model that answered, for the model card (4b-4).
-        const model = fault === 'model' && seat ? refToString(fallback ?? seatModel(seat)) : undefined
+        const model = fault === 'model' && seat ? refToString(fallback ?? (seat === 'chief_of_staff' ? seatModel(seat) : seatRef(seat))) : undefined
         const stamped = (status: LogEntry['status'], detail?: string): LogEntry => ({ ...entry(status, detail), ...(fault ? { fault } : {}), ...(cause ? { cause } : {}), ...(model ? { model } : {}) })
         if (fallback && err instanceof LocalOnlyRefused) {
           // The model is no longer on this computer (an OLLAMA_HOST changed in the night): the
@@ -564,7 +575,7 @@ async function runNightSteps(nightId: string, signal: AbortSignal, opts: NightOp
     // name two repeats could share), logged with no AI call. A held repeat claims no period: if
     // tomorrow night is in the same period it runs then, else this run is skipped and says so (D5).
     const moved = new Map(plan.overflow.map(s => [s.key, s]))
-    const movedStep = async (key: string, name: string, seat: ExecKey) => {
+    const movedStep = async (key: string, name: string, seat: TeamKey) => {
       const held = moved.get(key)
       if (!held) return false
       log.push({ at: nowIso(), seat, step: name, status: 'skipped', detail: movedText(held) })
@@ -574,7 +585,7 @@ async function runNightSteps(nightId: string, signal: AbortSignal, opts: NightOp
     // A step the plan marked refused (its seat is on a paid key, billed AI is at $0): logged as
     // skipped before any task is written, so nothing piles up in the queue (round 3 of review 4a).
     const refusedPlan = new Set(plan.steps.filter(s => s.refused).map(s => s.key))
-    const refusedStep = async (key: string | null, name: string, seat: ExecKey, bySeat = true) => {
+    const refusedStep = async (key: string | null, name: string, seat: TeamKey, bySeat = true) => {
       // Once the night has moved to the fallback model on this computer, no paid key is used, so
       // the plan's refused marks no longer apply (round 4).
       if (!(key !== null && refusedPlan.has(key) && !fallback) && !(bySeat && paidOff(seat))) return false
@@ -629,7 +640,11 @@ async function runNightSteps(nightId: string, signal: AbortSignal, opts: NightOp
           task: 'Compute this week’s core numbers: total users, new sign-ups this week vs last, active users this week, the main key action, and paying users and revenue this month if those tables exist. Exclude test and internal accounts, and say how.',
         })
         await runTask(id, signal, { budgetUsd: runBudget })
-        return 'Core numbers computed from the database'
+        // The scorecard's draft (6a-5, D53): once per product, one AI call in this step's scope,
+        // so Analytics' limit counts it. It waits in Needs you; nothing reruns before Approve.
+        const { draftScorecard } = await import('@/lib/company/scorecard')
+        const drafted = await draftScorecard(c.id, signal).catch(err => { if (signal.aborted) throw err; console.error('[markos] could not draft the scorecard:', (err as Error).message); return 0 })
+        return drafted ? `Core numbers computed from the database; ${drafted} number${drafted === 1 ? '' : 's'} to watch wait for your Approve` : 'Core numbers computed from the database'
       }, 'data')
     }
 
@@ -659,10 +674,12 @@ async function runNightSteps(nightId: string, signal: AbortSignal, opts: NightOp
     if (!scoped || opts.routines) {
       const { dueTonight, runRoutine, releaseRun } = await import('@/lib/company/routines')
       for (const r of await dueTonight(nightDate)) {
-        const seat = (EXECS[r.seat as ExecKey] ? r.seat : undefined) as ExecKey | undefined
-        if (await movedStep(`repeat:${r.id}`, `Repeat · ${r.name}`, (seat ?? 'chief_of_staff') as ExecKey)) continue
+        // The repeat's seat, an exec or a hired seat (6a review), as runQueuedTasks reads it: its
+        // scope, limit, off check, breaker and $0 check all need it.
+        const seat = profileFor(r.seat)?.key
+        if (await movedStep(`repeat:${r.id}`, `Repeat · ${r.name}`, (seat ?? 'chief_of_staff') as TeamKey)) continue
         // Refused at $0: no period is claimed, so it runs once the cap allows (round 3).
-        if (await refusedStep(`repeat:${r.id}`, `Repeat · ${r.name}`, (seat ?? 'chief_of_staff') as ExecKey, !!seat)) continue
+        if (await refusedStep(`repeat:${r.id}`, `Repeat · ${r.name}`, (seat ?? 'chief_of_staff') as TeamKey, !!seat)) continue
         let taskId: string | null | undefined
         await step(`Repeat · ${r.name}`, async () => {
           if (taskId === undefined) taskId = await runRoutine(r, nightId, nightDate)
@@ -691,7 +708,10 @@ async function runNightSteps(nightId: string, signal: AbortSignal, opts: NightOp
       // Needs the web (D24): skipped in the fallback, even when the plan ran out inside it, and
       // then the product keeps its place at the front of the queue for tomorrow night.
       if (await step(`Marketing · ${p.name}`, stepSignal => marketingPass(p, signal, stepSignal), 'cmo', { needsWeb: true })) {
-        await supabase.from('products').update({ last_deep_night: nowIso() }).eq('id', p.id)
+        // A pass counts as done only when every platform due was written (6a-1). Otherwise the
+        // product keeps its place and the next night writes only the missing platforms.
+        const left = await missingPlatforms(p.id).catch(() => [] as Platform[])
+        if (!left.length) await supabase.from('products').update({ last_deep_night: nowIso() }).eq('id', p.id)
       } else {
         const last = log.at(-1)
         if (last?.step === `Marketing · ${p.name}` && last.status === 'skipped' && last.detail?.startsWith(ZERO_BILLED)) await skippedAtZero()
@@ -801,6 +821,29 @@ async function runNightSteps(nightId: string, signal: AbortSignal, opts: NightOp
     }
   }
 
+  // Trials (Slice 6a-3, D65, D66): a full night counts once toward each hired seat on trial that
+  // was on from its start; a night stopped because the AI provider failed doesn't count. A trial
+  // whose nights are up gets its day-14 card. Code only; nothing is answered.
+  if ((!scoped || opts.trials) && !signal.aborted && !opts.small) {
+    const { nightKey, trialNight } = await import('@/lib/company/breaker')
+    try {
+      // Counted by calendar night (the 07:00 it belongs to), never by night row.
+      if (trialNight(log)) { const { countTrialNights } = await import('@/lib/company/seats'); await countTrialNights(nightKey(firstStartedAt), trialSeatsAtStart) }
+      const { trialDueCards } = await import('@/lib/company/hiring')
+      await trialDueCards()
+    } catch (err) { console.error('[markos] could not count the trials:', (err as Error).message) }
+  }
+
+  // The scorecard (Slice 6a-5, D53): on a full night, every approved number reruns, read only,
+  // through data.ts at 0 AI calls. Never on a Paused or Away night.
+  if ((!scoped || opts.scorecard) && !signal.aborted && !opts.small) {
+    const { fullNight } = await import('@/lib/company/breaker')
+    if (fullNight(log)) {
+      const { rerunScorecards } = await import('@/lib/company/scorecard')
+      await rerunScorecards().catch(err => console.error('[markos] could not rerun the scorecard:', (err as Error).message))
+    }
+  }
+
   // 6. The morning brief — written even after a short night, so the founder
   //    always wakes up to an honest account.
   let brief: MorningBrief | null = null
@@ -829,7 +872,12 @@ async function runNightSteps(nightId: string, signal: AbortSignal, opts: NightOp
       // Claude plan or this computer is still written by its AI after other seats' paid keys
       // reached the cap. At $0 a billed brief is refused either way (reserveBilled).
       briefScope.billedUsd = billedRef(fallback ?? seatModel('chief_of_staff')) ? night.billedUsd : 0
-      brief = await inScope(() => withSpend(briefScope, () => writeBrief(nightId)))
+      // V8 (6a-1): the brief, and the clean-decisions call inside it, wait for a place like every
+      // night step, so on this computer an ask typed during the brief waits only for it and two
+      // calls never run at once. Not one Stop it moves aside (no preempt); its spend scope and the
+      // call kept for it are unchanged. It is a place of the night's own (lowest) priority.
+      brief = await inScope(() => withPlace({ name: 'Morning brief', seat: 'chief_of_staff', origin: 'night', signal },
+        () => withSpend(briefScope, () => writeBrief(nightId))))
       if (fallback) {
         brief = madeOn(brief)
         await nightRow().update({ brief })
@@ -957,11 +1005,20 @@ export const STILL_OPEN = 'Not run: an earlier night’s task for this is still 
  */
 export async function ownNightTask(signal: AbortSignal, row: Parameters<typeof createTasks>[0][number] & { productId: string; nightId: string }): Promise<string> {
   if (signal.aborted) throw new StopNight('Stopped by you.', 'stopped')
-  const { data: open, error } = await db().from('tasks').select('id, status').eq('origin', 'night').eq('exec', row.exec).eq('product_id', row.productId)
+  const { data: open, error } = await db().from('tasks').select('id, status, lease_until').eq('origin', 'night').eq('exec', row.exec).eq('product_id', row.productId)
     .is('parent_id', null).in('status', [...OPEN_STATUSES]).order('created_at').order('id').limit(1)
   if (error) console.error('[night] could not read the open tasks:', error.message)
-  const earlier = open?.[0]
+  const earlier = open?.[0] as { id: string; status: string; lease_until: string | null } | undefined
   if (!earlier) return nightTask(signal, row)
+  // V4 (6a-1): a task of its own still marked running whose lease ran out was cut off (MarkOS
+  // stopped mid-step). It goes back in the queue through the existing lease sweep, as boot would
+  // do, and is used again here. A live running task, or one waiting (perhaps for a weekly plan
+  // reset days away), is left alone and the step is skipped.
+  if (earlier.status === 'running' && (!earlier.lease_until || Date.parse(earlier.lease_until) < nowMs())) {
+    const { recoverItems } = await import('@/lib/company/work')
+    const back = await recoverItems(nowMs()).catch(err => { console.error('[night] could not requeue an interrupted task:', (err as Error).message); return [] })
+    if (back.some(t => t.id === earlier.id)) earlier.status = 'queued'
+  }
   if (earlier.status !== 'queued') throw new TaskNotRun(STILL_OPEN)
   await db().from('tasks').update({ night_id: row.nightId }).eq('id', earlier.id).eq('status', 'queued')
   return earlier.id as string
@@ -1004,11 +1061,11 @@ async function marketingPass(p: PortfolioProduct, signal: AbortSignal, stepSigna
   // run, then the step fails (or, when every one was refused at $0, is skipped), so the product's
   // last_deep_night is left alone and it keeps its place.
   const failed: Array<{ agent: string; err: unknown }> = []
-  const run = async (agent: 'content' | 'search' | 'distribution') => {
+  const run = async (agent: 'content' | 'search' | 'distribution', opts: { platforms?: Platform[] } = {}) => {
     try {
       // Nothing new starts once you pressed Stop (round 5).
       if (signal.aborted) throw new StopNight('Stopped by you.', 'stopped')
-      done.push(`${agent} ${await waitForRun(await startAgentRun(p.id, agent), stepSignal)}`)
+      done.push(`${agent} ${await waitForRun(await startAgentRun(p.id, agent, opts), stepSignal)}`)
     } catch (err) {
       // Stop (round 4): no further run starts once you pressed Stop, and the pass isn't waited on.
       // Marketing turned off (5a review, round 2): the same, and the step reads skipped.
@@ -1021,7 +1078,11 @@ async function marketingPass(p: PortfolioProduct, signal: AbortSignal, stepSigna
   }
   const { count: upcoming } = await supabase.from('content_items').select('id', { count: 'exact', head: true })
     .eq('product_id', p.id).in('status', ['draft', 'approved']).gte('scheduled_at', nowIso())
-  if ((upcoming ?? 0) < 5) await run('content')
+  // Partly written content (6a-1): the platforms the last calendar left unwritten are written
+  // first, and only they, however many posts are ahead; the written calendars stay.
+  const missing = await missingPlatforms(p.id)
+  if (missing.length) await run('content', { platforms: missing })
+  else if ((upcoming ?? 0) < 5) await run('content')
   for (const agent of ['search', 'distribution'] as const) {
     const { data: last } = await supabase.from('agent_outputs').select('created_at')
       .eq('product_id', p.id).eq('agent_name', agent).order('created_at', { ascending: false }).limit(1).maybeSingle()
@@ -1074,11 +1135,11 @@ async function waitForRun(runId: string, signal: AbortSignal): Promise<string> {
 
 async function runQueuedTasks(
   nightId: string,
-  step: (name: string, fn: (stepSignal: AbortSignal) => Promise<string | void>, seat?: ExecKey, opts?: { origin?: string | null; preemptible?: boolean; mine?: boolean }) => Promise<unknown>,
+  step: (name: string, fn: (stepSignal: AbortSignal) => Promise<string | void>, seat?: TeamKey, opts?: { origin?: string | null; preemptible?: boolean; mine?: boolean }) => Promise<unknown>,
   signal: AbortSignal,
   runBudget: number,
   onlyProducts: string[] | undefined,
-  paidOff: (seat: ExecKey) => boolean,
+  paidOff: (seat: TeamKey) => boolean,
   log: LogEntry[],
   save: () => Promise<void>,
   refusedTonight: Set<string>,
@@ -1096,7 +1157,8 @@ async function runQueuedTasks(
   const toCancel: QueuedTask[] = []
   const runnable = await queuedForNight(onlyProducts, 20, t => {
     if (refusedTonight.has(t.id)) return true
-    const off = !!EXECS[t.exec as ExecKey] && paidOff(t.exec as ExecKey)
+    const work = profileFor(t.exec as string)
+    const off = !!work && paidOff(work.key)
     if (off && (t.root_origin === 'founder' || t.root_unread)) waiting++
     else if (off) toCancel.push(t)
     return off
@@ -1119,7 +1181,8 @@ async function runQueuedTasks(
   const rank = (t: QueuedTask) => priorityOf('task', t.root_origin ?? t.origin)
   const sorted = runnable.sort((a, b) => rank(a) - rank(b) || order[a.priority as keyof typeof order] - order[b.priority as keyof typeof order])
   const run = async (t: QueuedTask) => {
-    const name = `${EXECS[t.exec as ExecKey]?.title ?? t.exec} · ${String(t.task).slice(0, 60)}`
+    const work = profileFor(t.exec as string)
+    const name = `${work?.title ?? t.exec} · ${String(t.task).slice(0, 60)}`
     await step(name, async stepSignal => {
       await db().from('tasks').update({ night_id: nightId }).eq('id', t.id)
       try {
@@ -1128,7 +1191,7 @@ async function runQueuedTasks(
         if (zeroBilled(err)) refusedTonight.add(t.id)
         throw err
       }
-    }, (EXECS[t.exec as ExecKey] ? t.exec : undefined) as ExecKey | undefined, { origin: t.root_origin ?? t.origin, preemptible: true, mine: yoursQueued(t) })
+    }, work?.key, { origin: t.root_origin ?? t.origin, preemptible: true, mine: yoursQueued(t) })
     const last = log[log.length - 1]
     return last?.step === name && last.detail === MOVED_ASIDE
   }

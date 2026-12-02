@@ -50,6 +50,7 @@ async function waitFor<T>(fn: () => Promise<T | null | undefined | false>, ms = 
 beforeAll(async () => { await resetControls(); setFakeHandler(fake) })
 afterEach(() => setFakeHandler(fake))
 afterAll(async () => {
+  await db().from('decisions').delete().in('kind', ['hire', 'trial']) // 6a-3: gaps and typed asks can make hire cards
   await db().from('tasks').delete().like('task', 'TEST: events%')
   if (asks.length) await db().from('directives').delete().in('id', asks)
   await db().from('agent_runs').delete().like('run_type', 'seat:%').gte('started_at', started)

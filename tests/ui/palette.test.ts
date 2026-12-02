@@ -59,10 +59,10 @@ describe('the commands', () => {
     for (const h of ['/', '/asks', '/review', '/team', '/what-happened', '/settings', '/team/cmo', '/team/data', '/settings#your-ai', '/settings#spend']) expect(hrefs).toContain(h)
     // One product: Settings → Your product covers it.
     expect(hrefs.some(h => h?.startsWith('/products/'))).toBe(false)
-    // Two: each product's own page, a route that exists (Products tabs moved to Slice 6).
+    // Two: each product's Overview tab (6a-4), a route that exists.
     const two = commands({ ...base, products: [{ id: 'p1', name: 'Tare' }, { id: 'p2', name: 'Crumple' }] }).map(c => c.href)
-    expect(two.filter(h => h?.startsWith('/products/'))).toEqual(['/products/p1/edit', '/products/p2/edit'])
-    expect(readSource('app/(dashboard)/products/[id]/edit/page.tsx')).toContain('export default')
+    expect(two.filter(h => h?.startsWith('/products/'))).toEqual(['/products/p1/overview', '/products/p2/overview'])
+    expect(readSource('app/(dashboard)/products/[id]/overview/page.tsx')).toContain('export default')
   })
 
   it('a seat that isn’t one is left out; the week page shows only once it exists', () => {

@@ -45,6 +45,9 @@ export function WeekSummary({ week, compact = false }: { week: WeekView; compact
       <div className="space-y-3" data-week-summary>
         <h3 className="font-semibold text-mk-text">Your week</h3>
         <ul className="list-disc space-y-1 pl-5 text-sm text-mk-body">{week.numbers.map((t, i) => <li key={i}>{t}</li>)}</ul>
+        {week.exceptions.length > 0 && (
+          <ul aria-label="Numbers past their watch-out line" className="list-disc space-y-1 pl-5 text-sm text-mk-body">{week.exceptions.map((t, i) => <li key={i}>{t}</li>)}</ul>
+        )}
         <Cuts cuts={week.cuts} perDay={week.minutes.perDay} />
         <Link href={WEEK_HREF} className={link}>The whole week</Link>
       </div>
@@ -60,6 +63,7 @@ export function WeekSummary({ week, compact = false }: { week: WeekView; compact
       ]} />
       <List title="AI calls by team member" items={week.spend.map(s => `${s.name}: ${s.line}`)} empty="No AI calls this week." />
       <List title="Goals" items={week.goals} empty="No active goals. Add one in Settings → Goals." />
+      {week.exceptions.length > 0 && <List title="Numbers past their watch-out line" items={week.exceptions} />}
       <List title="How each team member did" items={[...(week.yourAi ? [week.yourAi] : []), ...week.health.map(h => `${h.name}: ${h.line}`)]} empty="No faults, trips, Couldn’t do it or flags this week." />
       <List title="What customers raised" items={week.customers ? [week.customers] : []} empty="No customer notes this week." />
       <div className={`${card} space-y-2`}>

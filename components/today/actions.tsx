@@ -28,16 +28,27 @@ function useAnswer(itemKey: string) {
     setBusy(verb)
     try {
       const res = await fetch('/api/needs-you', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(option === undefined ? { key: itemKey, verb } : { key: itemKey, verb, option }) })
-      const json = await res.json().catch(() => ({})) as { error?: string; directiveId?: string; already?: boolean; did?: string }
+      const json = await res.json().catch(() => ({})) as { error?: string; directiveId?: string; already?: boolean; gone?: boolean; did?: string; seat?: string; queued?: boolean; until?: string; days?: number }
       if (res.status === 423) { toast.error('Paused. Resume to give the team new work.'); return }
       if (!res.ok) { toast.error(json.error ?? 'That didn’t go through. Try again.'); return }
-      if (verb === 'approve' && json.directiveId) {
+      // A day-14 card that outlived its trial (6a review): cleared, and nothing changed.
+      if (json.gone) {
+        toast.success('That trial had already ended, so the card was cleared. Nothing changed.')
+      } else if (verb === 'approve' && json.directiveId) {
         const id = json.directiveId
         toast.success('Approved. The team is on it.', { action: { label: 'See it in Asks', onClick: () => router.push(askHref(id)) } })
+      } else if (verb === 'approve' && json.queued) {
+        toast.success('Approved. Two roles are on trial, so a Start card waits in Needs you.')
+      } else if (verb === 'approve' && json.seat && option === undefined) {
+        toast.success('Added to the team. Its trial of 14 full nights has started.')
+      } else if (verb === 'approve' && json.seat) {
+        toast.success(option === 'keep' ? 'Kept. The trial is over.' : option === 'extend' ? 'Extended by 7 full nights.' : 'Retired. Its words went back.')
       } else if (verb === 'approve' && json.did) {
         toast.success(json.did === 'draft' ? 'The draft is ready. It’s on the ask, nothing was sent.'
           : json.did === 'fix' ? 'Done. The rest is with you.'
           : 'Added to your to-dos.')
+      } else if (verb === 'not_now' && json.days) {
+        toast.success(`Hidden for ${json.days} days`)
       } else if (verb === 'not_now') {
         toast.success('Hidden until tomorrow morning')
       } else if (verb === 'no') {
@@ -65,6 +76,35 @@ function fillAskBar(detail: AskEventDetail, tainted: boolean) {
 
 /** What a marked decision's button says: no one-click answer, only your own words. */
 export const WRITE_IT = 'Write it in the Ask bar'
+
+/**
+ * A hire proposal (6a-3): Approve (or Start, for one that waited for a trial place) · Not now ·
+ * No. A planned role has no Approve. No Edit: the roles are fixed.
+ */
+export function HireActions({ itemKey, title, planned = false, start = false }: { itemKey: string; title: string; planned?: boolean; start?: boolean }) {
+  const { busy, answer } = useAnswer(itemKey)
+  return (
+    <div role="group" aria-label={`Your answer: ${title}`} className="flex flex-wrap items-center gap-2">
+      {planned
+        ? <span className="text-sm text-mk-muted">Planned · in a later release</span>
+        : <button type="button" className={primary} disabled={busy !== null} onClick={() => answer('approve')}>{busy === 'approve' && <Dot />}{start ? 'Start' : 'Approve'}</button>}
+      <button type="button" className={plain} disabled={busy !== null} onClick={() => answer('not_now')}>{busy === 'not_now' && <Dot />}Not now</button>
+      {!start && <button type="button" className={quiet} disabled={busy !== null} onClick={() => answer('no')}>{busy === 'no' && <Dot />}No</button>}
+    </div>
+  )
+}
+
+/** The day-14 card (6a-3): Keep · Extend · Retire. Nothing happens until you click one. */
+export function TrialActions({ itemKey, title, extended = false }: { itemKey: string; title: string; extended?: boolean }) {
+  const { busy, answer } = useAnswer(itemKey)
+  return (
+    <div role="group" aria-label={`Your answer: ${title}`} className="flex flex-wrap items-center gap-2">
+      <button type="button" className={primary} disabled={busy !== null} onClick={() => answer('approve', 'keep')}>{busy === 'approve' && <Dot />}Keep</button>
+      {!extended && <button type="button" className={plain} disabled={busy !== null} onClick={() => answer('approve', 'extend')}>Extend</button>}
+      <button type="button" className={plain} disabled={busy !== null} onClick={() => answer('approve', 'retire')}>Retire</button>
+    </div>
+  )
+}
 
 /** Approve · Edit · Not now · No, on a decision from the morning brief. */
 export function DecisionActions({ itemKey, recommendation, exec, question, tainted = false }: { itemKey: string; recommendation: string; exec: string | null; question: string; tainted?: boolean }) {
@@ -244,6 +284,17 @@ export function SetupActions({ itemKey, title }: { itemKey: string; title: strin
   return (
     <div role="group" aria-label={`Your answer: ${title}`} className="flex flex-wrap items-center gap-2">
       <button type="button" className={quiet} disabled={busy !== null} onClick={() => answer('not_now')}>{busy === 'not_now' && <Dot />}Not now</button>
+    </div>
+  )
+}
+
+/** The scorecard's draft (6a-5): Approve · No. */
+export function ScorecardActions({ itemKey, title }: { itemKey: string; title: string }) {
+  const { busy, answer } = useAnswer(itemKey)
+  return (
+    <div role="group" aria-label={`Your answer: ${title}`} className="flex flex-wrap items-center gap-2">
+      <button type="button" className={primary} disabled={busy !== null} onClick={() => answer('approve')}>{busy === 'approve' && <Dot />}Approve</button>
+      <button type="button" className={quiet} disabled={busy !== null} onClick={() => answer('no')}>{busy === 'no' && <Dot />}No</button>
     </div>
   )
 }

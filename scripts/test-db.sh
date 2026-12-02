@@ -17,7 +17,7 @@ if [ "$MARKOS_DB" = "native" ] || ! docker info >/dev/null 2>&1; then
   NODE="$HOME/.local/node-arm64/bin/node"; [ -x "$NODE" ] || NODE="$(command -v node)"
   if [ "$1" = "reset" ]; then "$NODE" "$REPO/scripts/native-db.mjs" stop >&2 || true; rm -rf "$MARKOS_NATIVE_DIR/data"; fi
   "$NODE" "$REPO/scripts/native-db.mjs" install >&2
-  "$NODE" "$REPO/scripts/native-db.mjs" start >&2
+  "$NODE" "$REPO/scripts/native-db.mjs" start --retry-once >&2
   "$NODE" "$REPO/scripts/native-db.mjs" env
   exit 0
 fi

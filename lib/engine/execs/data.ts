@@ -30,7 +30,9 @@ export function checkQuery(raw: string): { ok: true; sql: string } | { ok: false
   const sql = raw.replace(/--[^\n]*/g, ' ').replace(/\/\*[\s\S]*?\*\//g, ' ').trim().replace(/;\s*$/, '')
   if (!sql) return { ok: false, reason: 'empty query' }
   if (sql.includes(';')) return { ok: false, reason: 'only one statement is allowed' }
-  if (!/^(select|with)\b/i.test(sql)) return { ok: false, reason: 'only SELECT or WITH queries are allowed' }
+  // Whitespace after the first word, as the scorecard table's CHECK asks (6a review): "select(1)"
+  // fails both, never one only.
+  if (!/^(select|with)\s/i.test(sql)) return { ok: false, reason: 'only SELECT or WITH queries are allowed' }
   // Check the query with string literals blanked, so a value like 'update' isn't mistaken for a command.
   const code = sql.replace(/'(?:[^']|'')*'/g, "''")
   const bad = code.match(FORBIDDEN)

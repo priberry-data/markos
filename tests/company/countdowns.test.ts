@@ -126,7 +126,7 @@ describe('the countdown', () => {
 
   it('past 9 open decisions, the lowest-ranked one that isn’t a gap card gets 3 days', async () => {
     at(0)
-    const { count } = await db().from('decisions').select('id', { count: 'exact', head: true }).in('state', ['open', 'not_now'])
+    const { count } = await db().from('decisions').select('id', { count: 'exact', head: true }).in('state', ['open', 'not_now']).not('kind', 'in', '(hire,trial)')
     const made: string[] = []
     for (let i = 0; i < Math.max(1, CAP_OPEN + 1 - (count ?? 0)); i++) {
       at(i / 1000)
@@ -145,7 +145,7 @@ describe('the countdown', () => {
 
   it('the cap never cuts short one you pressed Keep it on; the next lowest gets the 3 days (review 4b)', async () => {
     at(0)
-    const { count } = await db().from('decisions').select('id', { count: 'exact', head: true }).in('state', ['open', 'not_now'])
+    const { count } = await db().from('decisions').select('id', { count: 'exact', head: true }).in('state', ['open', 'not_now']).not('kind', 'in', '(hire,trial)')
     const made: string[] = []
     for (let i = 0; i < Math.max(2, CAP_OPEN + 1 - (count ?? 0)); i++) {
       at(i / 1000)

@@ -47,9 +47,16 @@ export function atLimitText(name: string, calls: number): string {
 export function limitCutText(name: string, calls: number): string {
   return `${name} reached its limit of ${calls} AI call${calls === 1 ? '' : 's'} tonight, so this stopped before it finished. It runs again tomorrow night.`
 }
-/** True for either line above's message, as a marketing run's error carries it back. */
+/**
+ * V1 (6a-1): a call refused because the limit's last place is held by another call still
+ * finishing, with fewer calls counted than the limit. It never says "reached".
+ */
+export function limitHeldText(name: string, calls: number): string {
+  return `${name} stopped at its limit of ${calls} AI call${calls === 1 ? '' : 's'} tonight. A call that was still finishing counts toward it.`
+}
+/** True for any line above's message, as a marketing run's error carries it back. */
 export function isLimitText(message: string | null | undefined): boolean {
-  return !!message && / (?:is at|reached) its limit of \d+ AI calls? (?:a night|tonight)/.test(message)
+  return !!message && / (?:is at|reached|stopped at) its limit of \d+ AI calls? (?:a night|tonight)/.test(message)
 }
 
 /** The kinds the night can hold back by name (lib/engine/execs/night.ts). */

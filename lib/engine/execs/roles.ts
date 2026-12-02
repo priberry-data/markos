@@ -4,6 +4,8 @@
 // For each seat: why it exists, what it does and when, what it may decide on
 // its own, what always comes to the founder, and what it hands over.
 
+import { HIREABLE } from '@/lib/company/templates'
+
 export interface Role {
   key: string
   name: string
@@ -16,6 +18,20 @@ export interface Role {
   needsYou: string[]
   produces: string[]
   group: 'office' | 'execs' | 'teams' | 'marketing'
+}
+
+/**
+ * A hired seat's role card (Slice 6a-2), from its template (lib/company/templates.ts), for its
+ * room on Team. Null for anything that isn't a hireable template.
+ */
+export function hiredRole(key: string): Role | null {
+  const t = HIREABLE.find(h => h.key === key)
+  if (!t) return null
+  return {
+    key: t.key, name: t.name, title: t.name, reportsTo: 'founder', group: 'teams',
+    purpose: `${t.name}: ${t.role}.`, duties: [t.firstWeek], when: 'When there is work for it.',
+    decidesAlone: [], needsYou: [t.never], produces: [],
+  }
 }
 
 export const ROLES: Role[] = [

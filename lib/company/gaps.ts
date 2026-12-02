@@ -7,6 +7,7 @@
 //
 // A card from marked work (a customer's words or text the founder pasted) takes no one-click
 // answer at all: only Not now, No, or the founder's own words in the Ask bar.
+import { HIREABLE } from './templates'
 import { z } from 'zod'
 import { db } from '@/lib/db'
 import { nowIso } from '@/lib/utils/clock'
@@ -53,10 +54,12 @@ export function unownedText(capability: string): string {
 export function seatOffKey(capability: string): string | null {
   return capability.startsWith('seat_off:') ? capability.slice('seat_off:'.length) || null : null
 }
-// The SQL question (markos_gap_question) spells these out too, so both say the same.
+// The SQL question (markos_gap_question) spells these out too, so both say the same. Hired seats
+// (6a-2) by their template's name.
 const SEAT_OFF_NAMES: Record<string, string> = {
   gate: 'Checker', cmo: 'Marketing', sales: 'Sales', cfo: 'Money', data: 'Analytics', cpo: 'Product',
   cto: 'Engineering', qa: 'Quality checks', platform: 'Platform', cx: 'Customers',
+  ...Object.fromEntries(HIREABLE.map(t => [t.key, t.name])),
 }
 
 // ── the options, fixed by code ────────────────────────────────────────────────────────────────
@@ -105,6 +108,8 @@ export async function recordGap(g: GapInput): Promise<string> {
   if (error) throw new Error(`Could not record what the team can't do: ${error.message}`)
   const { error: cardErr } = await db().rpc('markos_gap_card', { p_gap: data.id })
   if (cardErr) throw new Error(`Could not put the gap in Needs you: ${cardErr.message}`)
+  // 3 gaps with one role tag in 14 days make a hire proposal (6a-3, D63). Never fails the gap.
+  await import('./hiring').then(h => h.maybePropose()).catch(err => console.error('[markos] could not check for a hire proposal:', (err as Error).message))
   return data.id as string
 }
 

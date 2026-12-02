@@ -12,10 +12,13 @@ import { hrefFor } from '@/lib/ui/route-map'
 
 export const dynamic = 'force-dynamic'
 
-export default async function StrategyPage({ params }: { params: Promise<{ seat: string }> }) {
+export default async function StrategyPage({ params, searchParams }: { params: Promise<{ seat: string }>; searchParams?: Promise<{ product?: string }> }) {
   if ((await params).seat !== 'cmo') notFound()
   const supabase = db()
-  const { product } = await getActiveProduct(supabase)
+  // ?product=<id> (a product's Overview, 6a review): that product, without changing the selection.
+  const { product: wanted } = (await searchParams) ?? {}
+  const { product } = await getActiveProduct(supabase, wanted || undefined)
+  if (wanted && !product) notFound()
   if (!product) return null
 
   const [{ data: brain }, { count: sourceCount }, { data: revising }] = await Promise.all([

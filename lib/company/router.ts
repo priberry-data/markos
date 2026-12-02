@@ -10,7 +10,7 @@
 import { routedTier } from './tiers'
 import { db } from '@/lib/db'
 import { CHARTER } from '@/lib/engine/charter'
-import { EXEC_KEYS, RETIRED_SEAT_KEYS, RecordAnswerSchema, RouterSchema, type ExecKey, type RouterOutput } from '@/lib/engine/schemas'
+import { TEAM_KEYS, RETIRED_SEAT_KEYS, RecordAnswerSchema, RouterSchema, type TeamKey, type RouterOutput } from '@/lib/engine/schemas'
 import { wake } from './wakes'
 import { randomUUID } from 'node:crypto'
 import { LEASE, LeaseLost, leaseUntil } from './work'
@@ -112,6 +112,11 @@ export async function submitAsk(input: {
   decisionId?: string | null
   /** The call band the Ask bar showed when it was sent (lib/company/price.ts). */
   price?: { calls: [number, number]; label: string; usd?: [number, number] } | null
+  /**
+   * The words a hire proposal may read, when not all of `text` is yours alone (6a review): your
+   * answer to a clarify question carries Myra's model-written question, which never counts.
+   */
+  roleWords?: string
 }): Promise<string> {
   if (!ASK_ORIGINS.includes(input.origin)) throw new Error('An ask needs an origin: who asked for it.')
   // Refused before the row is written: a Paused ask never sits at "routing".
@@ -132,6 +137,12 @@ export async function submitAsk(input: {
   }).select('id').single()
   if (error) throw new Error(`Could not save the instruction: ${error.message}`)
   const id = data.id as string
+  // An ask you typed that names a role ("we need a designer") makes a hire proposal (6a-3, D63).
+  // Your own unmarked words only (never a question the model wrote); never fails the ask.
+  if (input.origin === 'founder' && !tainted) {
+    const words = input.roleWords ?? text
+    await import('./hiring').then(h => h.proposeFromAsk(words, tainted)).catch(() => null)
+  }
   // Through the scheduler (Slice 4b-2): routing your ask goes before any other waiting work.
   wake('route', id)
   return id
@@ -396,7 +407,7 @@ export async function routeAsk(id: string, signal?: AbortSignal): Promise<Routed
     const reg = toRegistry(seats)
     const taskSeatKeys = seats.filter(s => isTaskSeat(seats, s.key)).map(s => s.key)
     // Off or tripped (5a-5): still named, so their work becomes a card Myra can draft, never lost.
-    const offSeats = seats.filter(s => (EXEC_KEYS as readonly string[]).includes(s.key) && s.status !== 'retired' && !RETIRED_SEAT_KEYS.includes(s.key) && !isWorking(s)).map(s => s.key)
+    const offSeats = seats.filter(s => (TEAM_KEYS as readonly string[]).includes(s.key) && s.status !== 'retired' && !RETIRED_SEAT_KEYS.includes(s.key) && !isWorking(s)).map(s => s.key)
     const asks = await threadAsks(d)
     const tasks = await tasksOf(asks.map(a => a.id))
     const follow = d.target_exec ? undefined : lastSeats(asks, tasks).filter(s => taskSeatKeys.includes(s))
@@ -468,7 +479,7 @@ async function settleRouted(d: DirectiveRow & { pasted: PastedRange[] }, routed:
   }
   const byName = new Map(products.map(p => [p.name.toLowerCase(), p.id]))
   const rows = routed.parts.map((p, i) => ({
-    exec: p.seat as ExecKey,
+    exec: p.seat as TeamKey,
     productId: p.product ? byName.get(p.product.toLowerCase()) ?? null : null,
     task: p.product && !byName.has(p.product.toLowerCase()) ? `${p.task} (about: ${p.product})` : p.task,
     why: p.why, priority: p.priority, due: p.due, tier: routedTier(p.tier, p.needs, d.tainted), checks: p.checks,

@@ -1,10 +1,10 @@
 import { db } from '@/lib/db'
 import { pendingCounts } from '../status'
-import type { ExecKey } from '../schemas'
+import type { TeamKey } from '../schemas'
 import { businessFacts, renderRepoFacts, repoFacts } from './facts'
 import { qaFacts } from './qa'
 import { customerFacts } from './customers'
-import { EXECS } from './roster'
+import { profileFor } from './roster'
 import { marketingRuns } from '@/lib/engine/runs'
 import { shown } from '@/lib/company/marks'
 import { nowMs } from '@/lib/utils/clock'
@@ -59,11 +59,12 @@ async function platformFacts(since: Date): Promise<string> {
   ].join('\n\n')
 }
 
-export async function execFacts(exec: ExecKey, productId: string | null, since: Date, readPaths: string[]): Promise<string> {
+export async function execFacts(exec: TeamKey, productId: string | null, since: Date, readPaths: string[]): Promise<string> {
   const parts: string[] = [await businessFacts(productId, since)]
   const supabase = db()
 
-  if (EXECS[exec].repo) {
+  // A hired seat (6a-2) gets the business facts and, with files, its repos; the rest below is per exec.
+  if (profileFor(exec)?.repo) {
     const repos = await Promise.all(readPaths.map(p => repoFacts(p, since)))
     parts.push(`Repos (read-only; you may open files in them):\n${renderRepoFacts(repos)}`)
   }

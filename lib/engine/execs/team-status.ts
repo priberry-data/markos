@@ -1,14 +1,17 @@
 import { db } from '@/lib/db'
 import { OPEN_STATUSES, isOpen } from '@/lib/company/words'
-import type { ExecReport } from '../schemas'
+import { HIRE_KEYS, type ExecReport, type HireKey } from '../schemas'
 import { now as clockNow } from '@/lib/utils/clock'
 
 // What each member of the team is doing right now — for their card on Home
 // and their own page. Everything here is read from real records.
 
 // 'gate' is the Checker (Slice 5a-2): a seat of its own, beside Myra, that runs as `director`.
+// The seed seats, in Team's order. A role you add (6a, lib/company/templates.ts) is a seat too
+// (SeatKey includes its key), but it exists only once you approved it: lists of hired seats are
+// read from the seats table, never from this constant.
 export const SEATS = ['chief_of_staff', 'gate', 'cmo', 'sales', 'cfo', 'data', 'cpo', 'cto', 'qa', 'platform', 'cx'] as const
-export type SeatKey = (typeof SEATS)[number]
+export type SeatKey = (typeof SEATS)[number] | HireKey
 
 export interface SeatStatus {
   seat: SeatKey
@@ -30,7 +33,8 @@ export async function teamStatus(): Promise<Record<SeatKey, SeatStatus>> {
     supabase.from('nights').select('status, brief, log, started_at').order('started_at', { ascending: false }).limit(1).maybeSingle(),
   ])
   const out = {} as Record<SeatKey, SeatStatus>
-  for (const seat of SEATS) {
+  // Hired seats (6a-2) too: a key with no row simply reads idle, and only rows reach the roster.
+  for (const seat of [...SEATS, ...HIRE_KEYS] as SeatKey[]) {
     const mine = (open ?? []).filter(t => t.exec === seat)
     // Running or in its clean-up step: working now. Anything else open is waiting its turn.
     const running = mine.find(t => t.status === 'running' || t.status === 'in_review')

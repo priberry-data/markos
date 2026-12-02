@@ -16,7 +16,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { billedHold, billedOff, billedRef, deadlineForRef, guarded } from './call'
 import { LocalOnlyRefused, fallbackAllowed, onThisComputer } from './local'
 import { keepEverythingLocal } from './privacy'
-import { refuseIfSeatOff, seatGate } from './seat-of'
+import { hiredModelFor, refuseIfSeatOff, seatGate } from './seat-of'
 
 export * from '@/lib/llm'
 
@@ -74,7 +74,19 @@ export function seatModel(agent: AgentKey): ModelRef {
 /** The model a call will reach, before lib/llm picks it (the same order lib/llm uses). */
 export function targetModel(agent: AgentKey, args: CallArgs): ModelRef {
   const stand = seatShared.__markosTestSeatModels?.[agent]
-  return args.model ?? stand ?? (args.tier === 'shape' ? shapeModelFor(agent) : modelFor(agent))
+  return args.model ?? stand ?? hiredModelFor(agent) ?? (args.tier === 'shape' ? shapeModelFor(agent) : modelFor(agent))
+}
+
+/**
+ * A hired seat's own model (Slice 6a-2), set on the call so lib/llm uses it: inside that seat's
+ * runs only (seatOfCall), for every call that isn't a web search with no model of its own (those
+ * keep the search list of the AI key it runs as), the shaping step included. Outside a hired
+ * seat's run, or with the seat on the team's AI, the call is unchanged.
+ */
+export function withHiredModel<A extends CallArgs>(agent: AgentKey, args: A): A {
+  if (args.model || args.grounded) return args
+  const hired = hiredModelFor(agent)
+  return hired ? { ...args, model: hired } : args
 }
 
 /** The model a call will really reach: the night's fallback model when one is set (4a-4), else targetModel. */
@@ -114,6 +126,9 @@ export function searchModelFor(agent: AgentKey): ModelRef | null {
 /** Can this agent's model open files itself? Never while everything stays on this computer. */
 export function canReadFiles(agent: AgentKey): boolean {
   if (keepEverythingLocal()) return false
+  // A hired seat on its own model (6a-2): that model decides, by lib/llm's rule.
+  const hired = hiredModelFor(agent)
+  if (hired) return hired.provider === 'claude-code' || hired.provider === 'fake'
   return llm.canReadFiles(agent)
 }
 
@@ -142,7 +157,7 @@ export async function generateText(ctx: CallContext, args: Parameters<typeof llm
   // Turn off aborts it, and every try, repair and limiter turn reads the seat again). Myra and the
   // full-size Test pass.
   await refuseIfSeatOff(ctx.agent, (args as { purpose?: string }).purpose)
-  const f = inFallback(unbilledSearch(ctx.agent, args), 'text', opts)
+  const f = inFallback(withHiredModel(ctx.agent, unbilledSearch(ctx.agent, args)), 'text', opts)
   assertAllowed(ctx, f.args, 'text')
   return guarded(ctx, c => llm.generateText(c, f.args), { ...f.opts, billed: billedHold([reachableModels(ctx.agent, f.args, 'text')]), gate: seatGate(ctx.agent, (args as { purpose?: string }).purpose) })
 }
@@ -152,7 +167,7 @@ export async function generateObject<T>(ctx: CallContext, args: Parameters<typeo
   // Turn off aborts it, and every try, repair and limiter turn reads the seat again). Myra and the
   // full-size Test pass.
   await refuseIfSeatOff(ctx.agent, (args as { purpose?: string }).purpose)
-  const f = inFallback(args, 'object', opts)
+  const f = inFallback(withHiredModel(ctx.agent, args), 'object', opts)
   assertAllowed(ctx, f.args, 'object')
   return guarded(ctx, c => llm.generateObject<T>(c, f.args), { ...f.opts, billed: billedHold([reachableModels(ctx.agent, f.args, 'object')]), gate: seatGate(ctx.agent, (args as { purpose?: string }).purpose) })
 }

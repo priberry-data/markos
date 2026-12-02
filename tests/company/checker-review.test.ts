@@ -435,12 +435,19 @@ describe.skipIf(!process.env.MARKOS_TEST_DB_URL)('the Checker after review (test
       return { text: '{}' }
     })
     expect(await checkGroup(await group(d.id))).toEqual(['flagged'])
-    // The review ends with a pass of the original words: not stored; the post reads not checked.
-    expect(await checkRunDrafts('post', output, 'content', { issues: [] }, null, fences)).toEqual(['not_checked'])
+    // The review ends with a pass of the original words: not stored. The newer check is left as it
+    // is (5a item 105(b), 6a-1: a fenced-out verdict never overwrites a newer check).
+    expect(await checkRunDrafts('post', output, 'content', { issues: [] }, null, fences)).toEqual(['flagged'])
     const now = await checked(d.id)
-    expect(now!.state).not.toBe('passed')
-    expect(now).toMatchObject({ state: 'not_checked', why_not: CHANGED_WHILE_READ })
-    expect(now!.tries ?? 0).toBe(0)
+    expect(now!.state).toBe('flagged')
+    // Words edited during the read, no newer check: the draft reads "Not checked yet".
+    const edited = await post({ title: 'TEST review edited while read', body: 'Original words.', output_id: output })
+    const before = await fenceRunDrafts('post', output)
+    await db().from('content_items').update({ body: 'Edited while the review read it.', updated_at: new Date(Date.now() + 1000).toISOString() }).eq('id', edited.id)
+    expect(await checkRunDrafts('post', output, 'content', { issues: [] }, null, before)).toContain('not_checked')
+    const read = await checked(edited.id)
+    expect(read).toMatchObject({ state: 'not_checked', why_not: CHANGED_WHILE_READ })
+    expect(read!.tries ?? 0).toBe(0)
     // With nothing changed in between, the review's verdict is stored as before.
     const e = await post({ title: 'TEST review calm', output_id: output })
     const calm = await fenceRunDrafts('post', output)

@@ -4,6 +4,7 @@
 //
 //   node scripts/native-db.mjs install            download Postgres and PostgREST (once)
 //   node scripts/native-db.mjs start              start both, apply pending migrations
+//   node scripts/native-db.mjs start --retry-once the test database: one pg_ctl retry (V9)
 //   node scripts/native-db.mjs stop
 //   node scripts/native-db.mjs keys               write the URL and key into .env.local
 //   node scripts/native-db.mjs env                print API_URL, keys, DB_URL (test database)
@@ -20,6 +21,7 @@ import zlib from 'node:zlib'
 import postgres from 'postgres'
 import { supportDir } from './paths.mjs'
 import { recordTarget, resetRuntime, runtimeTarget } from './runtime-target.mjs'
+import { portFree, startWithRetry } from './pg-start.mjs'
 
 const REPO = path.resolve(import.meta.dirname, '..')
 const SUPPORT = supportDir()
@@ -229,7 +231,7 @@ async function migrate() {
   } finally { await sql.end() }
 }
 
-async function start() {
+async function start(retryOnce = false) {
   // The programs were set up for another system: set them up again first (a one-time download),
   // so the Mac app and the night shift keep working after the switch.
   if (runtimeTarget(RUNTIME, TARGET, PG_PKGS).mismatch) await install()
@@ -246,11 +248,26 @@ async function start() {
     // pg_ctl's output goes to a file, never a pipe: on Windows the server inherits pg_ctl's
     // handles, and a pipe it holds open would keep this script waiting forever.
     const ctlLog = fs.openSync(path.join(LOG, 'pg_ctl.log'), 'a')
-    run(bin('pg_ctl'), ['-D', DATA, '-l', path.join(LOG, 'postgres.log'), '-w', '-t', '60', 'start',
+    const args = ['-D', DATA, '-l', path.join(LOG, 'postgres.log'), '-w', '-t', '60', 'start',
       // Sized for one person's data (a few MB): small buffers, few connections.
       // (Windows makes no Unix socket by default, and its argument rules would mangle the '' value.)
-      '-o', `-p ${PG_PORT} -c listen_addresses=127.0.0.1${IS_WIN ? '' : " -c unix_socket_directories=''"} -c shared_buffers=32MB -c max_connections=30`],
-      { stdio: ['ignore', ctlLog, ctlLog], logHint: path.join(LOG, 'pg_ctl.log') })
+      '-o', `-p ${PG_PORT} -c listen_addresses=127.0.0.1${IS_WIN ? '' : " -c unix_socket_directories=''"} -c shared_buffers=32MB -c max_connections=30`]
+    if (!retryOnce) {
+      run(bin('pg_ctl'), args, { stdio: ['ignore', ctlLog, ctlLog], logHint: path.join(LOG, 'pg_ctl.log') })
+    } else {
+      // The test database only (V9): one retry once the port is free. See scripts/pg-start.mjs.
+      const r = await startWithRetry({
+        retryOnce,
+        attempt: () => {
+          const res = spawnSync(bin('pg_ctl'), args, { encoding: 'utf8', stdio: ['ignore', ctlLog, ctlLog] })
+          return { ok: res.status === 0, message: res.error ? res.error.message : `exit ${res.status}` }
+        },
+        running: pgRunning,
+        isFree: () => portFree(PG_PORT),
+        log: (line) => { console.error(line); fs.writeSync(ctlLog, `${new Date().toISOString()} ${line}\n`) },
+      })
+      if (!r.ok) die(`pg_ctl failed (${r.message}), after one retry. Details: ${path.join(LOG, 'pg_ctl.log')}`)
+    }
     fs.closeSync(ctlLog)
   }
   await migrate()
@@ -368,12 +385,12 @@ async function restore(file) {
       die(`Couldn't read whether MarkOS is Paused, so nothing was restored: ${err.message}`)
     }
     // A backup never turns a seat back on (Restore rule 16, Slice 5a-5): read the seats that are
-    // off or tripped now, and keep them so after the load. If they can't be read, nothing changes.
+    // off, retired (6a-3, rule 22) or tripped now, and keep them so after the load. If they can't be read, nothing changes.
     // A night limit now is kept too (5b-4): night_calls is read through to_jsonb, so a database
     // from before 5b (no such column) reads null rather than failing (A28).
     let seatControls = '[]'
     try {
-      const live = await conn`select coalesce(jsonb_agg(jsonb_build_object('key', key, 'status', status, 'tripped_at', tripped_at, 'tripped_reason', tripped_reason, 'night_calls', to_jsonb(s) -> 'night_calls')) filter (where status = 'off' or tripped_at is not null or to_jsonb(s) ->> 'night_calls' is not null), '[]'::jsonb)::text as p from public.seats s`
+      const live = await conn`select coalesce(jsonb_agg(jsonb_build_object('key', key, 'status', status, 'tripped_at', tripped_at, 'tripped_reason', tripped_reason, 'night_calls', to_jsonb(s) -> 'night_calls')) filter (where status in ('off', 'retired') or tripped_at is not null or to_jsonb(s) ->> 'night_calls' is not null), '[]'::jsonb)::text as p from public.seats s`
       seatControls = live[0]?.p ?? '[]'
     } catch (err) {
       die(`Couldn't read which team members are off, so nothing was restored: ${err.message}`)
@@ -414,7 +431,8 @@ async function restore(file) {
 }
 
 const [cmd, arg] = process.argv.slice(2)
-const commands = { install, start, stop, keys, env, migrate,
+// `start --retry-once` is the test database's (V9); the installed app never passes it.
+const commands = { install, start: () => start(arg === '--retry-once'), stop, keys, env, migrate,
   dump: () => (arg ? dump(arg) : die('Usage: dump <file.gz>')),
   restore: () => (arg ? restore(arg) : die('Usage: restore <file.gz>')) }
 if (!commands[cmd]) die(`Usage: node scripts/native-db.mjs ${Object.keys(commands).join('|')}`)

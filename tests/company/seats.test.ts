@@ -2,7 +2,7 @@ import path from 'node:path'
 import postgres from 'postgres'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { db } from '@/lib/db'
-import { EXEC_KEYS, RETIRED_SEAT_KEYS } from '@/lib/engine/schemas'
+import { EXEC_KEYS, RETIRED_SEAT_KEYS, HIRE_KEYS, isHireKey } from '@/lib/engine/schemas'
 import { SEATS } from '@/lib/engine/execs/team-status'
 import { RETIRED_SEATS, SEAT_NAMES } from '@/lib/ui/seats'
 import { PEOPLE } from '@/lib/engine/execs/people'
@@ -24,13 +24,18 @@ const repo = path.resolve(__dirname, '../..')
 let sql: ReturnType<typeof postgres>
 
 beforeAll(() => { sql = postgres(process.env.MARKOS_TEST_DB_URL!, { max: 1, onnotice: () => {} }) })
-afterAll(async () => { await sql.end() })
+afterAll(async () => {
+  await db().from('decisions').delete().in('kind', ['hire', 'trial']) // 6a-3: gaps and typed asks can make hire cards
+  await sql.end()
+})
 
 describe('the seed', () => {
   it('holds exactly today\'s 13 seats (5a-2: the Checker), and every seat key the code uses is one of them (R1)', async () => {
     const keys = (await listSeats()).map(s => s.key).sort()
     expect(keys).toEqual([...SEED].sort())
-    for (const k of [...EXEC_KEYS, ...SEATS, ...Object.keys(SEAT_NAMES)]) expect(keys, k).toContain(k)
+    // A hired seat's key (6a-2) has a name but no seed row: it joins only by a founder's click.
+    for (const k of [...EXEC_KEYS, ...SEATS, ...Object.keys(SEAT_NAMES).filter(k => !isHireKey(k))]) expect(keys, k).toContain(k)
+    for (const k of HIRE_KEYS) expect(Object.keys(SEAT_NAMES), k).toContain(k)
   })
 
   it('has no overlapping words, on the whole-phrase rule', async () => {

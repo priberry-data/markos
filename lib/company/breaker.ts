@@ -22,7 +22,7 @@
 // model gave 3 unusable answers, one health card asks for a larger model. No seat is blamed or
 // turned off. At most one waits per model.
 import { db } from '@/lib/db'
-import { EXEC_KEYS } from '@/lib/engine/schemas'
+import { TEAM_KEYS } from '@/lib/engine/schemas'
 import type { LogEntry } from '@/lib/engine/execs/night'
 import { nowIso } from '@/lib/utils/clock'
 import { modelCardWaiting, recordHealth } from './decisions'
@@ -46,6 +46,14 @@ export interface NightForBreaker { id: string; started_at: string; log: LogEntry
 /** Whether a night's log is a full night's: not Paused, Away or a late start. */
 export function fullNight(log: LogEntry[]): boolean {
   return !log.some(l => SHORT_STEPS.has(l.step))
+}
+
+/**
+ * Whether a night counts toward a hired seat's trial (6a review): a full night (fullNight) that
+ * wasn't stopped early because the AI provider stopped answering. Pure.
+ */
+export function trialNight(log: LogEntry[]): boolean {
+  return fullNight(log) && !log.some(l => l.step === 'Night shift' && l.status === 'failed' && l.fault === 'provider')
 }
 
 /** The 07:00 a night belongs to, as a key: a night run twice by hand, or picked up, counts once. */
@@ -143,7 +151,7 @@ export async function runBreaker(tonight: NightForBreaker): Promise<{ lines: str
   const modelCards: string[] = []
   if (!fullNight(tonight.log)) return { lines, tripped, modelCards }
 
-  const seats = (await listSeats()).filter(s => (EXEC_KEYS as readonly string[]).includes(s.key) && isWorking(s))
+  const seats = (await listSeats()).filter(s => (TEAM_KEYS as readonly string[]).includes(s.key) && isWorking(s))
   // Tonight is the newest night (one runs at a time); the ones before it, newest first.
   const { data: earlier } = await db().from('nights').select('id, started_at, log')
     .in('status', ['completed', 'partial']).neq('id', tonight.id)

@@ -17,7 +17,7 @@ import { runAds } from './agents/ads'
 import { runInvestor } from './agents/investor'
 import { runWeeklyReview } from './agents/review'
 import { notify, recordSources, saveOutput, setStep, updateRun } from './store'
-import type { Strategy } from './schemas'
+import type { Platform, Strategy } from './schemas'
 import { reviewAndRevise } from './review'
 import { findPlaceholder } from './sources'
 import { marketingRuns } from '@/lib/engine/runs'
@@ -412,7 +412,7 @@ async function agentStep(
   }
 }
 
-async function runAgents(runId: string, productId: string, agents: AgentKey[], signal: AbortSignal): Promise<string[]> {
+async function runAgents(runId: string, productId: string, agents: AgentKey[], signal: AbortSignal, opts: AgentRunOpts = {}): Promise<string[]> {
   const settings = await loadSettings()
   const brain = await loadBrain(productId)
   if (brain.strategyStatus !== 'approved') throw new Error('Approve the strategy first — every agent writes from it.')
@@ -439,7 +439,7 @@ async function runAgents(runId: string, productId: string, agents: AgentKey[], s
   let contentOk = false
   if (has('content')) {
     wave1.push(run('content', async () => {
-      const r = await runContent(ctx('content'), brain, { runId })
+      const r = await runContent(ctx('content'), brain, { runId, platforms: opts.platforms })
       contentOk = true
       return {
         detail: `${r.pieces} pieces across ${r.platforms.join(', ')}`,
@@ -578,7 +578,10 @@ async function productionPhase(runId: string, productId: string, signal: AbortSi
  * Run a single agent again, from the current approved strategy. Its previous
  * untouched drafts are superseded; anything you approved or edited is kept.
  */
-export async function startAgentRun(productId: string, agent: AgentKey): Promise<string> {
+/** Options for one agent's run. `platforms`: the content agent writes only these (the night's missing platforms, 6a-1). */
+export interface AgentRunOpts { platforms?: Platform[] }
+
+export async function startAgentRun(productId: string, agent: AgentKey, opts: AgentRunOpts = {}): Promise<string> {
   await assertNotPaused()   // Pause: no new AI work, and no run row left stuck at running
   if (agent === 'research' || agent === 'strategy') return startLaunch(productId)
   if (agent === 'review') return startWeeklyReview(productId)
@@ -596,7 +599,7 @@ export async function startAgentRun(productId: string, agent: AgentKey): Promise
 
   startJob(run.id, async signal => {
     try {
-      const warnings = await runAgents(run.id, productId, [agent], signal)
+      const warnings = await runAgents(run.id, productId, [agent], signal, opts)
       await finishRun(run.id, productId, warnings, AGENTS[agent].name)
     } catch (err) {
       await failRun(run.id, productId, err, signal, `agent:${agent}`)

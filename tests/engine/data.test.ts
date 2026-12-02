@@ -11,6 +11,9 @@ describe('the query check', () => {
     expect(checkQuery('select count(*) from users').ok).toBe(true)
     expect(checkQuery('WITH w AS (select 1) select * from w;').ok).toBe(true)
     expect(checkQuery("select * from logs where action = 'update'").ok).toBe(true)  // a word inside a string is fine
+    // Whitespace after the first word, as the scorecard table's CHECK asks (6a review).
+    expect(checkQuery('select(1)').ok).toBe(false)
+    expect(checkQuery('select\n  1').ok).toBe(true)
   })
 
   it('refuses anything that could change data or the server', () => {

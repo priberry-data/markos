@@ -9,7 +9,7 @@ import { lookProblems } from './look-rules'
 import { RENDERED_ELSEWHERE } from './pages'
 
 // Every folder Slice 2 rebuilt so far (the glossary's scope, without lib/ui).
-const SCOPE_DIRS = ['components/settings', 'app/(dashboard)/settings', 'components/shell', 'app/(dashboard)/asks', 'components/today', 'components/what-happened', 'app/(dashboard)/what-happened', 'components/team', 'app/(dashboard)/team/more']
+const SCOPE_DIRS = ['components/settings', 'app/(dashboard)/settings', 'components/shell', 'app/(dashboard)/asks', 'components/today', 'components/what-happened', 'app/(dashboard)/what-happened', 'components/team', 'app/(dashboard)/team/more', 'app/(dashboard)/team/add']
 // The team pages, and pieces Settings or the product list show though they live elsewhere.
 const SCOPE_FILES = ['app/brief-email/confirm/page.tsx', 'app/(dashboard)/products/page.tsx', 'components/engine/your-ai.tsx', 'app/(dashboard)/team/page.tsx', 'app/(dashboard)/team/[seat]/page.tsx', 'app/(dashboard)/team/[seat]/layout.tsx',
   // Everything the new screens render from older folders: the shell's layout and safety controls,

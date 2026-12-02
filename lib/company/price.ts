@@ -120,3 +120,47 @@ export async function askPrice(): Promise<AskPrice> {
   if (priced.length >= MEASURE_AFTER) return { calls, minutes, label: 'priced', usd: middleHalf(priced.map(a => a.usd)), measured }
   return { calls, minutes, label: 'unknown', measured }
 }
+
+// ---- the price on a hire proposal (Slice 6a-3, D68) -------------------------------------------
+
+/** A trial's nightly limit (D65): the cap the price line names. */
+export const TRIAL_CALLS = 6
+
+export interface TemplatePrice {
+  /** Who pays, and what is known: "Free on your computer · unknown until the trial; capped at 6 AI calls a night". */
+  line: string
+  /** "≈ n AI calls · n min of computer time a night", from its own calls of the last 7 days; null with none. */
+  measured: string | null
+  /** What its work needs that this computer's settings don't give it, or null. */
+  runtime: string | null
+}
+
+const capital = (s: string) => `${s.charAt(0).toUpperCase()}${s.slice(1)}`
+
+/**
+ * The price on a proposal, by code with no AI call: who pays, from the model of the AI key the
+ * role runs as; its measured calls and computer time over 7 days (a role you add again has
+ * some; a new one has none, so the line says the trial's cap); and what it would miss here.
+ */
+export async function priceForTemplate(key: string): Promise<TemplatePrice> {
+  const [{ templateFor }, { keepEverythingLocal }, { estimateUsd, billedRef }] = await Promise.all([import('./templates'), import('./privacy'), import('./call')])
+  const t = templateFor(key)
+  if (!t || t.planned) return { line: 'Planned · in a later release', measured: null, runtime: null }
+  const ref = modelFor(t.runsAs)
+  const dollars = Math.max(0.01, TRIAL_CALLS * estimateUsd(ref)).toFixed(2)
+  const who = ref.provider === 'claude-code' ? 'uses your Claude plan'
+    : onThisComputer(ref) ? 'free on your computer'
+    : billedRef(ref) ? `at most about $${dollars} a night`
+    : 'on your AI key'
+  const since = new Date(nowMs() - 7 * 86400_000).toISOString()
+  const { data } = await db().from('run_events').select('data').eq('kind', 'call').eq('seat', key).gte('at', since).limit(1000)
+  const calls = (data ?? []).map(r => r.data as { tries?: number; run_ms?: number } | null)
+  const tries = Math.max(1, Math.round(calls.reduce((n, c) => n + Number(c?.tries ?? 1), 0) / 7))
+  const minutes = Math.round(calls.reduce((n, c) => n + Number(c?.run_ms ?? 0), 0) / 7 / 60_000)
+  const measured = calls.length ? `≈ ${tries} AI calls · ${minutes} min of computer time a night` : null
+  const line = measured ? capital(who) : `${capital(who)} · unknown until the trial; capped at ${TRIAL_CALLS} AI calls a night`
+  const runtime = key === 'designer' && ref.provider !== 'claude-code' ? 'Works better on Claude Code'
+    : key === 'community' && keepEverythingLocal() ? 'Needs the web, which Keep everything on this computer blocks'
+    : null
+  return { line, measured, runtime }
+}

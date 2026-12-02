@@ -7,13 +7,13 @@ import { Preempted, wake } from '@/lib/company/wakes'
 import { describeFailure } from '../orchestrator'
 import { findPlaceholder, verifySources } from '../sources'
 import { recordSources } from '../store'
-import { RETIRED_SEAT_KEYS, RETIRED_SEAT_TEXT, TaskResultSchema, TaskResultSmallSchema, type ExecKey, type TaskResult } from '../schemas'
+import { RETIRED_SEAT_KEYS, RETIRED_SEAT_TEXT, TaskResultSchema, TaskResultSmallSchema, type ExecKey, type TeamKey, type TaskResult } from '../schemas'
 import { SIMPLE_ANSWERS, answersSimply, fromSmallTask, unusableTask } from '@/lib/company/ai-test'
 import { applyModelSettings, publicContext, workContext } from './context'
 import { execFacts } from './exec-facts'
 import { repoDigestBlock } from './repo-digest'
 import { analyse, renderAnalytics } from './analytics'
-import { EXECS, systemFor } from './roster'
+import { EXECS, profileFor, systemFor } from './roster'
 import { readPathsSafe } from '@/lib/company/read-paths'
 import { CapReached, spendScope, withItem, withSpend } from '@/lib/company/call'
 import { tierAttempts, tierOf } from '@/lib/company/tiers'
@@ -36,7 +36,8 @@ export { WIP_LIMIT, openLoad }
 
 export interface TaskRow {
   id: string
-  exec: ExecKey
+  /** An exec, or a hired seat (6a-2: its calls are made as its template's runs_as, profileFor). */
+  exec: TeamKey
   product_id: string | null
   task: string
   why: string | null
@@ -53,7 +54,7 @@ export interface TaskRow {
 }
 
 export type NewTask = {
-  exec: ExecKey; productId: string | null; task: string; why?: string | null
+  exec: TeamKey; productId: string | null; task: string; why?: string | null
   priority?: 'high' | 'normal' | 'low'; due?: string | null; origin?: string
   directiveId?: string | null; nightId?: string | null; tainted?: boolean; taintKind?: TaintKind | null
   parentId?: string | null; rootId?: string | null; checks?: string[]; tier?: 'quick' | 'standard' | 'deep' | null; web?: boolean
@@ -143,7 +144,7 @@ export interface HandoffParent { id: string; root_id?: string | null; tainted?: 
  */
 export async function queueHandoffs(
   handoffs: Array<{ to: ExecKey; task: string; why: string }>,
-  from: { from: ExecKey; productId: string | null; nightId: string | null; parent?: HandoffParent | null; keyBase?: string },
+  from: { from: TeamKey; productId: string | null; nightId: string | null; parent?: HandoffParent | null; keyBase?: string },
 ): Promise<{ ids: string[]; refused: RefusedHandoff[] }> {
   if (handoffs.length === 0) return { ids: [], refused: [] }
   const refused: RefusedHandoff[] = []
@@ -194,7 +195,7 @@ export async function queueHandoffs(
 }
 
 /** Each refused hand-off is a note on the event log; text from marked work is stored as a placeholder. */
-async function noteRefused(refused: RefusedHandoff[], from: { from: ExecKey; nightId: string | null }, parent: HandoffParent | null): Promise<void> {
+async function noteRefused(refused: RefusedHandoff[], from: { from: TeamKey; nightId: string | null }, parent: HandoffParent | null): Promise<void> {
   await Promise.all(refused.map(r => recordNote({
     seat: from.from, about: 'refused', seats: [r.to], text: r.task, taskId: parent?.id ?? null, nightId: from.nightId,
     tainted: !!parent?.tainted, taintKind: parent?.taint_kind ?? null, extra: { reason: r.reason },
@@ -286,10 +287,13 @@ export async function executeTask(id: string, signal?: AbortSignal, opts: { budg
     const review = async () => { if (!(await reviewItem(id, token))) throw new SupersededError() }
     // Just before anything is kept: the claim must still be ours (a lost lease keeps nothing).
     const stillOurs = async () => { if (runSignal.aborted || !(await heartbeat(id, token))) throw new SupersededError() }
-    const run = () => withItem({ taskId: id, seat: task.exec, runId }, () => doTask(task, runSignal, { review, stillOurs }))
+    const item = { taskId: id, seat: task.exec, runId }
+    const run = () => withItem(item, () => doTask(task, runSignal, { review, stillOurs }))
     // Effort tiers (Slice 4a-7): the part's own cap on AI calls, from the tier the router wrote,
-    // lower on a model on this computer. The night's caps still hold around it.
-    const maxAttempts = tierAttempts(tierOf(task), onThisComputer(effectiveModel(task.exec, {})))
+    // lower on a model on this computer. The night's caps still hold around it. Read inside the
+    // item scope, so a hired seat's own model is the one asked about (6a-2).
+    const agent = profileFor(task.exec)?.agent ?? (task.exec as ExecKey)
+    const maxAttempts = tierAttempts(tierOf(task), onThisComputer(await withItem(item, async () => effectiveModel(agent, {}))))
     const out = await withSpend(spendScope({ scope: 'run', capUsd: opts.budgetUsd, maxAttempts }), run)
     const final = await finishItem(id, runId, {
       result: out.result, sources: out.sources, cannotDo: out.result.cannot_do ?? null, outcome: out.outcome, web: out.web,
@@ -477,12 +481,12 @@ export const TAINTED_DATA_NOTE = 'This came from pasted or customer text, so it 
 async function doTask(task: TaskRow, signal: AbortSignal | undefined, hooks: { review: () => Promise<void>; stillOurs?: () => Promise<void> }): Promise<DoneWork> {
   // A retired seat (Myra's calendar seat, 3b-4), or one the seat breaker turned off (4b-4), can't
   // do work: no AI call, Couldn't do it.
-  const seat = !RETIRED_SEAT_KEYS.includes(task.exec) && !!EXECS[task.exec] ? (await listSeatsNow()).find(s => s.key === task.exec) ?? null : null
+  const seat = !RETIRED_SEAT_KEYS.includes(task.exec) && !!profileFor(task.exec) ? (await listSeatsNow()).find(s => s.key === task.exec) ?? null : null
   const tripped = !!seat?.tripped_at
   // Turned off by you (5a-5): no AI call. Turn off cancels the seat's open work, so this is a task
   // that slipped in between: cancelled like the rest (executeTask's catch), never Couldn't do it.
   if (seat && !tripped && !isWorking(seat)) throw new SeatOff(task.exec, 'This team member is off.')
-  if (RETIRED_SEAT_KEYS.includes(task.exec) || !EXECS[task.exec] || tripped) {
+  if (RETIRED_SEAT_KEYS.includes(task.exec) || !profileFor(task.exec) || tripped) {
     await hooks.review()
     return {
       result: { summary: '', deliverable: '', findings: [], content_drafts: [], pipeline_adds: [], numbers_needed: [], handoffs: [], open_questions: [], cannot_do: { reason: 'other', detail: tripped ? TRIPPED_TEXT : RETIRED_SEAT_TEXT }, decision: null },
@@ -510,14 +514,16 @@ async function doTask(task: TaskRow, signal: AbortSignal | undefined, hooks: { r
     }
   }
 
-  const profile = EXECS[task.exec]
+  // An exec, or a hired seat (6a-2): `agent` is the AI key its calls are made as.
+  const profile = profileFor(task.exec)!
+  const agent = profile.agent
   // Marked work: one call with public product facts. The founder can rewrite it in their own
   // words to give it the full team.
   const ctx = tainted ? await publicContext(task.product_id) : await workContext(task.product_id)
   // Work handed on from a task that searched the web reads no files: text written off a web
   // search never reaches a file run (FINAL "Changes after review" #3).
   const readPaths = !tainted && !task.web && profile.repo ? (task.exec === 'platform' ? [process.cwd()] : ctx.readPaths) : []
-  const call: CallContext = { agent: task.exec, productId: task.product_id, signal }
+  const call: CallContext = { agent, productId: task.product_id, signal }
 
   // 1. Gather: search the web and/or read the repo, when the role allows.
   let notes = ''
@@ -546,7 +552,7 @@ ${web ? 'Search the web for what this task needs. ' : ''}${paths.length ? `You m
   // A quick part (Slice 4a-7) is one deliver call: no web search and no file reading first.
   const quick = tierOf(task) === 'quick'
   // Only search when some AI that's set up can really search; never let one guess.
-  let web = !quick && !tainted && profile.web && searchModelFor(task.exec) !== null
+  let web = !quick && !tainted && profile.web && searchModelFor(agent) !== null
   // Why the search didn't run, when every AI that could do it turned out unusable (signed
   // out, no billing): the task goes on without the web and says so, instead of failing or
   // stopping the night. A plan's usage limit isn't this: it pauses the task until the reset.
@@ -561,7 +567,7 @@ ${web ? 'Search the web for what this task needs. ' : ''}${paths.length ? `You m
     : null
   // Claude Code opens the files itself; any other AI gets a digest MarkOS reads.
   // Claude Code opens files itself only where no secret file would slip past its deny rules.
-  const readFiles = !quick && canReadFiles(task.exec) && (await readPathsSafe(readPaths)) === 'paths'
+  const readFiles = !quick && canReadFiles(agent) && (await readPathsSafe(readPaths)) === 'paths'
   for (const g of [searched, readFiles ? await gather(false, readPaths) : null]) {
     if (!g) continue
     notes = notes ? `${notes}\n\n${g.text}` : g.text
@@ -587,7 +593,7 @@ ${web ? 'Search the web for what this task needs. ' : ''}${paths.length ? `You m
   const sourceList = sources.length ? sources.map((s, i) => `[${i + 1}] ${s.title} — ${s.url}`).join('\n') : '(none)'
   const tier = notes ? 'shape' as const : 'main' as const
   // Small-model mode (Slice 4a-3, D25): one artifact or one "can't do", no hand-offs.
-  const small = answersSimply(task.exec, { tier })
+  const small = answersSimply(agent, { tier })
   const prompt = `${ctx.text}
 
 ${factsBlock}
@@ -686,7 +692,7 @@ export async function applyActions(
   const drafts = ofSegment(actions, 'draft')
   const rows = ofSegment(actions, 'pipeline')
   if (task.product_id) {
-    await recordSources(task.product_id, task.exec, null, opts.sources)
+    await recordSources(task.product_id, profileFor(task.exec)?.agent ?? (task.exec as ExecKey), null, opts.sources)
     if (drafts.length && !(await alreadyKept('content_items', `${base}:draft:`))) {
       const { error } = await supabase.from('content_items').upsert(drafts.map((a, i) => {
         const d = (a as Extract<Action, { artifact: 'draft' }>).draft

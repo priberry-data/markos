@@ -7,7 +7,8 @@
 // Type-only: team-status reads the database, and client components (the Ask bar, the task row)
 // import this file.
 import type { SeatKey } from '@/lib/engine/execs/team-status'
-import { EXEC_KEYS } from '@/lib/engine/schemas'
+import { TEAM_KEYS, type HireKey } from '@/lib/engine/schemas'
+import { HIREABLE } from '@/lib/company/templates'
 
 export interface SeatName {
   /** The plain name on the tile and the desk. */
@@ -30,6 +31,9 @@ export const SEAT_NAMES: Record<SeatKey, SeatName> = {
   qa: { name: 'Quality checks', role: 'QA', short: 'Quality checks' },
   platform: { name: 'Platform', role: 'keeps MarkOS itself working', short: 'Platform' },
   cx: { name: 'Customers', role: 'Customer team', short: 'Customers' },
+  // The roles you can add (6a, lib/company/templates.ts). Named here so every screen names them
+  // the same way; they appear on Team only once you approved one.
+  ...Object.fromEntries(HIREABLE.map(t => [t.key, { name: t.name, role: t.role, short: t.short }])) as Record<HireKey, SeatName>,
 }
 
 /** Seats MarkOS retired: their old rows keep this name, and their page goes to the seat that took over. */
@@ -62,7 +66,7 @@ export function seatName(seat: string | null | undefined): string | null {
 
 /** The seat key the Ask bar can send to, or null (the Chief of Staff gets every ask without one). */
 export function askExecFor(seat: SeatKey): string | null {
-  return (EXEC_KEYS as readonly string[]).includes(seat) ? seat : null
+  return (TEAM_KEYS as readonly string[]).includes(seat) ? seat : null
 }
 
 /** Role text written for the team's own instructions, in the words the screens use ("PR" is "Press"). */

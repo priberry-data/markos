@@ -20,6 +20,8 @@ describe('agent schemas', () => {
       'ResearchSchema', 'ReviewNotesSchema', 'RouterSchema', 'SearchSchema', 'StrategySchema', 'TaskResultSchema', 'WeeklyReviewSchema',
       // Small-model mode (Slice 4a-3).
       'ExecReportSmallSchema', 'MorningBriefSmallSchema', 'TaskResultSmallSchema',
+      // The scorecard's draft (Slice 6a-5).
+      'ScorecardDraftSchema',
     ].sort())
   })
 

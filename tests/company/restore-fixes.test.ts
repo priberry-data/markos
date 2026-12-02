@@ -825,3 +825,94 @@ describe.skipIf(!usable)('Slice 4b-6: the attention meter through a restore (nat
     await expect(sql`insert into attention_minutes (day, minute) values ('2103-04-01', 1440)`).rejects.toThrow()
   })
 })
+
+describe.skipIf(!usable)('Slice 6a-3: hired seats through a restore (native, rules 22 and 28)', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'markos-6a3-restore-'))
+  const pre = path.join(tmp, 'pre-6a.sql.gz')
+  const withDesigner = path.join(tmp, 'designer.sql.gz')
+  let started = ''
+  let n = 0
+  /** A hire as the founder's Approve makes it: an approved hire decision, through markos_hire_seat. */
+  async function hire(key: string) {
+    const [d] = await sql`insert into decisions (key, kind, seat, question, options, created_at, state, answered_by, answered_at)
+      values (${`hire:${key}:TEST-restore-${n++}`}, 'hire', 'chief_of_staff', 'TEST: restore hire', '[]', now(), 'approved', 'founder', now()) returning id`
+    await sql`select markos_hire_seat(${d.id}::uuid, now())`
+  }
+  const cmoOwns = async () => (await sql`select owns from seats where key = 'cmo'`)[0].owns as string[]
+  beforeAll(async () => {
+    let r = nativeDb('dump', pre)
+    if (r.status !== 0) throw new Error(`dump failed: ${r.stderr}`)
+    await hire('designer')
+    started = (await sql`select trial_started_at::text as t from seats where key = 'designer'`)[0].t
+    r = nativeDb('dump', withDesigner)
+    if (r.status !== 0) throw new Error(`dump failed: ${r.stderr}`)
+    r = nativeDb('restore', pre)
+    if (r.status !== 0) throw new Error(`restore failed: ${r.stderr}`)
+  })
+  afterAll(async () => {
+    nativeDb('restore', pre)
+    fs.rmSync(tmp, { recursive: true, force: true })
+    await sql`delete from seats where origin = 'founder'`
+    await sql`delete from decisions where kind = 'hire' and key like 'hire:%:TEST-restore-%'`
+  })
+
+  it('a backup without Designer, restored over an install with Designer, leaves Designer absent, "brand" back with Marketing and nothing on trial', async () => {
+    await hire('designer')
+    expect(await cmoOwns()).not.toContain('brand')
+    const r = nativeDb('restore', pre)
+    expect(r.status, r.stderr).toBe(0)
+    expect(await sql`select key from seats where origin = 'founder'`).toHaveLength(0)
+    expect((await sql`select count(*)::int as n from seats where trial_started_at is not null`)[0].n).toBe(0)
+    expect(await cmoOwns()).toContain('brand')
+  })
+
+  it('a backup with Designer on trial restores it with the backup\'s trial date; restored after you retired it, it stays retired', async () => {
+    let r = nativeDb('restore', withDesigner)
+    expect(r.status, r.stderr).toBe(0)
+    const [d] = await sql`select status, origin, trial_started_at::text as t from seats where key = 'designer'`
+    expect([d.status, d.origin, d.t]).toEqual(['active', 'founder', started])
+    expect(await cmoOwns()).not.toContain('brand')
+    await sql`select markos_retire_hired_seat('designer', now())`
+    expect(await cmoOwns()).toContain('brand')
+    r = nativeDb('restore', withDesigner)
+    expect(r.status, r.stderr).toBe(0)
+    const [after] = await sql`select status, owns from seats where key = 'designer'`
+    expect(after.status).toBe('retired')
+    expect(after.owns).toEqual([])
+    expect(await cmoOwns()).toContain('brand')
+  })
+
+  it('both restore scripts read the retired seats too, so a backup never brings one back (rule 22)', () => {
+    for (const f of ['scripts/native-db.mjs', 'scripts/restore-data.sh']) {
+      expect(readSource(path.join(repo, f)), f).toContain(`filter (where status in ('off', 'retired') or tripped_at is not null`)
+    }
+  })
+})
+
+describe.skipIf(!usable)('Slice 6a-5: the scorecard through a restore (native)', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'markos-6a5-restore-'))
+  const full = path.join(tmp, 'full.sql.gz')
+  beforeAll(async () => {
+    await sql`insert into scorecard_rows (product_id, label, sql, owner, approved_at, created_at) values (${productId}, 'TEST: restore scorecard', 'select 1', 'data', now(), now())`
+    const r = nativeDb('dump', full)
+    if (r.status !== 0) throw new Error(`dump failed: ${r.stderr}`)
+  })
+  afterAll(async () => {
+    nativeDb('restore', full)
+    fs.rmSync(tmp, { recursive: true, force: true })
+    await sql`delete from scorecard_rows where label = 'TEST: restore scorecard'`
+  })
+
+  it('a backup with an approved row restores it; one from before 6a (no scorecard_rows) restores with the table empty', async () => {
+    let r = nativeDb('restore', full)
+    expect(r.status, r.stderr).toBe(0)
+    expect((await sql`select count(*)::int as n from scorecard_rows where label = 'TEST: restore scorecard' and approved_at is not null`)[0].n).toBe(1)
+    const text = zlib.gunzipSync(fs.readFileSync(full)).toString('utf8')
+    expect(text).toContain('COPY public."scorecard_rows" (')
+    const old = path.join(tmp, 'before-6a.sql.gz')
+    fs.writeFileSync(old, zlib.gzipSync(without(text, ['scorecard_rows'])))
+    r = nativeDb('restore', old)
+    expect(r.status, r.stderr).toBe(0)
+    expect((await sql`select count(*)::int as n from scorecard_rows`)[0].n).toBe(0)
+  })
+})

@@ -66,4 +66,30 @@ describe('who writes the seats table', () => {
     // Turn it back on runs the full-size Test first.
     expect(body('clearTrip').indexOf('fullSizeTest(')).toBeLessThan(body('clearTrip').indexOf("from('seats').update("))
   })
+
+  it('hiring (6a-3): hireFromDecision is the only seat insert, through markos_hire_seat, and the hiring handlers sit behind Needs you', () => {
+    // The only rpc that inserts a seat, and the one that retires one: each in exactly one function.
+    const rpcIn = (name: string) => files.filter(f => f.src.includes(`rpc('${name}'`)).map(f => f.path)
+    expect(rpcIn('markos_hire_seat')).toEqual(['lib/company/seats.ts'])
+    expect(rpcIn('markos_retire_hired_seat')).toEqual(['lib/company/seats.ts'])
+    const seats = files.find(f => f.path === 'lib/company/seats.ts')!.src
+    const body = (name: string) => { const i = seats.indexOf(`export async function ${name}(`); return seats.slice(i, seats.indexOf('\n}\n', i)) }
+    expect(seats.split("rpc('markos_hire_seat'").length - 1).toBe(1)
+    expect(body('hireFromDecision')).toContain("rpc('markos_hire_seat'")
+    expect(body('retireSeat')).toContain("rpc('markos_retire_hired_seat'")
+    // Callers: the founder's answer in Needs you (decisions.ts answer, behind the Needs-you route), the night's count.
+    const callers = (fn: string) => files.filter(f => f.path !== 'lib/company/seats.ts' && f.src.includes(fn)).map(f => f.path)
+    for (const fn of ['hireFromDecision(', 'keepTrial(', 'extendTrial(', 'retireSeat(']) expect(callers(fn), fn).toEqual(['lib/company/decisions.ts'])
+    expect(callers('countTrialNights(')).toEqual(['lib/engine/execs/night.ts'])
+    expect(callers('answerNeedsYou(').filter(p => p !== 'lib/company/needs-you.ts')).toEqual(['app/api/needs-you/route.ts'])
+    // keepTrial, extendTrial and countTrialNights never write status, words or capabilities.
+    for (const fn of ['keepTrial', 'extendTrial', 'countTrialNights']) {
+      expect(body(fn), fn).toMatch(/from\('seats'\)/)
+      expect(body(fn), fn).not.toMatch(/\b(status|owns|capabilities|runs_as)\b\s*:/)
+    }
+    // "+ Add a role" only makes a card: proposeTemplate from its own route, and that route adds no seat.
+    expect(files.filter(f => f.path !== 'lib/company/hiring.ts' && f.src.includes('proposeTemplate(')).map(f => f.path)).toEqual(['app/api/team/add/route.ts'])
+    const add = files.find(f => f.path === 'app/api/team/add/route.ts')!.src
+    expect(add).not.toMatch(/hireFromDecision|markos_hire_seat|from\('seats'\)/)
+  })
 })

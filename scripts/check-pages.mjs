@@ -108,7 +108,7 @@ async function main() {
     }
     if (!extra.length) ok(`/ shows week-one regions only: ${got.join(', ')}`)
 
-    for (const p of ['/team', '/team/more', '/team/cmo', '/what-happened', '/what-happened/week', '/asks', '/review', '/settings', '/settings/product', '/settings/goals']) {
+    for (const p of ['/team', '/team/more', '/team/add', '/team/cmo', '/what-happened', '/what-happened/week', '/asks', '/review', '/settings', '/settings/product', '/settings/goals']) {
       const r = await page(p)
       const h = await r.text()
       if (r.status !== 200) { fail(`${p} answered ${r.status}`); continue }
@@ -154,6 +154,34 @@ async function main() {
       const where = res.headers.get('location') ? new URL(res.headers.get('location'), BASE).pathname : ''
       if (res.status !== 307 || where !== '/settings/product') fail(`/products with one product answered ${res.status} ${where} (want 307 /settings/product)`)
       else ok('/products with one product opens Settings > Your product')
+    }
+
+    // A product's tabs (Slice 6a-4, the route map's kept /products/:id/* pages): with one product
+    // each sends you where its view lives; with two, each answers for the second product.
+    {
+      const tabs = routes.filter(x => x.kind === 'kept' && /^\/products\/:id\/(?!edit$)/.test(x.path)).map(x => x.path)
+      for (const t of tabs) {
+        const res = await page(t.replace(':id', product.id))
+        if (res.status !== 307) fail(`${t} with one product answered ${res.status} (want 307)`)
+      }
+      const second = await rest('/products', { method: 'POST', body: JSON.stringify({ name: 'CI check product 2', url: 'https://example.org', intake_status: 'confirmed', night_enabled: false }) })
+      if (!second.ok) fail(`Could not add the second test product: ${second.status}`)
+      else {
+        const [two] = await second.json()
+        try {
+          for (const t of tabs) {
+            const p = t.replace(':id', two.id)
+            const r = await page(p)
+            const h = await r.text()
+            if (r.status !== 200) fail(`${p} with two products answered ${r.status}`)
+            else if (!h.includes('CI check product 2') || !h.includes('aria-label="This product"')) fail(`${p} is missing the product's name or its tabs`)
+          }
+          ok(`${tabs.length} product tabs redirect with one product and answer with two`)
+        } finally {
+          const del = await rest(`/products?id=eq.${two.id}`, { method: 'DELETE' })
+          if (!del.ok) fail(`Could not delete the second test product: ${del.status}`)
+        }
+      }
     }
 
     // 3. Every old page redirects, once, to where the route map says.

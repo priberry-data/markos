@@ -64,6 +64,7 @@ describe('plainReason', () => {
 describe('listAsks reads the asks and their work', () => {
   const ids: string[] = []
   afterAll(async () => {
+    await db().from('decisions').delete().in('kind', ['hire', 'trial']) // 6a-3: gaps and typed asks can make hire cards
     if (ids.length) await db().from('directives').delete().in('id', ids)
   })
 

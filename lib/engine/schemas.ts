@@ -274,6 +274,18 @@ export type WeeklyReview = z.infer<typeof WeeklyReviewSchema>
 
 export const EXEC_KEYS = ['cmo', 'cfo', 'cpo', 'cto', 'sales', 'qa', 'cx', 'data', 'platform'] as const
 export type ExecKey = (typeof EXEC_KEYS)[number]
+/**
+ * The roles you can add (Slice 6a, D61): their seat keys. Never on the wire: EXEC_KEYS and every
+ * enum a model answers in stay as they are (D59), so a hired seat can be routed to (the router's
+ * seat is a string code checks) but is never a hand-off target. lib/company/templates.ts holds
+ * each one's words and tools; the SQL allowlist in markos_hire_seat names the same five.
+ */
+export const HIRE_KEYS = ['designer', 'community', 'recruiter', 'legal', 'security'] as const
+export type HireKey = (typeof HIRE_KEYS)[number]
+/** The seats that take work, for server-side lists only (Turn off, limits, the router's checks, the breaker). */
+export const TEAM_KEYS = [...EXEC_KEYS, ...HIRE_KEYS] as const
+export type TeamKey = (typeof TEAM_KEYS)[number]
+export const isHireKey = (k: string | null | undefined): k is HireKey => !!k && (HIRE_KEYS as readonly string[]).includes(k)
 /** Seats MarkOS retired (3b-4: Myra's calendar seat; 3b-5: the COO). They take no new work; their old rows stay readable. */
 export const RETIRED_SEAT_KEYS: readonly string[] = ['ea', 'coo']
 /** Said on open work left with a retired seat (the migration writes the same words). */
@@ -557,6 +569,16 @@ export const DataPlanSchema = z.object({
     purpose: z.string().describe('What this query measures, in a few words'),
     sql: z.string().describe('One read-only PostgreSQL SELECT (or WITH … SELECT). Only tables and columns from SCHEMA.'),
   })).describe('At most 6 queries'),
+})
+
+/** The scorecard's draft (Slice 6a-5, D53): up to 5 weekly numbers, each one read-only query. */
+export const ScorecardDraftSchema = z.object({
+  rows: z.array(z.object({
+    label: z.string().describe('The number, in a few plain words, e.g. "New sign-ups this week"'),
+    sql: z.string().describe('One read-only PostgreSQL SELECT (or WITH … SELECT) that returns one row whose first column is the number. Only tables and columns from SCHEMA.'),
+    weekly_target: z.number().nullable().describe('The number to aim for each week, or null'),
+    watch_out: z.number().nullable().describe('The line that should get attention when the number passes it, or null'),
+  })).describe('At most 5 numbers'),
 })
 
 export const DataFindingsSchema = z.object({

@@ -1,4 +1,5 @@
 import { db } from '@/lib/db'
+import { templateFor } from '@/lib/company/templates'
 import { readSourceRef, sourceHref } from '@/lib/company/brief-sources'
 import { NO_SEARCH_DETAIL } from '../agents/research'
 import { chipDue, openDecisions, rankDecisions, withdrawLabel, type DecisionRow } from '@/lib/company/decisions'
@@ -14,7 +15,7 @@ import { nowMs } from '@/lib/utils/clock'
 
 export interface InboxItem {
   key: string
-  kind: 'goals' | 'decision' | 'clarify' | 'question' | 'gap' | 'health' | 'warning' | 'profile' | 'strategy' | 'posts' | 'outreach' | 'pitches' | 'customer_emails' | 'todo' | 'bug' | 'setup'
+  kind: 'goals' | 'decision' | 'clarify' | 'question' | 'gap' | 'health' | 'hire' | 'trial' | 'scorecard' | 'warning' | 'profile' | 'strategy' | 'posts' | 'outreach' | 'pitches' | 'customer_emails' | 'todo' | 'bug' | 'setup'
   title: string
   detail: string
   product: { id: string; name: string } | null
@@ -36,6 +37,12 @@ export interface InboxItem {
   tainted?: boolean
   /** A gap card: the fix the owned part wrote, to copy (write_code only). */
   fix?: string
+  /** A hire or trial card (6a-3): its lines, all code text (evidence, the words that move, the price; a trial's counts). */
+  lines?: string[]
+  /** A hire card for a planned role (the AI Engineer): no Approve. */
+  planned?: boolean
+  /** A hire card that waits for a trial place (D67): its button says Start. */
+  start?: boolean
   /** One of the (at most) 3 decisions shown at the top; the rest wait under "(n) more waiting". */
   top?: boolean
   /** A health card (Slice 4b-4): the seat the seat breaker turned off, or null for the model card. */
@@ -136,6 +143,34 @@ export async function inboxItems(): Promise<InboxItem[]> {
         detail: marked ? 'Say how you want to handle it in your own words, or say No' : g.why,
         options: opts.map(o => o.label), optionKeys: opts.map(o => o.action), ...(fix ? { fix } : {}),
       })
+    } else if (d.kind === 'hire') {
+      // A hire proposal (6a-3, D62): code text only, with fixed buttons (Approve · Not now · No).
+      const s = (d.source ?? {}) as { template?: string; evidence?: string; moves?: string[]; price?: { line?: string; measured?: string | null; runtime?: string | null }; after?: string }
+      const t = templateFor(s.template)
+      // A Start card's date is worked out now, from the trials as they stand (6a review), never stored.
+      const freesOn = s.after ? await import('@/lib/company/hiring').then(h => h.trialPlaceFreesOn()).catch(() => null) : null
+      const hireable = !!t && !t.planned
+      const lines = [
+        s.evidence ?? '',
+        hireable ? `${t!.name}: ${t!.role}. It looks at: ${t!.looksAt} ${t!.never}` : t ? t.firstWeek : '',
+        hireable ? `Its first week: ${t!.firstWeek}` : '',
+        ...(s.moves ?? []),
+        s.price?.line ?? '', s.price?.measured ?? '', s.price?.runtime ?? '',
+        s.after ? `Two roles are on trial${freesOn ? `; a place frees about ${freesOn}` : ''}.` : '',
+        hireable ? 'Every new role starts with a trial of 14 full nights. Custom roles are planned.' : '',
+      ].filter(Boolean)
+      items.push({ ...common, kind: 'hire', title: d.question, detail: lines[0] ?? '', lines, href: hrefFor('team'), planned: !hireable, start: !!s.after })
+    } else if (d.kind === 'trial') {
+      // The day-14 card (6a-3, D66): Keep, Extend or Retire, with code's counts. No default.
+      const s = (d.source ?? {}) as { counts?: { done: number; couldnt: number; approved: number; rejected: number; calls: number; usd: number }; extended?: boolean }
+      const c = s.counts
+      const lines = c ? [
+        `${c.done} part${c.done === 1 ? '' : 's'} done, ${c.couldnt} couldn’t be done`,
+        `Drafts: ${c.approved} approved, ${c.rejected} rejected`,
+        `AI calls: ${c.calls}${c.usd ? ` · $${c.usd.toFixed(2)} API-equivalent` : ''}`,
+        s.extended ? 'It was extended once already.' : 'Extend adds 7 more full nights, once.',
+      ] : []
+      items.push({ ...common, kind: 'trial', title: d.question, detail: lines[0] ?? '', lines, href: d.seat ? `/team/${d.seat}` : hrefFor('team') })
     } else if (d.kind === 'health') {
       // Slice 4b-4: a seat the seat breaker turned off, or a model whose answers weren't usable.
       // Its buttons are fixed by code (components/today/actions.tsx HealthActions).
@@ -197,6 +232,21 @@ export async function inboxItems(): Promise<InboxItem[]> {
     }
   }
 
+  // The scorecard's draft (Slice 6a-5, D53): one card per product, Approve · No. Labels and lines
+  // only (the model's few words and its numbers); nothing reruns until you approve.
+  const [{ scorecardDrafts }, { WEEK_HREF }] = await Promise.all([import('@/lib/company/scorecard'), import('@/lib/ui/palette')])
+  for (const sc of await scorecardDrafts().catch(() => [])) {
+    const prod = byId.get(sc.productId)
+    if (!prod) continue
+    const line = (r: { label: string; weekly_target: number | null; watch_out: number | null }) =>
+      `${r.label}${r.weekly_target !== null ? ` · target ${r.weekly_target}` : ''}${r.watch_out !== null ? ` · watch-out line ${r.watch_out}` : ''}`
+    items.push({
+      key: `scorecard-${sc.productId}`, kind: 'scorecard', title: `Analytics suggests ${sc.rows.length} number${sc.rows.length === 1 ? '' : 's'} to watch each week`,
+      detail: 'Approve and they rerun on full nights with no AI call; any past its watch-out line shows on the Monday page.',
+      lines: sc.rows.map(line), product: prod, count: 1, href: WEEK_HREF,
+    })
+  }
+
   // A product saved on onboarding's screen 2 and never given a goal (Slice 5b-3): one card each,
   // which opens screen 3. It has no Not now: the product does nothing until it is done.
   const { setupRows, setupHref, SETUP_CARD } = await import('@/lib/company/onboarding')
@@ -204,8 +254,8 @@ export async function inboxItems(): Promise<InboxItem[]> {
     items.push({ key: `setup-goal:${p.id}`, kind: 'setup', title: SETUP_CARD, detail: `${p.name} does nothing until it has a goal`, product: { id: p.id, name: p.name }, count: 1, href: setupHref(p.id) })
   }
 
-  const order: InboxItem['kind'][] = ['goals', 'decision', 'warning', 'strategy', 'todo', 'profile', 'bug', 'setup', 'pitches', 'customer_emails', 'posts', 'outreach']
+  const order: InboxItem['kind'][] = ['goals', 'decision', 'warning', 'strategy', 'scorecard', 'todo', 'profile', 'bug', 'setup', 'pitches', 'customer_emails', 'posts', 'outreach']
   // Every decision kind shares one place, so their own ranking (rankDecisions) stands.
-  const rank = (k: InboxItem['kind']) => order.indexOf(k === 'clarify' || k === 'question' || k === 'gap' || k === 'health' ? 'decision' : k)
+  const rank = (k: InboxItem['kind']) => order.indexOf(k === 'clarify' || k === 'question' || k === 'gap' || k === 'health' || k === 'hire' || k === 'trial' ? 'decision' : k)
   return items.sort((a, b) => rank(a.kind) - rank(b.kind))
 }

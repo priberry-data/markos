@@ -52,6 +52,8 @@ export async function POST(req: Request) {
       Object.fromEntries(seats.map(s => [s.key, s.runs_as])),
     )
     for (const s of seats) {
+      // A hired seat with no field of its own in the form is left as it is (6a-2).
+      if (!Object.hasOwn(split.seats, s.key)) continue
       if ((s.model ?? null) !== split.seats[s.key]) await setSeatModel(s.key, split.seats[s.key])
     }
     const { error } = await db().from('profiles').update({ agent_models: split.profile }).eq('id', 1)

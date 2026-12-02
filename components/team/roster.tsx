@@ -30,6 +30,14 @@ export function TeamScreen({ view }: { view: TeamView }) {
         )}
         <ul className="divide-y divide-mk-line overflow-hidden rounded-2xl border border-mk-line bg-mk-card lg:grid lg:grid-cols-3 lg:gap-3 lg:divide-y-0 lg:overflow-visible lg:rounded-none lg:border-0 lg:bg-transparent">
           {view.tiles.map(t => <Tile key={t.seat} t={t} />)}
+          {view.addable > 0 && (
+            <li className="lg:rounded-2xl lg:border lg:border-dashed lg:border-mk-line lg:bg-mk-card">
+              <Link href={hrefFor('teamAdd')} data-tile="add-role"
+                className="flex items-center px-5 py-4 font-medium text-mk-accent-soft transition-colors hover:bg-mk-bg focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-mk-accent lg:h-full lg:rounded-2xl">
+                + Add a role
+              </Link>
+            </li>
+          )}
         </ul>
       </section>
 
@@ -40,6 +48,7 @@ export function TeamScreen({ view }: { view: TeamView }) {
           <details className="group rounded-2xl border border-mk-line bg-mk-card">
             <summary className="cursor-pointer list-none rounded-2xl px-5 py-4 text-mk-text focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-mk-accent">
               <span className="font-medium">{n} more join when there’s work</span>
+              {view.addable > 0 && <span className="text-mk-body"> · {rolesYouCanAdd(view.addable)}</span>}
               <span className="text-mk-muted"> · </span>
               <span className="text-sm text-mk-accent-soft group-open:hidden">Show them</span>
               <span className="hidden text-sm text-mk-accent-soft group-open:inline">Hide them</span>
@@ -56,6 +65,9 @@ export function TeamScreen({ view }: { view: TeamView }) {
             </ul>
           </details>
         )}
+        {n === 0 && view.addable > 0 && (
+          <p className="px-1 text-mk-body">{rolesYouCanAdd(view.addable)}</p>
+        )}
         <p className="px-1 text-sm text-mk-body">
           What each seat does and the playbooks they follow are under{' '}
           <Link href={hrefFor('teamMore')} className={linkCls}>More</Link>.
@@ -63,6 +75,11 @@ export function TeamScreen({ view }: { view: TeamView }) {
       </section>
     </div>
   )
+}
+
+/** "5 roles you can add" (6a-3). */
+export function rolesYouCanAdd(n: number): string {
+  return `${n} role${n === 1 ? '' : 's'} you can add`
 }
 
 function Tile({ t }: { t: SeatTile }) {
@@ -73,6 +90,7 @@ function Tile({ t }: { t: SeatTile }) {
         <span className="min-w-0">
           <span className="block font-medium text-mk-text">{t.name}</span>
           <span className="block text-sm text-mk-muted">{t.role}</span>
+          {t.trial && <span data-trial className="block text-sm text-mk-body">{t.trial}</span>}
         </span>
         <span className="flex flex-col items-end gap-1 lg:items-start">
           <SeatWord word={t.word} detail={t.detail} />

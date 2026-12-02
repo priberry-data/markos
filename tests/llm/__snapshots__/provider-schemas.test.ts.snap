@@ -2341,6 +2341,56 @@ exports[`every schema sent to an AI > RouterSchema: no oneOf, no $ref, nullable 
 }
 `;
 
+exports[`every schema sent to an AI > ScorecardDraftSchema: no oneOf, no $ref, nullable with an explicit null, unchanged 1`] = `
+{
+  "additionalProperties": false,
+  "properties": {
+    "rows": {
+      "description": "At most 5 numbers",
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "description": "The number, in a few plain words, e.g. "New sign-ups this week"",
+            "type": "string",
+          },
+          "sql": {
+            "description": "One read-only PostgreSQL SELECT (or WITH … SELECT) that returns one row whose first column is the number. Only tables and columns from SCHEMA.",
+            "type": "string",
+          },
+          "watch_out": {
+            "description": "The line that should get attention when the number passes it, or null",
+            "type": [
+              "number",
+              "null",
+            ],
+          },
+          "weekly_target": {
+            "description": "The number to aim for each week, or null",
+            "type": [
+              "number",
+              "null",
+            ],
+          },
+        },
+        "required": [
+          "label",
+          "sql",
+          "weekly_target",
+          "watch_out",
+        ],
+        "type": "object",
+      },
+      "type": "array",
+    },
+  },
+  "required": [
+    "rows",
+  ],
+  "type": "object",
+}
+`;
+
 exports[`every schema sent to an AI > SearchSchema: no oneOf, no $ref, nullable with an explicit null, unchanged 1`] = `
 {
   "additionalProperties": false,

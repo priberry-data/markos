@@ -1,11 +1,14 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { configureAccounting } from '@/lib/llm'
 import { setFakeHandler } from '@/lib/llm/providers/fake'
-import { CapReached, countAttempt, installCallCaps, setPauseCheck, spendScope, withSpend } from '@/lib/company/call'
+import { CapReached, countAttempt, guarded, installCallCaps, setPauseCheck, spendScope, withSpend } from '@/lib/company/call'
+import { generateText as llmText } from '@/lib/llm'
+import { stopAllCalls } from '@/lib/utils/jobs'
 import { generateText } from '@/lib/company/llm'
-import { limitCutText } from '@/lib/company/planner'
+import { isLimitText, limitCutText, limitHeldText } from '@/lib/company/planner'
+import { ProviderError } from '@/lib/llm/types'
 import { agentsFor } from '@/lib/company/seat-of'
-import { runContent } from '@/lib/engine/agents/content'
+import { nothingWritten, runContent } from '@/lib/engine/agents/content'
 import type { Brain } from '@/lib/engine/brain'
 import { STRATEGY } from '../fixtures'
 import { db } from '@/lib/db'
@@ -82,6 +85,144 @@ describe('a seat’s limit with calls in parallel', () => {
     expect(made).toBe(0)
     expect(err).toBeInstanceOf(CapReached)
     expect(err).toMatchObject({ scope: 'seat', message: limitCutText('Marketing', 1) })
+  }, 30_000)
+})
+
+describe('V3 (6a-1): a real failure is never hidden behind a limit refusal', () => {
+  // How the pass settles (pure), and, since the 6a review, end to end: an attempt that fails and
+  // whose count reaches the seat's limit ends its call as that real error; the limit refuses only
+  // the next attempt's turn.
+  const brain = { product: { id: 'parallel-limit', name: 'TEST parallel limit' }, research: null, strategy: STRATEGY, strategyStatus: 'approved', rules: [] } as unknown as Brain
+
+  it('one platform with a provider error and the others at the limit, nothing written: the pass fails as the provider error, which the night reads as a failure', () => {
+    // As the content pass settles them: one platform's call met a provider error, the other
+    // three were refused by Marketing's limit before they started.
+    const limit = new CapReached('attempts', limitCutText('Marketing', 1), 'seat')
+    const results: PromiseSettledResult<unknown>[] = [
+      { status: 'rejected', reason: new ProviderError('TEST: the provider refused the request', 'bad_request', 400) },
+      { status: 'rejected', reason: limit }, { status: 'rejected', reason: limit }, { status: 'rejected', reason: limit },
+    ]
+    const err = nothingWritten(['linkedin', 'twitter', 'blog', 'email'], results)
+    expect(err).not.toBeInstanceOf(CapReached)
+    expect(err.message).toBe("NOVA could not write any content. linkedin: TEST: the provider refused the request (twitter, blog, email stopped at the team member's nightly limit)")
+    // The night maps a marketing failure back to the limit only through isLimitText (night.ts,
+    // waitForRun); this message never matches it, so the step is failed and the seat breaker
+    // counts it.
+    expect(isLimitText(err.message)).toBe(false)
+  })
+
+  it('a pass that wrote nothing with only real failures fails with them', () => {
+    const err = nothingWritten(['linkedin'], [{ status: 'rejected', reason: new Error('TEST: bad answer') }])
+    expect(err.message).toBe('NOVA could not write any content. linkedin: TEST: bad answer')
+  })
+
+  it('end to end: the last allowed attempt fails (401) — the call ends as that error, not the limit; the seat’s next call is refused as the limit', async () => {
+    made = 0
+    setFakeHandler(() => { throw new ProviderError('TEST: bad key', 'auth', 401) })
+    const scope = marketingLimit(1)
+    const [first, next] = await withSpend(scope, async () => [
+      await generateText({ agent: 'content' }, args(0)).catch(e => e),
+      await generateText({ agent: 'content' }, args(1)).catch(e => e),
+    ])
+    expect(made).toBe(1)
+    expect(first).toBeInstanceOf(ProviderError)
+    expect(first).toMatchObject({ kind: 'auth', message: 'TEST: bad key' })
+    expect(next).toBeInstanceOf(CapReached)
+    expect(next).toMatchObject({ scope: 'seat', message: limitCutText('Marketing', 1) })
+  }, 30_000)
+
+  it('end to end: a busy AI (503) on the last allowed attempt ends as that error; its retry is never started', async () => {
+    made = 0
+    let seen = 0
+    setFakeHandler(() => { seen++; throw new ProviderError('TEST: busy', 'overloaded', 503) })
+    const err = await withSpend(marketingLimit(1), () => generateText({ agent: 'content' }, args(0))).catch(e => e)
+    expect(seen).toBe(1)
+    expect(made).toBe(1)
+    expect(err).toBeInstanceOf(ProviderError)
+    expect(err).toMatchObject({ kind: 'overloaded' })
+  }, 30_000)
+
+  it('end to end: an answer that worked at the limit is unchanged', async () => {
+    made = 0
+    setFakeHandler(() => ({ text: 'ok' }))
+    const r = await withSpend(marketingLimit(1), () => generateText({ agent: 'content' }, args(0)))
+    expect(r.text).toBe('ok')
+    expect(made).toBe(1)
+  }, 30_000)
+
+  it('every platform at the limit still throws the limit', async () => {
+    setFakeHandler(() => ({ text: '{}' }))
+    const err = await withSpend(marketingLimit(1, 1), () => runContent({ agent: 'content' }, brain, { runId: null, platforms: ['linkedin', 'twitter'] })).catch(e => e)
+    expect(err).toBeInstanceOf(CapReached)
+    expect(isLimitText(err.message)).toBe(true)
+  }, 30_000)
+})
+
+describe('V1 and V2 (6a-1): a place held by a call still finishing', () => {
+  /** As the night makes a seat's scope (night.ts): both lines. */
+  const nightLimit = (calls: number) => spendScope({ scope: 'seat', agents: agentsFor('cmo'), maxAttempts: calls,
+    messages: { attempts: limitCutText('Marketing', calls), held: limitHeldText('Marketing', calls) } })
+  /** A call that runs until its signal aborts. */
+  const hang = (req: { signal?: AbortSignal }) => new Promise<never>((_, reject) => {
+    req.signal?.addEventListener('abort', () => reject(req.signal!.reason), { once: true })
+  })
+
+  it('V1: calls refused while another call holds the last place say "stopped at its limit … still finishing", never "reached"', async () => {
+    made = 0
+    let seen = 0
+    let open!: () => void
+    const gate = new Promise<void>(r => { open = r })
+    setFakeHandler(async () => { seen++; await gate; return { text: 'ok' } })
+    const scope = nightLimit(1)
+    const settled: unknown[] = []
+    const all = withSpend(scope, () => Promise.all([0, 1, 2].map(i => generateText({ agent: 'content' }, args(i)).catch(e => { settled.push(e); return e }))))
+    await until(() => seen === 1 && settled.length === 2)
+    open()
+    const results = await all
+    const refused = results.filter(r => r instanceof CapReached) as CapReached[]
+    expect(refused).toHaveLength(2)
+    for (const r of refused) {
+      expect(r.message).toBe('Marketing stopped at its limit of 1 AI call tonight. A call that was still finishing counts toward it.')
+      expect(r.message).not.toContain('reached')
+      expect(r.scope).toBe('seat')
+      // Still read as the limit wherever a run's error carries it back.
+      expect(isLimitText(r.message)).toBe(true)
+    }
+    expect(made).toBe(1)
+  }, 30_000)
+
+  it('V1: once the limit is counted, the line is the usual "reached"', async () => {
+    const scope = nightLimit(1)
+    scope.attempts = 1
+    const err = await withSpend(scope, () => generateText({ agent: 'content' }, args(9))).catch(e => e)
+    expect(err).toMatchObject({ message: limitCutText('Marketing', 1) })
+  })
+
+  it('V2: limit 2, call A stopped by Pause while it holds its place gives the place back', async () => {
+    const scope = nightLimit(2)
+    setFakeHandler(req => hang(req))
+    const a = withSpend(scope, () => generateText({ agent: 'content' }, args(0))).catch(e => e)
+    await until(() => (scope.heldAttempts ?? 0) === 1)
+    expect(stopAllCalls()).toBeGreaterThanOrEqual(1)
+    const err = await a
+    expect(err).toMatchObject({ cap: 'paused' })
+    expect(scope.heldAttempts ?? 0).toBe(0)
+    expect(scope.attempts).toBe(0)
+  }, 30_000)
+
+  it('V2: limit 2, call A stopped by its time limit while it holds its place gives the place back', async () => {
+    const scope = nightLimit(2)
+    setFakeHandler(req => hang(req))
+    const a = withSpend(scope, () => guarded({ agent: 'content' }, ctx => llmText(ctx, args(0)), { deadlineMs: 300 })).catch(e => e)
+    await until(() => (scope.heldAttempts ?? 0) === 1)
+    const err = await a
+    expect(err).toMatchObject({ cap: 'minutes' })
+    expect(scope.heldAttempts ?? 0).toBe(0)
+    // The place is free again: the next two calls both run.
+    setFakeHandler(() => ({ text: 'ok' }))
+    made = 0
+    await withSpend(scope, () => Promise.all([1, 2].map(i => generateText({ agent: 'content' }, args(i)))))
+    expect(made).toBe(2)
   }, 30_000)
 })
 

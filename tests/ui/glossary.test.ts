@@ -22,6 +22,10 @@ const SCOPE_FILES = ['lib/engine/execs/inbox.ts', 'lib/company/brief-email.ts', 
   'lib/company/search.ts', 'lib/company/onboarding.ts', 'lib/company/onboarding-text.ts',
   // Slice 5b-4 and 5b-5: the limit's lines and the Monday page.
   'lib/company/planner.ts', 'lib/company/week.ts',
+  // Slice 6a-3: the hire and trial cards' words and the roles.
+  'lib/company/hiring.ts', 'lib/company/templates.ts',
+  // Slice 6a-5: the scorecard's words.
+  'lib/company/scorecard.ts',
   // Everything the new screens render from older folders (tests/ui/pages.ts).
   ...RENDERED_ELSEWHERE]
 

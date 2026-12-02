@@ -23,7 +23,7 @@ import { draftForGap, founderTodoFor, gapFix, gapIdOf, gapMarked, gapOptions, ge
 import { addFounderTodo } from './work'
 import { fixDecisionOptions, tightenDoor } from './actions'
 
-export type DecisionKind = 'brief' | 'clarify' | 'question' | 'gap' | 'health'
+export type DecisionKind = 'brief' | 'clarify' | 'question' | 'gap' | 'health' | 'hire' | 'trial'
 export type DecisionState = 'open' | 'approved' | 'edited' | 'not_now' | 'declined' | 'answered' | 'withdrawn'
 
 export interface DecisionRow {
@@ -249,7 +249,15 @@ async function unclaim(id: string, back: DecisionState, from: DecisionState) {
 
 export type DecisionVerb = 'approve' | 'edit' | 'not_now' | 'no' | 'keep'
 
-export interface AnswerResult { ok: true; already?: boolean; directiveId?: string; until?: string; /** A gap card: what the option did. */ did?: GapAction }
+export interface AnswerResult {
+  ok: true; already?: boolean; directiveId?: string; until?: string; /** A gap card: what the option did. */ did?: GapAction
+  /** A hire card (6a-3): the seat that joined, or that it waits for a trial place (its Start card). */
+  seat?: string; queued?: boolean
+  /** A hire card's Not now (6a-3): how many days it is hidden. */
+  days?: number
+  /** A day-14 card that outlived its trial (6a review): cleared, nothing changed. */
+  gone?: boolean
+}
 
 /** Thrown for a one-click answer on a decision built from outside text: rewrite it instead. */
 export const TAINTED_DECISION = 'This came from a customer’s words or text you pasted. Write it in your own words in the Ask bar to send it.'
@@ -268,6 +276,8 @@ export const TAINTED_DECISION = 'This came from a customer’s words or text you
 export async function answer(id: string, verb: DecisionVerb, opts: { option?: unknown; directiveId?: unknown } = {}): Promise<AnswerResult> {
   const d = await getDecision(id)
   if (!d) throw new DecisionError('That isn’t something waiting for you', 404)
+  // Hire and trial cards (6a-3) have their own buttons and no default: answerHiring.
+  if (d.kind === 'hire' || d.kind === 'trial') return answerHiring(d, verb, opts.option)
 
   if (verb === 'keep') return keepIt(d)
 
@@ -436,10 +446,12 @@ export async function nightCountdowns(): Promise<{ capped: number; withdrawn: nu
   const { data: open, error } = await supabase.from('decisions').select(COLS).in('state', ['open', 'not_now'])
   if (error) throw new Error(`Could not read your decisions: ${error.message}`)
   const rows = (open ?? []) as DecisionRow[]
-  if (rows.length > CAP_OPEN) {
+  // A hire or trial card (6a-3) is never cut short and isn't counted: only your click answers it.
+  const counted = rows.filter(d => d.kind !== 'hire' && d.kind !== 'trial')
+  if (counted.length > CAP_OPEN) {
     const capAt = new Date(now + CAP_DAYS * DAY).toISOString()
     // One you pressed Keep it on is never cut short: its 7 more days stand (review 4b).
-    const lowest = rankDecisions(rows).reverse().filter(d => (d.kind === 'clarify' || d.kind === 'question') && !d.kept_at).slice(0, rows.length - CAP_OPEN)
+    const lowest = rankDecisions(counted).reverse().filter(d => (d.kind === 'clarify' || d.kind === 'question') && !d.kept_at).slice(0, counted.length - CAP_OPEN)
     for (const d of lowest) {
       if (d.withdraw_at && Date.parse(d.withdraw_at) <= Date.parse(capAt)) continue
       const { data } = await supabase.from('decisions').update({ withdraw_at: capAt }).eq('id', d.id).in('state', ['open', 'not_now']).is('kept_at', null).select('id')
@@ -539,4 +551,100 @@ export async function reopenStuckDrafts(): Promise<number> {
 export async function clarifyFor(directiveId: string): Promise<DecisionRow | null> {
   const { data } = await db().from('decisions').select('id').eq('key', `clarify:${directiveId}`).maybeSingle()
   return data ? getDecision(data.id as string) : null
+}
+
+// ── Hire and trial cards (Slice 6a-3, D62, D66, D67) ────────────────────────────────────────
+//
+// Every answer is your click, behind the same claim as the rest: no default answers either card.
+//   hire   approve  the seat joins (seats.ts hireFromDecision: the database checks the click
+//                   again). With two roles already on trial it waits: a Start card, a new hire
+//                   decision linked to this one, comes instead (D67).
+//          not_now  hidden for 14 days.     no  not proposed again for 3 months.
+//          A planned role (the AI Engineer) has no Approve.
+//   trial  approve with option keep, extend or retire (Keep · Extend · Retire). Nothing else.
+// Neither takes Edit: the templates are fixed (custom roles are planned).
+
+export const USE_THE_BUTTONS = 'Use the buttons on the card'
+
+/** The trial a day-14 card names: the trial_started_at in its key, `trial:<seat>:<started>:<first|extended>`. */
+export function trialStartOf(key: string, seat: string): string | null {
+  const prefix = `trial:${seat}:`
+  const end = /:(first|extended)$/.exec(key)
+  if (!key.startsWith(prefix) || !end) return null
+  return key.slice(prefix.length, key.length - end[0].length) || null
+}
+export const TRIAL_OPTIONS = ['keep', 'extend', 'retire'] as const
+
+async function answerHiring(d: DecisionRow, verb: DecisionVerb, option: unknown): Promise<AnswerResult> {
+  const { HireError } = await import('./seats')
+  if (d.kind === 'trial') {
+    if (verb !== 'approve' || !TRIAL_OPTIONS.includes(option as typeof TRIAL_OPTIONS[number])) throw new DecisionError(USE_THE_BUTTONS)
+    if (!d.seat) throw new DecisionError('That trial has no seat', 404)
+    await assertNotPaused()
+    if (!['open', 'not_now'].includes(d.state)) return { ok: true, already: true }
+    // The card answers the trial named in its key, never the seat's current one (6a review). A
+    // card that outlived its trial (a restore, a role retired and added again, a trial already
+    // kept) is cleared, with nothing changed.
+    const { keepTrial, extendTrial, retireSeat, sameInstant } = await import('./seats')
+    const startedAt = trialStartOf(d.key, d.seat)
+    const { data: seat, error: se } = await db().from('seats').select('origin, status, trial_started_at, trial_kept_at').eq('key', d.seat).maybeSingle()
+    if (se) throw new Error(`Could not read the seat: ${se.message}`)
+    const live = !!seat && seat.origin === 'founder' && seat.status !== 'retired' && !seat.trial_kept_at && sameInstant(seat.trial_started_at as string | null, startedAt)
+    if (!startedAt || !live) {
+      await db().from('decisions').update({ state: 'withdrawn' }).eq('id', d.id).in('state', ['open', 'not_now'])
+      return { ok: true, already: true, gone: true }
+    }
+    const was = await claim(d.id, 'answered', { answer: option })
+    if (!was) return { ok: true, already: true }
+    // The column's own text, so the update's filter matches it exactly.
+    const trial = seat.trial_started_at as string
+    try {
+      if (option === 'keep') await keepTrial(d.seat, trial)
+      else if (option === 'extend') await extendTrial(d.seat, trial)
+      else await retireSeat(d.seat, trial)
+    } catch (err) {
+      await unclaim(d.id, was, 'answered')
+      if (err instanceof HireError) throw new DecisionError(err.message, 409)
+      throw err
+    }
+    return { ok: true, seat: d.seat }
+  }
+
+  // A hire card.
+  const template = d.key.split(':')[1] ?? ''
+  if (verb === 'edit' || verb === 'keep') throw new DecisionError(USE_THE_BUTTONS)
+  if (verb === 'not_now') {
+    const until = new Date(nowMs() + 14 * 86400_000).toISOString()
+    return { ok: true, already: !(await claim(d.id, 'not_now', { until })), until, days: 14 }
+  }
+  if (verb === 'no') return { ok: true, already: !(await claim(d.id, 'declined')) }
+  if (verb !== 'approve') throw new DecisionError('Unknown answer')
+  const { templateFor } = await import('./templates')
+  const t = templateFor(template)
+  if (!t || t.planned) throw new DecisionError('This role is planned for a later release')
+  await assertNotPaused()
+  if (!['open', 'not_now'].includes(d.state)) return { ok: true, already: true }
+  const was = await claim(d.id, 'approved', { answer: d.key.includes(':start:') ? 'start' : 'approve' })
+  if (!was) return { ok: true, already: true }
+  const { hireFromDecision } = await import('./seats')
+  try {
+    return { ok: true, seat: await hireFromDecision(d.id) }
+  } catch (err) {
+    if (err instanceof HireError && err.code === 'TRIAL_FULL' && !d.key.includes(':start:')) {
+      // Approved, and waiting for a place: the Start card is a new decision linked to this one.
+      // Should the Start card fail to save, the approval is taken back (6a review): never an
+      // approved card with no Start card, so your Approve can be clicked again.
+      try {
+        const { propose } = await import('./hiring')
+        await propose(t.key, `You approved ${t.name}. Two roles are on trial, so it starts when you click Start.`, { after: d.id })
+      } catch (e) {
+        await unclaim(d.id, was, 'approved')
+        throw e
+      }
+      return { ok: true, queued: true }
+    }
+    await unclaim(d.id, was, 'approved')
+    if (err instanceof HireError) throw new DecisionError(err.code === 'TRIAL_FULL' ? 'No trial place is free yet. Try again when a trial ends.' : err.message, 409)
+    throw err
+  }
 }

@@ -381,10 +381,19 @@ async function writeChecked(d: Draft, c: Checked, fence?: ReadFence): Promise<Ch
   const current = readChecked(now[t.col])
   if (fence && ((now.updated_at as string | null) !== fence.stamp || (current?.at ?? null) !== fence.at)) {
     if (current?.edited) return null
+    // 5a item 105(b), 6a-1: a newer check is already there (its `at` isn't the fence's), so this
+    // stale verdict leaves it alone and reports the check that is there.
+    if ((current?.at ?? null) !== fence.at) return current?.state ?? null
     const code = blockingIssues(words)
     const why = { state: code.length ? 'code_failed' as const : 'not_checked' as const, code, checker: [], by: null, model: null }
-    await db().from(t.table).update({ [t.col]: stored(words, code.length ? why : { ...why, ...notCheckedState(now[t.col], words, CHANGED_WHILE_READ) }) }).eq('id', d.id)
-    return why.state
+    // Written only while the row still holds the fence's check: a check landing between the read
+    // above and this write is never overwritten.
+    let q = db().from(t.table).update({ [t.col]: stored(words, code.length ? why : { ...why, ...notCheckedState(now[t.col], words, CHANGED_WHILE_READ) }) }).eq('id', d.id)
+    q = fence.at === null ? q.or(`${t.col}.is.null,${t.col}->>at.is.null`) : q.eq(`${t.col}->>at`, fence.at)
+    const { data: wrote } = await q.select('id')
+    if (wrote?.length) return why.state
+    const { data: after } = await db().from(t.table).select(t.col).eq('id', d.id).maybeSingle()
+    return readChecked((after as unknown as Record<string, unknown> | null)?.[t.col])?.state ?? null
   }
   if (draftVersion(words) !== c.version) return null
   await db().from(t.table).update({ [t.col]: c }).eq('id', d.id)

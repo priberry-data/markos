@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { rerouteTask } from '@/lib/engine/execs/chief-of-staff'
 import { dispatchTask, settleAsk } from '@/lib/engine/execs/tasks'
-import { EXEC_KEYS, type ExecKey } from '@/lib/engine/schemas'
+import { TEAM_KEYS, type TeamKey } from '@/lib/engine/schemas'
 import { cancelJob, PausedError } from '@/lib/utils/jobs'
 import { assertNotPaused } from '@/lib/company/controls'
 import { nowIso } from '@/lib/utils/clock'
@@ -15,9 +15,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const body = await req.json().catch(() => ({})) as { action?: string; exec?: string }
   try {
     if (body.action === 'reroute') {
-      if (!body.exec || !(EXEC_KEYS as readonly string[]).includes(body.exec)) throw new Error('Pick an exec')
+      if (!body.exec || !(TEAM_KEYS as readonly string[]).includes(body.exec)) throw new Error('Pick an exec')
       // rerouteTask refuses a seat that isn't taking work, and a task that is already done.
-      await rerouteTask(id, body.exec as ExecKey)
+      await rerouteTask(id, body.exec as TeamKey)
     } else if (body.action === 'retry') {
       await assertNotPaused()
       const { data: task } = await db().from('tasks').select('exec, status').eq('id', id).maybeSingle()

@@ -35,6 +35,7 @@ afterEach(() => {
 })
 
 afterAll(async () => {
+  await db().from('decisions').delete().in('kind', ['hire', 'trial']) // 6a-3: gaps and typed asks can make hire cards
   delete process.env[DATA_ENV]
   await db().from('gaps').delete().gte('created_at', started)
   await db().from('team_messages').delete().eq('product_id', productId)

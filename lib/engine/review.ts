@@ -11,7 +11,7 @@ import {
 } from './schemas'
 import { findPlaceholder, verifySources } from './sources'
 import { knownSources, saveOutput } from './store'
-import { persistContent, type ContentOutput } from './agents/content'
+import { keepPassLists, persistContent, type ContentOutput } from './agents/content'
 import { persistSearch } from './agents/search'
 import { persistDistribution } from './agents/distribution'
 
@@ -43,6 +43,8 @@ const mustFix = (problem: string, fix: string): Issue => ({ severity: 'must_fix'
 const ContentOutputSchema = z.object({
   calendars: z.array(ContentPlatformSchema),
   failed_platforms: z.array(z.string()),
+  // Carried through a revision, so a revised calendar still says which platforms are missing (6a-1).
+  missing_platforms: z.array(z.string()).optional(),
 })
 
 const REVIEWABLE: Partial<Record<AgentKey, Reviewable<unknown>>> = {
@@ -72,6 +74,8 @@ const REVIEWABLE: Partial<Record<AgentKey, Reviewable<unknown>>> = {
       return issues
     },
     persist: async (brain, data, runId) => { await persistContent(brain, data as ContentOutput, runId) },
+    // The platform lists stay code's (6a review): a revision can't drop or add a missing platform.
+    guard: (revised, previous) => keepPassLists(revised as ContentOutput, previous as ContentOutput),
   },
 
   search: {

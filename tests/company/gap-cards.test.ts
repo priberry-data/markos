@@ -118,6 +118,7 @@ afterEach(async () => {
 setFakeHandler(fake)
 
 afterAll(async () => {
+  await db().from('decisions').delete().in('kind', ['hire', 'trial']) // 6a-3: gaps and typed asks can make hire cards
   await resetControls()
   await db().from('gaps').delete().gte('created_at', started)
   await db().from('decisions').delete().like('key', 'gap:%').gte('created_at', started)
@@ -418,7 +419,9 @@ describe('what makes no card', () => {
     const open = (await db().from('gaps').select('id').eq('state', 'open')).data!.map(g => `gap:${g.id}`)
     const keys = (await db().from('decisions').select('id, key').in('id', shown.map(i => i.decisionId!))).data!.map(d => d.key)
     expect(keys.every(k => open.includes(k))).toBe(true)
-    const placeholders = sourceFiles('app', 'components', 'lib').filter(f => /['"`>]\s*(?:Add Legal & Compliance|Hire the Engineer|Add a role)/.test(read(f).split('\n').filter(l => !/^\s*(?:\/\/|\*|\/\*)/.test(l)).join('\n'))).map(rel)
+    // 6a-3's real "Add a role" (the page's heading and the card's label) isn't a placeholder.
+    const REAL = ['app/(dashboard)/team/add/page.tsx', 'components/today/needs-you.tsx']
+    const placeholders = sourceFiles('app', 'components', 'lib').filter(f => !REAL.includes(rel(f))).filter(f => /['"`>]\s*(?:Add Legal & Compliance|Hire the Engineer|Add a role)/.test(read(f).split('\n').filter(l => !/^\s*(?:\/\/|\*|\/\*)/.test(l)).join('\n'))).map(rel)
     expect(placeholders).toEqual([])
   })
 

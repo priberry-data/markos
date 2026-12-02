@@ -4,7 +4,7 @@ import type { InboxItem } from '@/lib/engine/execs/inbox'
 import { hrefFor } from '@/lib/ui/route-map'
 import { seatLabel } from '@/lib/ui/what-happened'
 import { Countdown } from './countdown'
-import { ClarifyActions, DecisionActions, GapActions, HealthActions, QuestionActions, SetupActions, TodoActions, WarningActions } from './actions'
+import { ClarifyActions, DecisionActions, GapActions, HealthActions, HireActions, QuestionActions, ScorecardActions, SetupActions, TodoActions, TrialActions, WarningActions } from './actions'
 
 // Needs you: one ranked list with one count (the same number as the nav badge). Up to three
 // decisions come first (one-way doors, then the oldest: lib/engine/execs/inbox.ts), with the
@@ -72,7 +72,7 @@ export function reviewHref(drafts: Pick<InboxItem, 'kind' | 'count'>[]): string 
   return posts === 0 && drafts.some(d => d.kind === 'outreach') ? hrefFor('drafts', { tab: 'outreach' }) : hrefFor('drafts')
 }
 
-const DECISION_LABEL: Partial<Record<InboxItem['kind'], string>> = { decision: 'Decision', clarify: 'One question first', question: 'Left open', gap: 'Only you can do this', health: 'Team health' }
+const DECISION_LABEL: Partial<Record<InboxItem['kind'], string>> = { decision: 'Decision', clarify: 'One question first', question: 'Left open', gap: 'Only you can do this', health: 'Team health', hire: 'Add a role', trial: 'Trial' }
 
 function DecisionCard({ d }: { d: InboxItem }) {
   const who = seatLabel(d.exec)
@@ -81,6 +81,10 @@ function DecisionCard({ d }: { d: InboxItem }) {
     ? <ClarifyActions itemKey={d.key} directiveId={d.directiveId} title={d.title} options={d.options} tainted={tainted} />
     : d.kind === 'gap'
       ? <GapActions itemKey={d.key} title={d.title} options={d.options} optionKeys={d.optionKeys} fix={d.fix} directiveId={d.directiveId ?? null} tainted={tainted} />
+    : d.kind === 'hire'
+      ? <HireActions itemKey={d.key} title={d.title} planned={d.planned === true} start={d.start === true} />
+    : d.kind === 'trial'
+      ? <TrialActions itemKey={d.key} title={d.title} extended={(d.lines ?? []).some(l => l.startsWith('It was extended'))} />
     : d.kind === 'health'
       ? <HealthActions itemKey={d.key} title={d.title} seat={d.healthSeat ?? null} href={d.href} />
     : d.kind === 'question'
@@ -92,6 +96,9 @@ function DecisionCard({ d }: { d: InboxItem }) {
       <h3 className="font-medium leading-snug text-mk-text">{d.title}</h3>
       {d.source && <p className="text-sm text-mk-muted">From: <Link href={d.source.href} className={linkCls}>{d.source.label}</Link></p>}
       {(d.kind === 'gap' || d.kind === 'health') && d.detail && <p className="text-sm text-mk-body">{d.detail}</p>}
+      {(d.kind === 'hire' || d.kind === 'trial') && !!d.lines?.length && (
+        <ul className="space-y-1 text-sm text-mk-body">{d.lines.map((l, i) => <li key={i}>{l}</li>)}</ul>
+      )}
       {d.countdown && d.decisionId && <Countdown itemKey={d.key} decisionId={d.decisionId} label={d.countdown.label} kept={d.countdown.kept} />}
       {d.recommendation && (
         <p className="rounded-xl border border-mk-accent/30 bg-mk-accent/5 px-3 py-2 text-mk-body">
@@ -127,11 +134,15 @@ function Row({ i }: { i: InboxItem }) {
   // Warnings and setup cards: their own verbs, plus Open.
   const verbs = i.kind === 'warning' ? <WarningActions itemKey={i.key} title={i.title} />
     : i.kind === 'setup' && !i.key.startsWith('setup-goal:') ? <SetupActions itemKey={i.key} title={i.title} />
+    : i.kind === 'scorecard' ? <ScorecardActions itemKey={i.key} title={i.title} />
     : null
   if (verbs) {
     return (
       <li className="flex flex-wrap items-center gap-3 px-5 py-4">
         {text}
+        {i.kind === 'scorecard' && !!i.lines?.length && (
+          <ul className="w-full space-y-1 text-sm text-mk-body">{i.lines.map((l, n) => <li key={n}>{l}</li>)}</ul>
+        )}
         <span className="flex flex-wrap items-center gap-3">
           {verbs}
           <Link href={i.href} className={`${linkCls} text-sm`}>Open</Link>

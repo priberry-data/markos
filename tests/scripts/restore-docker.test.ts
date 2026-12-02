@@ -1,0 +1,209 @@
+import { spawnSync } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import zlib from 'node:zlib'
+import postgres from 'postgres'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { readSource } from '../source'
+
+// The Docker restore script, run for real (Slice 6a-0, D58b). scripts/restore-data.sh is zsh and
+// needs Docker and the Supabase CLI, which no CI runner has, so `docker` and `supabase` are
+// stand-ins (tests/scripts/restore-shim.mjs) that run its SQL against a scratch database in the
+// test cluster. The script itself runs unchanged, copied byte for byte into a scratch folder with
+// no .env.local, so `native_db` is off; HOME and MARKOS_HOME are scratch folders too, so nothing
+// it writes (logs, the token, the safety copy, the `restored` marker) lands outside them.
+// Windows: skipped by design (the script is zsh-only and has never run there); the native restore
+// path keeps its Windows coverage in tests/company/restore-fixes.test.ts.
+
+const repo = path.resolve(__dirname, '../..')
+const testDb = process.env.MARKOS_TEST_DB_URL ?? ''
+const port = testDb ? new URL(testDb).port : ''
+const zsh = ['/bin/zsh', '/usr/bin/zsh'].find(p => fs.existsSync(p))
+const reason = process.platform === 'win32' ? 'Windows: restore-data.sh is zsh-only'
+  : !zsh ? 'zsh is not installed'
+  : !/^563\d\d$/.test(port) ? 'no test database'
+  : ''
+const scratchUrl = (() => { if (!testDb) return ''; const u = new URL(testDb); u.pathname = '/markos_restore_scratch'; return u.toString() })()
+
+describe.skipIf(!!reason)(`the Docker restore script under docker and supabase stand-ins${reason ? ` (skipped: ${reason})` : ''}`, () => {
+  // Real path: zsh's ${1:A} resolves /var to /private/var on a Mac.
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'markos restore-docker-')))
+  const fake = path.join(tmp, 'repo')
+  const home = path.join(tmp, 'home')
+  const markosHome = path.join(tmp, 'markos home')
+  const shimLog = path.join(tmp, 'shim', 'commands.log')
+  const shim = path.join(repo, 'tests', 'scripts', 'restore-shim.mjs')
+  const backup = path.join(tmp, 'backup.sql.gz')
+  let sql: ReturnType<typeof postgres>
+
+  const env = () => ({
+    HOME: home, MARKOS_HOME: markosHome, PATH: process.env.PATH ?? '', MARKOS_QUIET: '1',
+    SHIM_DB_URL: scratchUrl, SHIM_LOG: shimLog, SHIM_MIGRATIONS: path.join(repo, 'supabase', 'migrations'),
+  }) as unknown as NodeJS.ProcessEnv
+  const runShim = (...args: string[]) => spawnSync(process.execPath, [shim, ...args], { env: { ...process.env, ...env() }, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+  // The restore drops and makes the scratch database again, so the test's own connection is
+  // closed first and opened again after.
+  const restore = async (file: string) => {
+    await sql.end({ timeout: 5 })
+    const r = spawnSync(zsh!, [path.join(fake, 'scripts', 'restore-data.sh'), file], { env: env(), input: 'yes\n', encoding: 'utf8', timeout: 240_000 })
+    sql = postgres(scratchUrl, { max: 1, onnotice: () => {} })
+    return r
+  }
+  const commands = () => readSource(shimLog).split('\n').filter(Boolean)
+
+  beforeAll(async () => {
+    // The scratch repo: the real scripts, byte for byte, and a config with only the project id.
+    fs.mkdirSync(path.join(fake, 'scripts'), { recursive: true })
+    fs.mkdirSync(path.join(fake, 'supabase'), { recursive: true })
+    for (const f of ['restore-data.sh', 'lib-start.sh', 'restore-hold.sql', 'paths.mjs']) fs.copyFileSync(path.join(repo, 'scripts', f), path.join(fake, 'scripts', f))
+    fs.writeFileSync(path.join(fake, 'supabase', 'config.toml'), 'project_id = "markos-restore-test"\n')
+    // lib-start.sh sets its own PATH, led by $HOME/.local/bin: the stand-ins go there.
+    const bin = path.join(home, '.local', 'bin')
+    fs.mkdirSync(bin, { recursive: true })
+    for (const tool of ['docker', 'supabase']) {
+      fs.writeFileSync(path.join(bin, tool), `#!/bin/sh\nexec "${process.execPath}" "${shim}" ${tool} "$@"\n`, { mode: 0o755 })
+    }
+    fs.mkdirSync(markosHome, { recursive: true })
+    fs.writeFileSync(path.join(markosHome, 'node-path'), process.execPath)
+    fs.mkdirSync(path.dirname(shimLog), { recursive: true })
+    fs.writeFileSync(shimLog, '')
+
+    const r = runShim('supabase', 'db', 'reset')
+    expect(r.status, r.stderr).toBe(0)
+    sql = postgres(scratchUrl, { max: 1, onnotice: () => {} })
+    // The backup's world: a product with an approved post (restore-hold.sql sends it back to drafts).
+    const [p] = await sql`insert into products (name, url) values ('TEST: in the backup', 'https://backup.example.test') returning id`
+    await sql`insert into content_items (product_id, platform, content_type, body, status, approved_at) values (${p.id}, 'x', 'post', 'TEST: approved before the backup', 'approved', now())`
+    // As backup-data.sh's Docker branch makes it.
+    const dump = runShim('docker', 'exec', 'supabase_db_markos-restore-test', 'pg_dump', '-U', 'postgres', '--data-only', '--schema=public', '--no-owner', '--no-privileges',
+      '--exclude-table=public.llm_calls', '--exclude-table=public.social_tokens', '--exclude-table=public.run_events', 'postgres')
+    expect(dump.status, dump.stderr).toBe(0)
+    fs.writeFileSync(backup, zlib.gzipSync(dump.stdout))
+  }, 240_000)
+
+  afterAll(async () => {
+    await sql?.end()
+    if (scratchUrl) {
+      const admin = postgres(testDb, { max: 1, onnotice: () => {} })
+      await admin.unsafe('drop database if exists markos_restore_scratch with (force)').catch(() => {})
+      await admin.end()
+    }
+    fs.rmSync(tmp, { recursive: true, force: true })
+  })
+
+  it('the hold path: loads the backup, then restore-hold.sql, markos_after_restore and markos_keep_seat_controls, in that order', async () => {
+    // Today's world, after the backup: Paused, Finance turned off, and a product the backup lacks.
+    await sql`update company_controls set paused_at = '2026-12-01T10:00:00Z' where id = 1`
+    await sql`update seats set status = 'off' where key = 'cfo'`
+    await sql`insert into products (name, url) values ('TEST: made after the backup', 'https://after.example.test')`
+    fs.writeFileSync(shimLog, '')
+
+    const r = await restore(backup)
+    expect(r.status, `${r.stdout}\n${r.stderr}`).toBe(0)
+    expect(r.stdout).toContain(`Restored from ${backup}`)
+
+    const names = (await sql`select name from products order by name`).map(p => p.name)
+    expect(names).toEqual(['TEST: in the backup'])
+    const [post] = await sql`select status, rejected_reason from content_items`
+    expect(post.status).toBe('draft')
+    expect(post.rejected_reason).toMatch(/Restored from a backup/)
+    const [controls] = await sql`select paused_at from company_controls where id = 1`
+    expect(controls.paused_at).not.toBeNull() // a backup never lifts Pause
+    const [cfo] = await sql`select status from seats where key = 'cfo'`
+    expect(cfo.status).toBe('off') // nor turns a seat back on
+
+    // The order of the script's own steps, from the stand-ins' log.
+    const log = commands()
+    const at = (re: RegExp) => log.findIndex(l => re.test(l))
+    expect(at(/^pg_dump /)).toBeGreaterThanOrEqual(0)
+    expect(at(/^psql -c select coalesce\(paused_at/)).toBeGreaterThan(at(/^pg_dump /))
+    expect(at(/^psql -c select coalesce\(jsonb_agg/)).toBeGreaterThan(at(/^psql -c select coalesce\(paused_at/))
+    expect(at(/^supabase db reset$/)).toBeGreaterThan(at(/^psql -c select coalesce\(jsonb_agg/))
+    expect(at(/^psql <script-/)).toBeGreaterThan(at(/^supabase db reset$/))
+    const scriptName = log[at(/^psql <script-/)].match(/<(script-\d+\.sql)>/)![1]
+    const script = readSource(path.join(path.dirname(shimLog), scriptName))
+    const hold = script.indexOf("rejected_reason = 'Restored from a backup")
+    const after = script.indexOf('select public.markos_after_restore(')
+    const keep = script.indexOf('select public.markos_keep_seat_controls(')
+    expect(hold).toBeGreaterThan(script.indexOf('COPY public."content_items"'))
+    expect(after).toBeGreaterThan(hold)
+    expect(keep).toBeGreaterThan(after)
+    // The private copy of today's data is removed once the restore worked; the marker is written.
+    expect(fs.readdirSync(path.join(markosHome, 'restore-safety'))).toEqual([])
+    expect(fs.existsSync(path.join(markosHome, 'restored'))).toBe(true)
+  }, 240_000)
+
+  it('hired seats (6a-3, rules 22 and 28): a backup without Designer leaves it absent with "brand" back; one with Designer, after you retired it, keeps it retired', async () => {
+    await sql`update company_controls set paused_at = null where id = 1`
+    let n = 0
+    const hire = async () => {
+      const [d] = await sql`insert into decisions (key, kind, seat, question, options, created_at, state, answered_by, answered_at)
+        values (${`hire:designer:TEST-docker-${n++}`}, 'hire', 'chief_of_staff', 'TEST: docker hire', '[]', now(), 'approved', 'founder', now()) returning id`
+      await sql`select markos_hire_seat(${d.id}::uuid, now())`
+    }
+    const cmoOwns = async () => (await sql`select owns from seats where key = 'cmo'`)[0].owns as string[]
+    // The backup made in beforeAll has no hired seat; Designer joins after it.
+    await hire()
+    expect(await cmoOwns()).not.toContain('brand')
+    let r = await restore(backup)
+    expect(r.status, `${r.stdout}\n${r.stderr}`).toBe(0)
+    expect(await sql`select key from seats where origin = 'founder'`).toHaveLength(0)
+    expect(await cmoOwns()).toContain('brand')
+    // A backup with Designer on trial; then you retire it; then that backup is restored.
+    await hire()
+    const dump = runShim('docker', 'exec', 'supabase_db_markos-restore-test', 'pg_dump', '-U', 'postgres', '--data-only', '--schema=public', '--no-owner', '--no-privileges',
+      '--exclude-table=public.llm_calls', '--exclude-table=public.social_tokens', '--exclude-table=public.run_events', 'postgres')
+    expect(dump.status, dump.stderr).toBe(0)
+    const withDesigner = path.join(tmp, 'designer.sql.gz')
+    fs.writeFileSync(withDesigner, zlib.gzipSync(dump.stdout))
+    await sql`select markos_retire_hired_seat('designer', now())`
+    r = await restore(withDesigner)
+    expect(r.status, `${r.stdout}\n${r.stderr}`).toBe(0)
+    const [d] = await sql`select status, owns from seats where key = 'designer'`
+    expect([d.status, d.owns]).toEqual(['retired', []])
+    expect(await cmoOwns()).toContain('brand')
+  }, 240_000)
+
+  it('a damaged gzip changes nothing', async () => {
+    await sql`insert into products (name, url) values ('TEST: before a damaged backup', 'https://damaged.example.test')`
+    const bad = path.join(tmp, 'damaged.sql.gz')
+    fs.writeFileSync(bad, 'this is not gzip')
+    fs.writeFileSync(shimLog, '')
+    const r = await restore(bad)
+    expect(r.status).toBe(1)
+    expect(r.stdout).toContain('That backup file is damaged (its gzip check failed). Nothing was changed.')
+    expect(commands().filter(l => /^(supabase db reset|psql <script|pg_dump)/.test(l))).toEqual([])
+    const names = (await sql`select name from products order by name`).map(p => p.name)
+    expect(names).toContain('TEST: before a damaged backup')
+  }, 240_000)
+
+  it('a backup that fails to load puts today\'s data back as it was', async () => {
+    await sql`insert into products (name, url) values ('TEST: before a failed load', 'https://failed.example.test')`
+    await sql`update company_controls set paused_at = null where id = 1`
+    const before = (await sql`select name from products order by name`).map(p => p.name)
+    // A valid gzip whose SQL fails part way: a table the schema doesn't have.
+    const failing = path.join(tmp, 'failing.sql.gz')
+    fs.writeFileSync(failing, zlib.gzipSync('COPY public."products" ("name", "url") FROM stdin;\nTEST: from the failing backup\thttps://x.example.test\n\\.\n\nCOPY public."no_such_table" ("x") FROM stdin;\n1\n\\.\n'))
+    fs.writeFileSync(shimLog, '')
+    const r = await restore(failing)
+    expect(r.status).toBe(1)
+    expect(r.stdout).toContain("The backup didn't load. Putting your data back as it was...")
+    expect(r.stdout).toContain('Your data is back as it was. Nothing from')
+    // Two loads: the backup (failed, rolled back) and today's copy.
+    expect(commands().filter(l => l === 'supabase db reset')).toHaveLength(2)
+    const after = (await sql`select name from products order by name`).map(p => p.name)
+    expect(after).toEqual(before)
+    const [controls] = await sql`select paused_at from company_controls where id = 1`
+    expect(controls.paused_at).toBeNull()
+    expect(fs.readdirSync(path.join(markosHome, 'restore-safety'))).toEqual([])
+  }, 240_000)
+})
+
+describe('the stand-ins reach only the scratch test database', () => {
+  it('refuse any other database', () => {
+    const src = readSource(path.join(repo, 'tests', 'scripts', 'restore-shim.mjs'))
+    expect(src).toContain("u.pathname !== '/markos_restore_scratch'")
+    expect(src).toContain('/^563\\d\\d$/.test(u.port)')
+  })
+})

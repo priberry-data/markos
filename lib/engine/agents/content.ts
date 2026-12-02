@@ -8,6 +8,7 @@ import { saveOutput } from '../store'
 import { findPlaceholder } from '../sources'
 import { insertRows, PIECES_PER_PLATFORM, platformsFromStrategy, slotDate, supersedeUntouched } from './common'
 import { now as clockNow } from '@/lib/utils/clock'
+import { db } from '@/lib/db'
 
 // NOVA — the content calendar.
 //
@@ -72,26 +73,69 @@ Write the next 30 days of ${platform} content for ${brain.product.name}.
   // Every platform refused by Marketing's nightly limit (5b review): the run stops as that limit,
   // so the night's step reads skipped with its line and the product keeps its place. When some
   // platforms were written, they are kept and the others are named in the run's notes.
-  const limit = results.find((r): r is PromiseRejectedResult => r.status === 'rejected' && r.reason instanceof CapReached && r.reason.scope === 'seat')
-  if (calendars.length === 0 && limit) throw limit.reason
-  if (calendars.length === 0) throw new Error(`NOVA could not write any content. ${failures.join('; ')}`)
+  if (calendars.length === 0) throw nothingWritten(platforms, results)
 
-  const persisted = await persistContent(brain, { calendars, failed_platforms: failures }, opts.runId, opts.startDate)
+  // Platforms due but not written (6a-1): the pass isn't done until they are, and the next night
+  // writes only these (lib/engine/execs/night.ts marketingPass, missingPlatforms).
+  const missing = platforms.filter(pl => !calendars.some(c => c.platform === pl))
+  const persisted = await persistContent(brain, { calendars, failed_platforms: failures, missing_platforms: missing }, opts.runId, opts.startDate)
   if (failures.length) console.warn('[NOVA] some platforms failed:', failures)
   return { ...persisted, platforms: calendars.map(c => c.platform), failures }
+}
+
+/**
+ * The error a content pass that wrote nothing ends with (V3, 6a-1). The limit is thrown only when
+ * EVERY refusal was the seat's limit. A real failure mixed with limit refusals fails as that real
+ * failure, so the night logs it failed and the seat breaker counts it. Its message names the real
+ * failures in their own words and the limit ones without the limit's line, so isLimitText never
+ * reads it back as the limit.
+ */
+export function nothingWritten(platforms: Platform[], results: PromiseSettledResult<unknown>[]): Error {
+  const rejected = results.flatMap((r, i) => r.status === 'rejected' ? [{ platform: platforms[i], reason: r.reason as unknown }] : [])
+  const atLimit = (reason: unknown) => reason instanceof CapReached && reason.scope === 'seat'
+  if (rejected.length > 0 && rejected.every(r => atLimit(r.reason))) return rejected[0].reason as CapReached
+  const real = rejected.filter(r => !atLimit(r.reason)).map(r => `${r.platform}: ${(r.reason as Error)?.message ?? r.reason}`)
+  const stopped = rejected.filter(r => atLimit(r.reason)).map(r => r.platform)
+  return new Error(`NOVA could not write any content. ${real.join('; ')}${stopped.length ? ` (${stopped.join(', ')} stopped at the team member's nightly limit)` : ''}`)
 }
 
 export interface ContentOutput {
   calendars: ContentPlatform[]
   failed_platforms: string[]
+  /** Platforms that were due and not written (6a-1). Absent on outputs from before 6a: none. */
+  missing_platforms?: Platform[]
+}
+
+/**
+ * What a Checker revision may not change (6a review): which platforms were written, failed or
+ * left missing is code's record of the pass, never the model's. The revision keeps only the
+ * platforms the pass wrote, and the failed and missing lists are copied from the output it revised.
+ */
+export function keepPassLists(revised: ContentOutput, previous: ContentOutput): ContentOutput {
+  const written = new Set(previous.calendars.map(c => c.platform))
+  return {
+    ...revised,
+    calendars: revised.calendars.filter(c => written.has(c.platform)),
+    failed_platforms: [...previous.failed_platforms],
+    missing_platforms: [...(previous.missing_platforms ?? [])],
+  }
+}
+
+/** The platforms the latest calendar left unwritten (6a-1): the next night writes only these. */
+export async function missingPlatforms(productId: string): Promise<Platform[]> {
+  const { data, error } = await db().from('agent_outputs').select('content_json').eq('product_id', productId).eq('agent_name', 'content')
+    .order('version', { ascending: false }).limit(1).maybeSingle()
+  if (error) throw new Error(`Could not read the latest calendar: ${error.message}`)
+  const list = (data?.content_json as ContentOutput | null)?.missing_platforms
+  return Array.isArray(list) ? list.filter((p): p is Platform => typeof p === 'string') : []
 }
 
 /** Save a calendar as the current version: retire untouched drafts, insert dated pieces. */
 export async function persistContent(brain: Brain, content: ContentOutput, runId: string | null, startDate?: Date) {
   const saved = await saveOutput({
-    runId, productId: brain.product.id, agent: 'content', outputType: 'content_calendar', content,
+    runId, productId: brain.product.id, agent: 'content', outputType: 'content_calendar', content: { ...content, missing_platforms: content.missing_platforms ?? [] },
   })
-  await supersedeUntouched('content_items', brain.product.id)
+  await supersedeUntouched('content_items', brain.product.id, content.calendars.map(c => c.platform))
   const start = startDate ?? clockNow()
   let placeholders = 0
   const rows = content.calendars.flatMap(cal => cal.pieces.map(p => {

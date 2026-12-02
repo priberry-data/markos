@@ -16,6 +16,8 @@ import { yoursQueued } from '@/lib/company/tonight'
 import { limitFor } from '@/lib/ui/seat-room'
 import { POST as seatRoute } from '@/app/api/team/[seat]/route'
 import { resetControls } from './controls-helpers'
+import { readSource } from '../source'
+import { clearLeftovers, markLeftovers } from '../leftovers'
 
 // Slice 5b-4 (gap J, D54): a seat's nightly limit on AI calls. The planner moves a seat's steps
 // past its limit; the night skips a step whose seat is at its limit and stops one mid-way after
@@ -157,11 +159,11 @@ async function finished(id: string) {
 }
 
 /** A finished ask of yours for Product (cpo), to make a repeat from. */
-async function finishedAsk(text: string): Promise<string> {
+async function finishedAsk(text: string, exec: 'cpo' | 'designer' = 'cpo'): Promise<string> {
   const { data, error } = await db().from('directives').insert({ text, status: 'routed', origin: 'founder' }).select('id').single()
   if (error) throw error
   asks.push(data.id)
-  const ids = await createTasks([{ exec: 'cpo', productId, task: text, directiveId: data.id, origin: 'founder' }])
+  const ids = await createTasks([{ exec, productId, task: text, directiveId: data.id, origin: 'founder' }])
   await db().from('tasks').update({ status: 'done', result_summary: 'Done.' }).in('id', ids)
   return data.id
 }
@@ -230,6 +232,42 @@ describe.skipIf(!process.env.MARKOS_TEST_DB_URL)('a seat’s night limit (test d
     expect(second?.fault).toBeUndefined()
     // Moved, so it claimed no period and made no task.
     expect((await db().from('routine_runs').select('routine_id').eq('routine_id', r2.id)).data).toEqual([])
+  }, 120_000)
+
+  it('a hired seat’s repeat runs as that seat (6a review): its limit of 1 lets the first run and moves the second', async () => {
+    const leftovers = await markLeftovers()
+    await db().from('seats').delete().eq('key', 'designer')
+    const { error } = await db().from('seats').insert({
+      key: 'designer', name: 'Designer', title: 'Designer', runs_as: 'creative', reports_to: 'founder', owns: [],
+      capabilities: ['files'], level: 'L1', status: 'active', origin: 'founder', created_at: new Date().toISOString(),
+    })
+    if (error) throw error
+    try {
+      const r1 = await makeRoutine(await finishedAsk('TEST seat limit: designer first', 'designer'), 'daily')
+      const r2 = await makeRoutine(await finishedAsk('TEST seat limit: designer second', 'designer'), 'daily')
+      await setSeatLimit('designer', 1)
+      setFakeHandler(req => ({ text: keys(req).includes('deliverable') ? JSON.stringify(DONE) : req.jsonSchema ? '{}' : 'ok' }))
+      const id = await startNight('manual', { onlyProducts: [productId], routines: true })
+      nights.push(id)
+      const log = (await finished(id)).log as Entry[]
+      const [first, second] = [r1, r2].map(r => log.find(l => l.step === `Repeat · ${r.name}`))
+      expect(first).toMatchObject({ status: 'done', seat: 'designer', calls: 1 })
+      expect(second).toMatchObject({ status: 'skipped', seat: 'designer', detail: movedText({ kind: 'repeat', keeps: false, why: atLimitText('Designer', 1) }) })
+    } finally {
+      await db().from('routines').delete().not('id', 'is', null)
+      await db().from('tasks').delete().eq('exec', 'designer')
+      const { data: runs } = await db().from('agent_runs').select('id').eq('seat', 'designer')
+      const runIds = (runs ?? []).map(r => r.id as string)
+      if (runIds.length) {
+        await db().from('llm_calls').delete().in('run_id', runIds)
+        await db().from('agent_runs').delete().in('id', runIds)
+      }
+      // Its call events too: a later proposal's price reads a role's own calls of the last 7 days.
+      await db().from('run_events').delete().eq('seat', 'designer')
+      const { error: e } = await db().from('seats').delete().eq('key', 'designer')
+      if (e) throw e
+      await clearLeftovers(leftovers)
+    }
   }, 120_000)
 
   it('a step at its limit in the middle finishes the call under way, then stops: skipped with the limit’s line, the task waits for the next night, no fault and no Couldn’t do it', async () => {
@@ -345,4 +383,88 @@ describe.skipIf(!process.env.MARKOS_TEST_DB_URL)('a seat’s night limit (test d
     expect(carried).toHaveLength(1)
     expect(carried[0].carried?.cpo).toBe(1)
   }, 180_000)
+})
+
+describe.skipIf(!process.env.MARKOS_TEST_DB_URL)('6a-1: the night’s own task left running, and partly written content (test database)', () => {
+  let product = ''
+  beforeAll(async () => {
+    const { data } = await db().from('products').insert({ name: 'TEST: 6a-1 own task', url: '', night_enabled: false }).select('id').single()
+    product = data!.id as string
+  })
+  afterAll(async () => {
+    await db().from('tasks').delete().eq('product_id', product)
+    await db().from('agent_runs').delete().eq('product_id', product)
+    await db().from('content_items').delete().eq('product_id', product)
+    await db().from('agent_outputs').delete().eq('product_id', product)
+    await db().from('products').delete().eq('id', product)
+    setFakeHandler(() => ({ text: '{}' }))
+  })
+
+  const row = (nightId: string) => ({ exec: 'data' as const, product_id: product, task: 'TEST: 6a-1 numbers', origin: 'night', productId: product, nightId })
+  const insert = async (fields: Record<string, unknown>) => {
+    const { data, error } = await db().from('tasks').insert({ exec: 'data', product_id: product, task: 'TEST: 6a-1 numbers', origin: 'night', ...fields }).select('id').single()
+    if (error) throw error
+    return data.id as string
+  }
+
+  it('V4: a running task of its own whose lease ran out goes back in the queue and runs; a live one, or a waiting one, still skips the step', async () => {
+    const { ownNightTask, STILL_OPEN } = await import('@/lib/engine/execs/night')
+    const signal = new AbortController().signal
+    const [night] = (await db().from('nights').insert({ status: 'completed', trigger: 'manual' }).select('id')).data!
+    try {
+      // Live lease: left alone.
+      const live = await insert({ status: 'running', lease_token: '00000000-0000-4000-8000-00000000a6a1', lease_until: new Date(Date.now() + 10 * 60_000).toISOString(), started_at: new Date().toISOString() })
+      await expect(ownNightTask(signal, row(night.id))).rejects.toThrow(STILL_OPEN)
+      // Its lease ran out (MarkOS stopped mid-step): requeued and used again tonight.
+      await db().from('tasks').update({ lease_until: new Date(Date.now() - 60_000).toISOString() }).eq('id', live)
+      expect(await ownNightTask(signal, row(night.id))).toBe(live)
+      const { data: back } = await db().from('tasks').select('status, night_id, lease_token').eq('id', live).single()
+      expect(back).toMatchObject({ status: 'queued', night_id: night.id, lease_token: null })
+      await db().from('tasks').delete().eq('id', live)
+      // Waiting (perhaps for a plan reset days away): left alone, the step skipped.
+      const waiting = await insert({ status: 'waiting', resume_after: new Date(Date.now() + 3 * 86_400_000).toISOString() })
+      await expect(ownNightTask(signal, row(night.id))).rejects.toThrow(STILL_OPEN)
+      expect((await db().from('tasks').select('status').eq('id', waiting).single()).data!.status).toBe('waiting')
+    } finally {
+      await db().from('tasks').delete().eq('product_id', product)
+      await db().from('nights').delete().eq('id', night.id)
+    }
+  })
+
+  it('partly written content: the missing platform is recorded, the next calendar writes only it, and the written one is never retired', async () => {
+    const { runContent, missingPlatforms } = await import('@/lib/engine/agents/content')
+    const { ProviderError } = await import('@/lib/llm/types')
+    const { STRATEGY } = await import('../fixtures')
+    const piece = (n: number) => ({ day: n, time: '09:00', format: 'text post', title: `TEST: 6a-1 piece ${n}`, hook: 'Hook', body: `TEST: 6a-1 body ${n}`, hashtags: [], cta: 'Try it', goal: 'Users', visual_idea: null })
+    const calendar = (platform: string) => JSON.stringify({ platform, cadence: 'weekly', pieces: [piece(1), piece(2)] })
+    const brain = { product: { id: product, name: 'TEST: 6a-1 own task' }, research: null, strategy: STRATEGY, strategyStatus: 'approved', rules: [] } as unknown as import('@/lib/engine/brain').Brain
+    let twitterWorks = false
+    setFakeHandler(req => {
+      if (req.prompt.includes('content for TEST: 6a-1') && req.prompt.includes('of twitter content')) {
+        if (!twitterWorks) throw new ProviderError('TEST: twitter refused', 'bad_request', 400)
+        return { text: calendar('twitter') }
+      }
+      return { text: calendar('linkedin') }
+    })
+    const first = await runContent({ agent: 'content', productId: product }, brain, { runId: null, platforms: ['linkedin', 'twitter'] })
+    expect(first.platforms).toEqual(['linkedin'])
+    expect(await missingPlatforms(product)).toEqual(['twitter'])
+    const linkedin = (await db().from('content_items').select('id').eq('product_id', product).eq('platform', 'linkedin').eq('status', 'draft')).data!.map(r => r.id)
+    expect(linkedin).toHaveLength(2)
+
+    // The next night's run for the missing platform only.
+    twitterWorks = true
+    const second = await runContent({ agent: 'content', productId: product }, brain, { runId: null, platforms: await missingPlatforms(product) })
+    expect(second.platforms).toEqual(['twitter'])
+    expect(await missingPlatforms(product)).toEqual([])
+    const { data: after } = await db().from('content_items').select('id, platform, status').eq('product_id', product)
+    expect(after!.filter(r => r.platform === 'linkedin' && r.status === 'draft').map(r => r.id).sort()).toEqual([...linkedin].sort())
+    expect(after!.filter(r => r.platform === 'twitter' && r.status === 'draft')).toHaveLength(2)
+  }, 60_000)
+
+  it('the night writes only the missing platforms, and moves last_deep_night on only when none is left (a source check)', () => {
+    const night = readSource('lib/engine/execs/night.ts')
+    expect(night).toMatch(/const missing = await missingPlatforms\(p\.id\)\n\s*if \(missing\.length\) await run\('content', \{ platforms: missing \}\)\n\s*else if \(\(upcoming \?\? 0\) < 5\) await run\('content'\)/)
+    expect(night).toMatch(/const left = await missingPlatforms\(p\.id\)[^\n]*\n\s*if \(!left\.length\) await supabase\.from\('products'\)\.update\(\{ last_deep_night: nowIso\(\) \}\)/)
+  })
 })

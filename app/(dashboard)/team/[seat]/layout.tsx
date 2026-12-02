@@ -2,6 +2,8 @@ import Link from 'next/link'
 import { notFound, redirect } from 'next/navigation'
 import { db } from '@/lib/db'
 import { SEAT_NAMES, isSeat, retiredSeatPage } from '@/lib/ui/seats'
+import { isHireKey } from '@/lib/engine/schemas'
+import { listSeats } from '@/lib/company/seats'
 import { hrefFor } from '@/lib/ui/route-map'
 import { seatTabs } from '@/lib/ui/seat-views'
 import { SeatTabs, ProductSwitch } from '@/components/shell/seat-tabs'
@@ -14,6 +16,8 @@ export default async function SeatLayout({ children, params }: { children: React
   const moved = retiredSeatPage(seat)
   if (moved) redirect(moved)
   if (!isSeat(seat)) notFound()
+  // A hired seat (6a-2) has a room only while it is on the team (a row that isn't retired).
+  if (isHireKey(seat) && !(await listSeats()).some(r => r.key === seat && r.status !== 'retired')) notFound()
   const supabase = db()
   const [{ data: profile }, { data: products }] = await Promise.all([
     supabase.from('profiles').select('active_product_id').eq('id', 1).single(),

@@ -11,10 +11,13 @@ export const dynamic = 'force-dynamic'
 
 const ORDER = ['meeting', 'replied', 'contacted', 'identified', 'won', 'lost', 'dropped']
 
-export default async function PipelinePage({ params }: { params: Promise<{ seat: string }> }) {
+export default async function PipelinePage({ params, searchParams }: { params: Promise<{ seat: string }>; searchParams?: Promise<{ product?: string }> }) {
   if ((await params).seat !== 'sales') notFound()
   const supabase = db()
-  const { product } = await getActiveProduct(supabase)
+  // ?product=<id> (a product's Overview, 6a review): that product, without changing the selection.
+  const { product: wanted } = (await searchParams) ?? {}
+  const { product } = await getActiveProduct(supabase, wanted || undefined)
+  if (wanted && !product) notFound()
   if (!product) return null
   const { data } = await supabase.from('pipeline').select('*').eq('product_id', product.id).order('updated_at', { ascending: false })
   const rows = ((data ?? []) as PipelineRow[]).sort((a, b) => ORDER.indexOf(a.stage) - ORDER.indexOf(b.stage))

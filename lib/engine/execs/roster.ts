@@ -1,4 +1,6 @@
-import type { ExecKey } from '../schemas'
+import { isHireKey, type ExecKey, type TeamKey } from '../schemas'
+import type { AgentKey } from '@/lib/llm/models'
+import { templateFor } from '@/lib/company/templates'
 import { skillsPrompt } from './skills'
 import { CHARTER } from '../charter'
 
@@ -93,7 +95,7 @@ export const EXECS: Record<ExecKey, ExecProfile> = {
  * What each teammate can actually do, so nobody hands work to someone who
  * can't do it — and the limits that apply to everyone.
  */
-function teammates(exec: ExecKey): string {
+function teammates(exec: TeamKey): string {
   const lines = (Object.keys(EXECS) as ExecKey[]).filter(k => k !== exec).map(k => {
     const e = EXECS[k]
     const tools = [e.web ? 'web search' : null, e.repo ? 'read-only repo access' : null].filter(Boolean).join(', ') || 'no web or repo access'
@@ -105,8 +107,34 @@ WHAT NOBODY ON THE TEAM CAN DO: run code or tests, query or change production da
 Each exec carries at most 3 open tasks; pick the moves that matter most.`
 }
 
-export function systemFor(exec: ExecKey): string {
-  return `${CHARTER}\n\n${EXECS[exec].role}\n\n${skillsPrompt(exec)}\n\n${teammates(exec)}\n\n${GROUND_RULES}`
+/**
+ * What a seat that takes tasks works with (Slice 6a-2): an exec from EXECS, or a hired seat from
+ * its template (lib/company/templates.ts). `agent` is the AI key its calls are made as: an exec's
+ * own key, a hired seat's runs_as (whose calls are still its own, lib/company/seat-of.ts
+ * seatOfCall). Null for anything else (Myra, the Checker, a retired or unknown key).
+ */
+export interface WorkProfile { key: TeamKey; title: string; agent: AgentKey; web: boolean; repo: boolean; owns: string; role: string }
+
+export function profileFor(seat: string | null | undefined): WorkProfile | null {
+  if (seat && Object.hasOwn(EXECS, seat)) {
+    const e = EXECS[seat as ExecKey]
+    return { key: e.key, title: e.title, agent: e.key, web: e.web, repo: e.repo, owns: e.owns, role: e.role }
+  }
+  const t = isHireKey(seat) ? templateFor(seat) : null
+  if (!t || t.planned || !isHireKey(t.key)) return null
+  return { key: t.key, title: t.name, agent: t.runsAs, web: t.web, repo: t.repo, owns: t.owns, role: t.prompt }
+}
+
+/**
+ * A seat's instructions. A hired seat has no skills of its own yet, and hands work only to the
+ * executives (D59), so its teammates are the executives, as an exec's are.
+ */
+export function systemFor(seat: TeamKey): string {
+  const p = profileFor(seat)
+  if (!p) throw new Error(`No instructions for ${seat}`)
+  // An exec's words are byte for byte as before 6a; a hired seat's skip its empty skills block.
+  if (!isHireKey(seat)) return `${CHARTER}\n\n${p.role}\n\n${skillsPrompt(seat)}\n\n${teammates(seat)}\n\n${GROUND_RULES}`
+  return [CHARTER, p.role, skillsPrompt(seat), teammates(seat), GROUND_RULES].filter(Boolean).join('\n\n')
 }
 
 export const CHIEF_OF_STAFF_RULES = GROUND_RULES

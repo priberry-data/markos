@@ -12,7 +12,8 @@ permissions:
 jobs:
   install:
     runs-on: macos-14
-    timeout-minutes: 40
+    # As ci.yml (5b item 65, V7): the install (up to 15) and the tests (up to 30) alone could pass 40.
+    timeout-minutes: 60
     env:
       MARKOS_HOME: ${{ github.workspace }}/../markos-home
       MARKOS_SHORTCUT_DIR: ${{ github.workspace }}/../desktop
@@ -40,7 +41,9 @@ jobs:
         run: node scripts/check-night-schedule.mjs
       - run: ls -la "$MARKOS_SHORTCUT_DIR"
       - run: node scripts/markos.mjs stop
-      - run: npm test
+      - name: tests
+        run: npm test
+        timeout-minutes: 30
       - name: uninstall removes the app and the shortcut, keeps the data; a second run finds nothing
         # As in ci.yml: last, and the test database (which runs on the same programs) stops first.
         timeout-minutes: 5

@@ -66,6 +66,12 @@ jobs:
         run: ls -la "$MARKOS_SHORTCUT_DIR"
       - name: stop
         run: node scripts/markos.mjs stop
+      - name: zsh, for the Docker restore script's test (6a-0)
+        # restore-data.sh is zsh. Its test runs it under docker and supabase shims; without zsh it
+        # skips with a reason. One install, not a retry.
+        if: matrix.os == 'ubuntu-latest'
+        timeout-minutes: 5
+        run: sudo apt-get install -y zsh
       - name: tests
         # About 12 minutes on an 8 GB Mac; Windows runners are slower, so twice that is allowed.
         timeout-minutes: 30

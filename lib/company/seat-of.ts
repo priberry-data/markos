@@ -7,8 +7,11 @@
 // turned off), calls with no seat (product intake, the assistant) are unaffected, and the
 // full-size Test is exempt: it tests a model, not a seat's work, so Turn it back on still works.
 import type { SeatKey } from '@/lib/engine/execs/team-status'
-import { AGENT_KEYS } from '@/lib/llm/models'
+import { AGENT_KEYS, parseRef } from '@/lib/llm/models'
+import type { ModelRef } from '@/lib/llm/types'
 import { isSeat, seatName } from '@/lib/ui/seats'
+import { isHireKey } from '@/lib/engine/schemas'
+import { currentItem } from './item-scope'
 
 /**
  * The marketing specialists work for the CMO. `director` (the AI key that checks drafts) counts
@@ -27,6 +30,62 @@ export function seatForAgent(agent: string): SeatKey | null {
   if (MARKETING_AGENTS.includes(agent)) return 'cmo'
   if (agent === 'investor') return 'cfo'
   return null
+}
+
+/**
+ * The seat a call belongs to (Slice 6a-2, D58): one rule for Turn off, the seat limit's count, the
+ * breaker's charge and spend. Inside a hired seat's run (the item scope executeTask opens) every
+ * call is that seat's, nested calls included (V5 as the rule), except the Checker's and Myra's,
+ * which stay theirs. Everywhere else it is seatForAgent(agent), as before 6a: the seed seats'
+ * runs_as keys are unique, so for them nothing changes. That is how two seats share one AI key:
+ * the Designer runs as `creative`, and its calls are the Designer's, never Marketing's.
+ */
+export function seatOfCall(agent: string): SeatKey | null {
+  const own = seatForAgent(agent)
+  const item = currentItem()
+  if (!item || !isHireKey(item.seat)) return own
+  if (own === 'gate' || own === 'chief_of_staff') return own
+  return item.seat
+}
+
+/**
+ * seatOfCall for a recorded call (6a-2): `runSeat` is the seat of the seat run it was made in
+ * (llm_calls.run_id -> agent_runs.seat), standing in for the item scope. A call in a hired seat's
+ * run is that seat's, the Checker's and Myra's excepted; any other call is seatForAgent(agent).
+ */
+export function seatOfRow(agent: string, runSeat: string | null | undefined): SeatKey | null {
+  const own = seatForAgent(agent)
+  if (!isHireKey(runSeat) || own === 'gate' || own === 'chief_of_staff') return own
+  return runSeat
+}
+
+// ---- a hired seat's own model (6a-2) ------------------------------------------------------
+// A hired seat shares its AI key (runs_as) with another seat or the marketing team, so its model
+// can't go into lib/llm's per-agent overrides. ./seats.ts loadModelOverrides keeps the picks here;
+// ./llm.ts applies one per call, inside that seat's own runs only. On globalThis, like the rest.
+const modelShared = globalThis as { __markosHiredModels?: Record<string, string> }
+
+export function setHiredModels(models: Record<string, string>): void {
+  modelShared.__markosHiredModels = { ...models }
+}
+
+/** Every hired seat's model, parsed (for the probe of models on this computer). */
+export function hiredModelRefs(): ModelRef[] {
+  return Object.values(modelShared.__markosHiredModels ?? {}).map(v => parseRef(v)).filter((r): r is ModelRef => !!r)
+}
+
+/**
+ * The model this call's hired seat picked, or null: not inside a hired seat's run, the seat is on
+ * the team's AI, or a test forces one model for everything (as lib/llm's modelFor: forced first).
+ */
+export function hiredModelFor(agent: string): ModelRef | null {
+  return hiredModelOf(seatOfCall(agent))
+}
+
+/** A hired seat's own model by its key, outside any run (the night's paid-key check), or null. */
+export function hiredModelOf(seat: string | null | undefined): ModelRef | null {
+  if (!isHireKey(seat) || parseRef(process.env.MARKOS_FORCE_MODEL)) return null
+  return parseRef(modelShared.__markosHiredModels?.[seat])
 }
 
 /** Every agent name whose calls count toward a seat. */
@@ -113,7 +172,7 @@ export function isSeatOff(err: unknown): err is SeatOff {
 
 /** The seat whose off switch stops this call, or null: Myra, seatless agents and the full-size Test. */
 export function stoppableSeat(agent: string, purpose?: string | null): SeatKey | null {
-  const seat = seatForAgent(agent)
+  const seat = seatOfCall(agent)
   if (!seat || seat === 'chief_of_staff' || purpose === FULL_SIZE_TEST) return null
   return seat
 }

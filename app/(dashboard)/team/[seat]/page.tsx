@@ -7,7 +7,8 @@ import { TaskRow, type TaskView } from '@/components/shell/task-row'
 import { ReportCard } from '@/components/execs/report-card'
 import { FillAskBar } from '@/components/shell/ask-follow-up'
 import { SeatWord } from '@/components/team/seat-word'
-import { CAPABILITIES, ROLES } from '@/lib/engine/execs/roles'
+import { CAPABILITIES, ROLES, hiredRole } from '@/lib/engine/execs/roles'
+import { isHireKey } from '@/lib/engine/schemas'
 import type { ExecReport, TaskResult } from '@/lib/engine/schemas'
 import { hrefFor } from '@/lib/ui/route-map'
 import { SEAT_NAMES, askExecFor, isSeat, plainRole, retiredSeatPage } from '@/lib/ui/seats'
@@ -17,6 +18,7 @@ import { CALLS_UNIT, LIMIT_HELP, limitFor, liveRun, seatWeek, switchFor } from '
 import { LiveRun } from '@/components/team/live-run'
 import { SeatSwitch } from '@/components/team/seat-switch'
 import { SeatLimit } from '@/components/team/seat-limit'
+import { asOfDay, scorecardStatus } from '@/lib/company/scorecard'
 
 export const dynamic = 'force-dynamic'
 
@@ -31,8 +33,11 @@ export default async function DeskPage({ params }: { params: Promise<{ seat: str
   const moved = retiredSeatPage(seat)
   if (moved) redirect(moved)
   if (!isSeat(seat)) notFound()
+  // A hired seat (6a-2) has a room only while it is on the team (a row that isn't retired).
+  if (isHireKey(seat) && !(await listSeats()).some(r => r.key === seat && r.status !== 'retired')) notFound()
   const supabase = db()
-  const role = ROLES.find(r => r.key === seat)!
+  const role = ROLES.find(r => r.key === seat) ?? hiredRole(seat)
+  if (!role) notFound()
   const caps = CAPABILITIES[seat]
   const names = SEAT_NAMES[seat]
   const [{ data: products }, { data: open }, { data: done }, { data: reports }, view, seats, live, week] = await Promise.all([
@@ -45,6 +50,8 @@ export default async function DeskPage({ params }: { params: Promise<{ seat: str
     liveRun(seat),
     seatWeek(seat),
   ])
+  // Analytics' room: each approved number, when the night last read it, and what went wrong (6a review).
+  const numbers = seat === 'data' ? await scorecardStatus() : []
   const name = new Map((products ?? []).map(p => [p.id as string, p.name as string]))
   const task = (t: Record<string, unknown>): TaskView => ({
     id: t.id as string, exec: t.exec as string, product: t.product_id ? name.get(t.product_id as string) ?? null : null,
@@ -75,6 +82,7 @@ export default async function DeskPage({ params }: { params: Promise<{ seat: str
           <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <SeatWord word={tile.word} detail={tile.detail} />
             <span className="text-sm text-mk-muted">{todayCallsLabel(tile.callsToday)}</span>
+            {tile.trial && <span data-trial className="text-sm text-mk-body">{tile.trial} · Keep, Extend or Retire on the last night</span>}
           </p>
         </div>
         <FillAskBar exec={askExecFor(seat)}
@@ -103,6 +111,21 @@ export default async function DeskPage({ params }: { params: Promise<{ seat: str
               <ReportCard key={i} open={i === 0} product={r.product_id ? name.get(r.product_id) ?? '' : 'All products'} report={r.report} at={r.created_at} />
             ))}
           </div>
+        </section>
+      )}
+
+      {numbers.length > 0 && (
+        <section aria-labelledby="numbers-heading" className="space-y-3">
+          <h2 id="numbers-heading" className="text-lg font-semibold text-mk-text">Numbers to watch</h2>
+          <ul className="space-y-2">
+            {numbers.map((n, i) => (
+              <li key={i} className={card}>
+                <p className="font-medium text-mk-text">{n.product} · {n.label}: {n.value ?? 'no number'}</p>
+                <p className="text-sm text-mk-body">{n.at ? `Last read ${asOfDay(n.at)}` : 'Not read yet: it reruns on the next full night.'}</p>
+                {n.error && <p className="text-sm text-mk-warn">What went wrong: {n.error}</p>}
+              </li>
+            ))}
+          </ul>
         </section>
       )}
 

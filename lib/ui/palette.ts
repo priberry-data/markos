@@ -58,11 +58,11 @@ export interface PaletteState {
 }
 
 /**
- * Where a product goes once there are two: its own page (edit). Products tabs (5b-2) moved to
- * Slice 6; with one product, Settings → Your product covers it.
+ * Where a product goes once there are two: its Overview tab (6a-4). With one product, Settings →
+ * Your product covers it (and the tab would send you there).
  */
 export function productHref(id: string): string {
-  return `/products/${encodeURIComponent(id)}/edit`
+  return `/products/${encodeURIComponent(id)}/overview`
 }
 
 export const PAUSE_LABEL = 'Pause everything'

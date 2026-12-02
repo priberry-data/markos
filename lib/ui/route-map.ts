@@ -40,6 +40,7 @@ export const VIEWS = {
   drafts: '/review',
   team: '/team',
   teamMore: '/team/more',
+  teamAdd: '/team/add',
   settings: '/settings',
   goals: '/settings/goals',
   settingsProduct: '/settings/product',

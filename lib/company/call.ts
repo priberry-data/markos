@@ -20,6 +20,8 @@ import { nowMs } from '@/lib/utils/clock'
 import { billsPerCall, priceUnknown } from './spend'
 import * as pricing from '@/lib/llm/pricing'
 import { whereItRuns } from './local'
+import { itemScopes } from './item-scope'
+import { seatOfCall } from './seat-of'
 
 export const MAX_ATTEMPTS = 3
 
@@ -50,6 +52,12 @@ export interface SpendLimits {
    * Unset: every call inside counts.
    */
   agents?: readonly string[]
+  /**
+   * Only calls that belong to this seat count (Slice 6a-2, D58: lib/company/seat-of.ts seatOfCall).
+   * Set, it decides instead of `agents`: two seats can run as one AI key (the Designer as
+   * `creative`), and a call inside the Designer's run is the Designer's, never Marketing's.
+   */
+  seat?: string
   /** Dollars (API-equivalent) for everything inside. Unknown-price calls add nothing. */
   capUsd?: number
   /** Provider attempts for everything inside. */
@@ -58,8 +66,12 @@ export interface SpendLimits {
   deadlineAt?: number
   /** Dollars billed per call (API keys only, never Claude Code's API-equivalent value; 4a-7, F3). */
   capBilledUsd?: number
-  /** What the founder reads when each cap is reached. */
-  messages?: Partial<Record<'dollars' | 'attempts' | 'minutes' | 'billed', string>>
+  /**
+   * What the founder reads when each cap is reached. `held` (V1, 6a-1): a call refused at its turn
+   * because the cap's last place is held by another call still finishing, with fewer calls counted
+   * than the cap, so the line never says "reached" when fewer were made.
+   */
+  messages?: Partial<Record<'dollars' | 'attempts' | 'minutes' | 'billed' | 'held', string>>
 }
 
 export interface SpendScope extends SpendLimits {
@@ -100,9 +112,15 @@ export function currentSpendScopes(): readonly SpendScope[] {
 
 const money = (n: number) => `$${Number(n.toFixed(2))}`
 
-/** Whether a call made as `agent` counts against this scope (an unknown agent counts everywhere). */
-function countsFor(s: SpendScope, agent?: string | null): boolean {
-  return !s.agents || !agent || s.agents.includes(agent)
+/**
+ * Whether a call made as `agent` counts against this scope (an unknown agent counts everywhere).
+ * A seat's scope asks whose call it is (seatOfCall, read where the call runs, or the seat the call
+ * captured when it started: its limiter turn can be granted from another call's context).
+ */
+function countsFor(s: SpendScope, agent?: string | null, seat?: string | null): boolean {
+  if (!agent) return true
+  if (s.seat) return (seat === undefined ? seatOfCall(agent) : seat) === s.seat
+  return !s.agents || s.agents.includes(agent)
 }
 
 /** The cap this scope has reached, if any. */
@@ -214,11 +232,13 @@ function firstSpendHit(agent?: string | null): CapReached | null {
  * At a call's turn in the limiter (5b review): the caps again, with every attempt already under
  * way counted as made, so calls in parallel can't all start under one cap's last place.
  */
-function turnHit(spend: readonly SpendScope[], agent?: string | null): CapReached | null {
+function turnHit(spend: readonly SpendScope[], agent?: string | null, seat?: string | null): CapReached | null {
   for (const s of spend) {
-    if (!countsFor(s, agent)) continue
+    if (!countsFor(s, agent, seat)) continue
     const hit = spendCapHit(s)
-      ?? (s.maxAttempts !== undefined && s.attempts + (s.heldAttempts ?? 0) >= s.maxAttempts ? spendCapHit({ ...s, attempts: s.maxAttempts }) : null)
+      ?? (s.maxAttempts !== undefined && s.attempts + (s.heldAttempts ?? 0) >= s.maxAttempts
+        ? (s.messages?.held ? new CapReached('attempts', s.messages.held, s.scope) : spendCapHit({ ...s, attempts: s.maxAttempts }))
+        : null)
     if (hit) return hit
   }
   return null
@@ -227,8 +247,8 @@ function turnHit(spend: readonly SpendScope[], agent?: string | null): CapReache
 /** One attempt's place in each attempt cap around it, from its turn until it is counted. */
 interface AttemptHold { scopes: SpendScope[]; released: boolean }
 
-function holdAttempt(spend: readonly SpendScope[], agent?: string | null): AttemptHold {
-  const scopes = spend.filter(s => s.maxAttempts !== undefined && countsFor(s, agent))
+function holdAttempt(spend: readonly SpendScope[], agent?: string | null, seat?: string | null): AttemptHold {
+  const scopes = spend.filter(s => s.maxAttempts !== undefined && countsFor(s, agent, seat))
   for (const s of scopes) s.heldAttempts = (s.heldAttempts ?? 0) + 1
   return { scopes, released: false }
 }
@@ -255,8 +275,18 @@ interface Scope {
   gates: CallGate[]
   /** The agent the call is made as: its turn in the limiter re-checks the caps that count it (5b review). */
   agent: string | null
+  /** The seat the call belongs to (seatOfCall), captured when it starts, for its limiter turns (6a-2). */
+  seat: string | null
   /** Attempts that got their turn and aren't counted yet, oldest first. */
   holds: AttemptHold[]
+  /** The error the latest attempt failed with (not a cancel), seen by its limiter turn. */
+  lastError?: unknown
+  /**
+   * V3 (6a review): the attempt that reached the seat's limit had itself failed. The call ends as
+   * that real error, so the night logs a failure the breaker counts; the limit refuses only the
+   * next attempt's turn (a retry, a repair, or the seat's next call).
+   */
+  failedAtCap?: unknown
 }
 
 /**
@@ -272,22 +302,8 @@ const offByName = (e: unknown): e is Error => e instanceof Error && e.name === '
 const scopeShared = globalThis as { __markosCallScopes?: AsyncLocalStorage<Scope> }
 const scopes = (scopeShared.__markosCallScopes ??= new AsyncLocalStorage<Scope>())
 
-// ---- the item scope (Slice 3a-2) ----------------------------------------------------------
-// Which seat run the calls in here belong to. executeTask runs a task inside it, so every
-// attempt's llm_calls.run_id points at the task's seat run, nested calls that build their own
-// context (the Data team's queries) included. On globalThis, like the stores above.
-
-export interface ItemScope { taskId: string | null; seat: string; runId: string }
-const itemShared = globalThis as { __markosItemScopes?: AsyncLocalStorage<ItemScope> }
-const itemScopes = (itemShared.__markosItemScopes ??= new AsyncLocalStorage<ItemScope>())
-
-export function withItem<T>(scope: ItemScope, fn: () => Promise<T>): Promise<T> {
-  return itemScopes.run(scope, fn)
-}
-
-export function currentItem(): ItemScope | null {
-  return itemScopes.getStore() ?? null
-}
+// ---- the item scope (Slice 3a-2): ./item-scope.ts since 6a-2, re-exported here ---------------
+export { withItem, currentItem, type ItemScope } from './item-scope'
 
 // The night scope (Slice 3b-3): every call made while a night shift runs (steps, reports, the
 // marketing runs it starts) carries the night's id on its call event, so What happened counts a
@@ -378,7 +394,10 @@ export function countAttempt(row?: Pick<CallRecord, 'provider' | 'model' | 'cost
     return
   }
   const hit = firstSpendHit(row?.agent)
-  if (hit) scope.controller.abort(hit)
+  if (hit) {
+    if (row?.status === 'error' && hit.scope === 'seat' && scope.lastError !== undefined) scope.failedAtCap = scope.lastError
+    scope.controller.abort(hit)
+  }
 }
 
 type Runner = { run: <T>(fn: () => Promise<T>, signal?: AbortSignal) => Promise<T> }
@@ -413,15 +432,17 @@ export function measureQueueWait(limiter: Runner) {
         // under way: checked and held with no wait in between, so two turns can't take one place.
         // Refused, the call ends as the cap it reached (guarded rethrows the abort's reason).
         if (!scope.controller.signal.aborted) {
-          const hit = turnHit(spend, scope.agent)
+          const hit = turnHit(spend, scope.agent, scope.seat)
           if (hit) scope.controller.abort(hit)
-          else { hold = holdAttempt(spend, scope.agent); scope.holds.push(hold) }
+          else { hold = holdAttempt(spend, scope.agent, scope.seat); scope.holds.push(hold) }
         }
         if (scope.controller.signal.aborted) throw new ProviderError('Cancelled.', 'aborted')
       }
       try {
         return await fn()
       } catch (err) {
+        // A real failure (not a cancel) is kept: if its count reaches the seat's limit, the call ends as it (V3).
+        if (scope && !(err instanceof ProviderError && err.kind === 'aborted')) scope.lastError = err
         // A cancelled attempt is never recorded, so its hold is given back here.
         if (hold && err instanceof ProviderError && err.kind === 'aborted') {
           releaseAttempt(hold)
@@ -526,7 +547,7 @@ export async function guarded<T>(ctx: CallContext, fn: (ctx: CallContext) => Pro
   const untrack = trackCall(() => { if (!controller.signal.aborted) controller.abort(new CapReached('paused', PAUSED_MESSAGE)) })
   const timer = setTimeout(() => controller.abort(new CapReached('minutes', 'This took longer than its time limit, so it was stopped.')), opts.deadlineMs ?? deadlineFor(ctx))
   const signal = ctx.signal ? AbortSignal.any([ctx.signal, controller.signal]) : controller.signal
-  const scope: Scope = { attempts: 0, controller, signal, queueMs: 0, latencyMs: 0, calls: 0, costUsd: 0, priced: true, purpose: null, provider: null, model: null, reservation, gates: opts.gate ? [opts.gate] : [], agent: ctx.agent ?? null, holds: [] }
+  const scope: Scope = { attempts: 0, controller, signal, queueMs: 0, latencyMs: 0, calls: 0, costUsd: 0, priced: true, purpose: null, provider: null, model: null, reservation, gates: opts.gate ? [opts.gate] : [], agent: ctx.agent ?? null, seat: ctx.agent ? seatOfCall(ctx.agent) : null, holds: [] }
   // Turn off (5a-5) stops this call even mid-flight, as Pause does, with why. In this process at
   // once (track); made in another process (a night run on its own), within about a second: while
   // the call runs, its seats are read again every second (one cached read a second per process).
@@ -548,6 +569,14 @@ export async function guarded<T>(ctx: CallContext, fn: (ctx: CallContext) => Pro
     if (off) { outcome = 'seat_off'; throw off }
     // The founder's Stop (the parent signal) keeps its own error; a cap says which cap.
     const capped = !ctx.signal?.aborted && controller.signal.aborted && controller.signal.reason instanceof CapReached
+    // V3 (6a review): the attempt that reached the seat's limit failed by itself: its real error,
+    // not the limit, so the night logs it as failed with its own fault.
+    if (capped && (controller.signal.reason as CapReached).scope === 'seat' && scope.failedAtCap !== undefined) {
+      outcome = 'error'
+      const { faultOf } = await import('./faults')
+      fault = faultOf(scope.failedAtCap)
+      throw scope.failedAtCap
+    }
     outcome = ctx.signal?.aborted ? 'stopped' : capped ? `cap:${(controller.signal.reason as CapReached).cap}` : 'error'
     const { faultOf } = await import('./faults')
     fault = ctx.signal?.aborted ? 'stopped' : faultOf(capped ? controller.signal.reason : err)

@@ -27,12 +27,14 @@ const DECISION = new RegExp(`^decision:(${UUID})$`, 'i')
 const TODO = new RegExp(`^todo-(${UUID})$`, 'i')
 const WARNING = new RegExp(`^warning-(${UUID})$`, 'i')
 const SETUP = /^setup-(data)$/
+const SCORECARD = new RegExp(`^scorecard-(${UUID})$`, 'i')
 
 export type ItemKey =
   | { kind: 'decision'; decisionId: string }
   | { kind: 'todo'; taskId: string }
   | { kind: 'warning'; noticeId: string }
   | { kind: 'setup'; name: 'data' }
+  | { kind: 'scorecard'; productId: string }
 
 /** The kinds of item a verb can answer, or null for anything else. */
 export function parseItemKey(key: unknown): ItemKey | null {
@@ -44,6 +46,8 @@ export function parseItemKey(key: unknown): ItemKey | null {
   const w = WARNING.exec(key)
   if (w) return { kind: 'warning', noticeId: w[1].toLowerCase() }
   if (SETUP.test(key)) return { kind: 'setup', name: 'data' }
+  const s = SCORECARD.exec(key)
+  if (s) return { kind: 'scorecard', productId: s[1].toLowerCase() }
   return null
 }
 
@@ -55,6 +59,8 @@ export function parseItemKey(key: unknown): ItemKey | null {
 export function verbAllowed(kind: ItemKey['kind'], verb: NeedsYouVerb): boolean {
   if (kind === 'decision') return verb !== 'seen'
   if (kind === 'warning') return verb === 'seen'
+  // The scorecard's draft (6a-5): Approve or No.
+  if (kind === 'scorecard') return verb === 'approve' || verb === 'no'
   // Keep it (Slice 4b-5) is a decision's countdown only.
   return verb === 'not_now'
 }
@@ -85,6 +91,15 @@ export async function answerNeedsYou(input: { key: unknown; verb: unknown; optio
     const { error } = await db().from('profiles').update({ setup_data_until: until }).eq('id', 1)
     if (error) throw new Error(`Could not save your answer: ${error.message}`)
     return { ok: true, until }
+  }
+
+  if (item.kind === 'scorecard') {
+    const { approveScorecard, declineScorecard, scorecardAnswered } = await import('@/lib/company/scorecard')
+    const n = verb === 'approve' ? await approveScorecard(item.productId) : await declineScorecard(item.productId)
+    // A second click (a double-click, another tab) is already answered, as other cards say.
+    if (!n && (await scorecardAnswered(item.productId))) return { ok: true, already: true }
+    if (!n) throw new NeedsYouError('Those numbers are gone', 404)
+    return { ok: true }
   }
 
   if (item.kind === 'warning') {

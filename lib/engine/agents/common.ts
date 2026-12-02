@@ -53,15 +53,19 @@ export function slotDate(start: Date, day: number, time: string): Date {
  * touched. Approved, edited, scheduled, posted or contacted items are kept.
  * This replaces the old behaviour of appending a full duplicate set every run.
  */
-export async function supersedeUntouched(table: 'content_items' | 'outreach_targets' | 'seo_data', productId: string) {
+export async function supersedeUntouched(table: 'content_items' | 'outreach_targets' | 'seo_data', productId: string, platforms?: readonly string[]) {
   const supabase = db()
   let res
   if (table === 'content_items') {
     // Only NOVA's own calendar pieces (they carry output_id). Drafts written for
     // a task the founder gave are theirs, and a calendar re-run never retires them.
-    res = await supabase.from(table).update({ status: 'superseded' })
+    // Per platform (6a-1): a calendar retires only the drafts of the platforms it wrote, so a pass
+    // that wrote some platforms, or a run for the missing ones, never retires another's calendar.
+    let q = supabase.from(table).update({ status: 'superseded' })
       .eq('product_id', productId).eq('edited', false).in('status', ['draft', 'pending_approval'])
       .not('output_id', 'is', null)
+    if (platforms) q = q.in('platform', [...platforms])
+    res = await q
   } else if (table === 'outreach_targets') {
     res = await supabase.from(table).update({ status: 'superseded' })
       .eq('product_id', productId).in('status', ['identified', 'draft_ready'])

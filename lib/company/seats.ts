@@ -3,12 +3,15 @@
 // words (plain names and roles) and stays the import for UI code.
 //
 // The only app writers to `seats` are setSeatModel, setSeatStatus, clearSeatModels, tripSeat,
-// clearTrip and setSeatLimit below, and none of them inserts: the seed comes from markos_ensure_seats() in the migration
-// (tests/company/seat-writers.test.ts). A future "Add a role" needs its own founder-click
-// handler here.
+// clearTrip and setSeatLimit, and, since Slice 6a-3, the hiring handlers: hireFromDecision (the
+// only insert, through markos_hire_seat; a Start card is its own hire decision, D67), keepTrial,
+// extendTrial, retireSeat and countTrialNights. The seed comes from markos_ensure_seats() in the migration. Every hiring
+// handler is a founder click from the Needs-you route (lib/company/decisions.ts answer), except
+// countTrialNights, which the night runs and which only counts
+// (tests/company/seat-writers.test.ts).
 import { cache } from 'react'
 import { db } from '@/lib/db'
-import { EXEC_KEYS, RETIRED_SEAT_KEYS, type ExecKey } from '@/lib/engine/schemas'
+import { RETIRED_SEAT_KEYS, TEAM_KEYS, isHireKey, type TeamKey } from '@/lib/engine/schemas'
 import { AGENT_KEYS, DEFAULT_KEY, allowedRef, modelFor, setModelOverrides, type AgentKey } from '@/lib/llm/models'
 import { nowIso } from '@/lib/utils/clock'
 import { marketingRuns } from '@/lib/engine/runs'
@@ -40,9 +43,21 @@ export interface Seat {
   trip_cleared_at: string | null
   /** At most this many AI calls a night for its own night work (Slice 5b-4); null: no limit of its own. */
   night_calls?: number | null
+  /** A hired seat's trial (Slice 6a-3, D65): when it started, the full nights counted, Extend, Keep. */
+  trial_started_at?: string | null
+  trial_nights?: string[]
+  trial_extended?: boolean
+  trial_kept_at?: string | null
+  /** Each word it took and the seat it came from: Retire gives them back. */
+  words_from?: Record<string, string> | null
 }
 
-const COLS = 'key, name, title, runs_as, model, reports_to, owns, capabilities, level, status, origin, created_at, tripped_at, tripped_reason, trip_cleared_at, night_calls'
+const COLS = 'key, name, title, runs_as, model, reports_to, owns, capabilities, level, status, origin, created_at, tripped_at, tripped_reason, trip_cleared_at, night_calls, trial_started_at, trial_nights, trial_extended, trial_kept_at, words_from'
+
+/** On trial: a hired seat whose trial started and wasn't kept, not retired (D65). */
+export function onTrial(s: Pick<Seat, 'origin' | 'status'> & { trial_started_at?: string | null; trial_kept_at?: string | null }): boolean {
+  return s.origin === 'founder' && s.status !== 'retired' && !!s.trial_started_at && !s.trial_kept_at
+}
 
 /** Taking work: active, and not turned off by the seat breaker. */
 export function isWorking(s: Pick<Seat, 'status'> & { tripped_at?: string | null }): boolean {
@@ -68,22 +83,32 @@ export async function activeSeats(): Promise<Seat[]> {
 
 /** The only seats a task may name: active, and an exec MarkOS can run (not the Chief of Staff). */
 export async function taskSeats(): Promise<Seat[]> {
-  return (await activeSeats()).filter(s => (EXEC_KEYS as readonly string[]).includes(s.key))
+  return (await activeSeats()).filter(s => (TEAM_KEYS as readonly string[]).includes(s.key))
 }
 
-export function isTaskSeat(seats: Array<Pick<Seat, 'key' | 'status'> & { tripped_at?: string | null }>, key: string | null | undefined): key is ExecKey {
-  return !!key && (EXEC_KEYS as readonly string[]).includes(key) && seats.some(s => s.key === key && isWorking(s))
+export function isTaskSeat(seats: Array<Pick<Seat, 'key' | 'status'> & { tripped_at?: string | null }>, key: string | null | undefined): key is TeamKey {
+  return !!key && (TEAM_KEYS as readonly string[]).includes(key) && seats.some(s => s.key === key && isWorking(s))
 }
 
 export async function seatFor(key: string): Promise<Seat | null> {
   return (await listSeats()).find(s => s.key === key) ?? null
 }
 
-/** The merged per-agent models: profiles.agent_models first, then each seat's own model wins. */
-export function mergeModels(profileModels: Record<string, string> | null | undefined, seats: Pick<Seat, 'runs_as' | 'model'>[]): Partial<Record<AgentKey | typeof DEFAULT_KEY, string>> {
+/**
+ * The merged per-agent models: profiles.agent_models first, then each seat's own model wins.
+ * A hired seat's model is never merged (Slice 6a-2): it shares its AI key with another seat or
+ * with the marketing team (the Recruiter runs as `ea`, the Designer as `creative`), so its pick is
+ * applied per call, inside its own runs only (hiredModels below, read by ./llm.ts).
+ */
+export function mergeModels(profileModels: Record<string, string> | null | undefined, seats: Array<Pick<Seat, 'runs_as' | 'model'> & { key?: string }>): Partial<Record<AgentKey | typeof DEFAULT_KEY, string>> {
   const out: Record<string, string> = { ...(profileModels ?? {}) }
-  for (const s of seats) if (s.model) out[s.runs_as] = s.model
+  for (const s of seats) if (s.model && !isHireKey(s.key)) out[s.runs_as] = s.model
   return out as Partial<Record<AgentKey | typeof DEFAULT_KEY, string>>
+}
+
+/** Each hired seat's own model (6a-2): retired seats and seats on the team's AI are left out. */
+export function hiredModels(seats: Array<Pick<Seat, 'key' | 'model' | 'status'>>): Record<string, string> {
+  return Object.fromEntries(seats.filter(s => isHireKey(s.key) && s.model && s.status !== 'retired').map(s => [s.key, s.model!]))
 }
 
 /**
@@ -98,6 +123,8 @@ export async function loadModelOverrides(): Promise<void> {
     readSeats(),
   ])
   setModelOverrides(mergeModels((data?.agent_models ?? {}) as Record<string, string>, seats))
+  const { setHiredModels } = await import('./seat-of')
+  setHiredModels(hiredModels(seats))
   // Each Ollama model on this computer is asked where it really runs (review 4a, S3), so a cloud
   // model under another name reads as remote everywhere, the gateway included. Cached; never fails.
   await probeSeatModels()
@@ -107,7 +134,8 @@ export async function loadModelOverrides(): Promise<void> {
 
 async function probeSeatModels(): Promise<void> {
   const { onThisComputer, probeOllama } = await import('./local')
-  const models = new Set(AGENT_KEYS.map(k => modelFor(k)).filter(r => r.provider === 'ollama' && onThisComputer(r)).map(r => r.model))
+  const { hiredModelRefs } = await import('./seat-of')
+  const models = new Set([...AGENT_KEYS.map(k => modelFor(k)), ...hiredModelRefs()].filter(r => r.provider === 'ollama' && onThisComputer(r)).map(r => r.model))
   await Promise.all([...models].map(m => probeOllama(m).catch(() => null)))
 }
 
@@ -132,6 +160,10 @@ export async function setSeatModel(key: string, ref: string | null): Promise<voi
  * Seat keys are dropped from profiles, so a seat set back to the team's AI can't fall through
  * to an old pick left there. A pick that matches the team-wide choice (or the agent's own
  * default when there is none) isn't stored, so switching the team's AI later moves it too.
+ *
+ * A hired seat (6a-2) never takes another agent's pick: the Designer runs as `creative`, and the
+ * marketing team's `creative` pick stays the marketing team's. Its own pick comes from the field
+ * named after it; with no such field in the form it is left out of `seats` (left as it is).
  */
 export function splitModelChoices(
   body: Record<string, unknown>,
@@ -144,15 +176,19 @@ export function splitModelChoices(
   const team = (profileModels ?? {})[DEFAULT_KEY]
   const profile: Record<string, string> = team ? { [DEFAULT_KEY]: team } : {}
   const seats: Record<string, string | null> = {}
-  for (const k of seatKeys) seats[k] = null
+  const own = seatKeys.filter(k => !isHireKey(k))
+  for (const k of own) seats[k] = null
+  const pickOf = (v: unknown, defaultRef: string | undefined) => typeof v === 'string' && allowedRef(v) && v !== (team ?? defaultRef) ? v : null
   // Each agent's pick goes to the seat that runs as it: its own key, or one whose runs_as names it.
-  const seatOf = (agent: string) => seatKeys.find(k => (runsAs[k] ?? k) === agent) ?? null
+  const seatOf = (agent: string) => own.find(k => (runsAs[k] ?? k) === agent) ?? null
   for (const { key, defaultRef } of agents) {
-    const v = body[key]
-    const pick = typeof v === 'string' && allowedRef(v) && v !== (team ?? defaultRef) ? v : null
+    const pick = pickOf(body[key], defaultRef)
     const seat = seatOf(key)
     if (seat) seats[seat] = pick
     else if (pick) profile[key] = pick
+  }
+  for (const k of seatKeys.filter(k => isHireKey(k) && Object.hasOwn(body, k))) {
+    seats[k] = pickOf(body[k], agents.find(a => a.key === runsAs[k])?.defaultRef)
   }
   return { profile, seats }
 }
@@ -173,13 +209,25 @@ export async function setSeatStatus(key: string, status: SeatStatusValue): Promi
   const seat = seats.find(s => s.key === key)
   if (!seat) throw new Error('There is no such seat.')
   // A seat MarkOS retired stays retired: markos_ensure_seats() would retire it again at boot.
-  if (status !== 'retired' && RETIRED_SEAT_KEYS.includes(key)) throw new Error('That seat was retired.')
+  // A retired row stays retired too (6a review): Approve on a new hire card
+  // (markos_hire_seat) is the only way back, never Turn on, Turn off or a limit.
+  if (status !== 'retired' && (RETIRED_SEAT_KEYS.includes(key) || seat.status === 'retired')) throw new SeatRetired()
   if (status === 'active') {
     const clash = overlaps([seat, ...seats.filter(s => s.key !== key && s.status === 'active')])
     if (clash.length) throw new Error(`Another seat already owns: ${clash.join(', ')}`)
   }
-  const { error } = await db().from('seats').update({ status }).eq('key', key)
+  // Conditional on the row as read: a retirement that landed meanwhile wins.
+  const q = db().from('seats').update({ status }).eq('key', key)
+  const { data, error } = await (status === 'retired' ? q : q.neq('status', 'retired')).select('key')
   if (error) throw new Error(`Could not save the seat: ${error.message}`)
+  if (!data?.length) throw new SeatRetired()
+}
+
+/** The words a retired seat's Turn on, Turn off or limit is refused with (409 from the route). */
+export const SEAT_RETIRED_TEXT = 'That role was retired. To bring it back, add it again from “+ Add a role”.'
+/** Turn on, Turn off or a limit on a retired seat (6a review): refused, nothing changes. */
+export class SeatRetired extends Error {
+  constructor() { super(SEAT_RETIRED_TEXT); this.name = 'SeatRetired' }
 }
 
 /** Turning Myra off is refused: every ask passes through her (D43). */
@@ -202,14 +250,25 @@ export const turnedOffText = (name: string) => `You turned ${name} off`
  */
 export async function turnSeatOff(key: string): Promise<number> {
   if (key === 'chief_of_staff') throw new Error(MYRA_STAYS_ON)
-  if (!(EXEC_KEYS as readonly string[]).includes(key) && key !== 'gate') throw new Error('That seat can’t be turned off here.')
+  if (!(TEAM_KEYS as readonly string[]).includes(key) && key !== 'gate') throw new Error('That seat can’t be turned off here.')
   // setSeatStatus's own refusals, checked before anything is stopped.
-  if (!(await readSeats()).some(s => s.key === key)) throw new Error('There is no such seat.')
-  if (RETIRED_SEAT_KEYS.includes(key)) throw new Error('That seat was retired.')
-  const [{ SeatOff, forgetSeatStates, holdSeatOff, stopSeatWork }, { cancelJob, runningJobIds }, { setStatus }, { settleAsk }, { seatName }] = await Promise.all([
-    import('./seat-of'), import('@/lib/utils/jobs'), import('./work'), import('@/lib/engine/execs/tasks'), import('@/lib/ui/seats'),
+  const row = (await readSeats()).find(s => s.key === key)
+  if (!row) throw new Error('There is no such seat.')
+  // Before anything is stopped: a retired seat has nothing running and stays retired.
+  if (RETIRED_SEAT_KEYS.includes(key) || row.status === 'retired') throw new SeatRetired()
+  const { seatName } = await import('@/lib/ui/seats')
+  return stopSeat(key, turnedOffText(seatName(key) ?? key), () => setSeatStatus(key, 'off'))
+}
+
+/**
+ * Turn off's steps 1–4, shared with Retire (6a-3): refuse the seat's calls in this process, stop
+ * what it is doing now, run `write` (the switch, or the retirement), then cancel its open work
+ * with `text`. Returns how many tasks ended cancelled.
+ */
+async function stopSeat(key: string, text: string, write: () => Promise<unknown>): Promise<number> {
+  const [{ SeatOff, forgetSeatStates, holdSeatOff, stopSeatWork }, { cancelJob, runningJobIds }, { setStatus }, { settleAsk }] = await Promise.all([
+    import('./seat-of'), import('@/lib/utils/jobs'), import('./work'), import('@/lib/engine/execs/tasks'),
   ])
-  const text = turnedOffText(seatName(key) ?? key)
   const reason = new SeatOff(key, text)
   // 1 and 2: refuse, then stop.
   holdSeatOff(key)
@@ -226,7 +285,7 @@ export async function turnSeatOff(key: string): Promise<number> {
     }
   }
   // 3: the switch. Should the write fail, this process lets the seat's calls start again.
-  try { await setSeatStatus(key, 'off') } catch (err) { forgetSeatStates(key); throw err }
+  try { await write() } catch (err) { forgetSeatStates(key); throw err }
   forgetSeatStates(key)
   // 4: the work, cancelled. A running task may have cancelled itself first (its own catch): counted too.
   let n = 0
@@ -261,9 +320,9 @@ export async function turnSeatOn(key: string): Promise<void> {
 export const SEAT_LIMIT_MIN = 1
 export const SEAT_LIMIT_MAX = 40
 
-/** The seats that can have a night limit: the execs. Myra writes the brief and passes every ask on; the Checker's reads keep drafts out of Approve all. */
+/** The seats that can have a night limit: the execs and hired seats (6a-2). Myra writes the brief and passes every ask on; the Checker's reads keep drafts out of Approve all. */
 export function limitable(key: string): boolean {
-  return (EXEC_KEYS as readonly string[]).includes(key) && !RETIRED_SEAT_KEYS.includes(key)
+  return (TEAM_KEYS as readonly string[]).includes(key) && !RETIRED_SEAT_KEYS.includes(key)
 }
 
 /** A limit outside 1–40, or not a whole number. */
@@ -279,9 +338,14 @@ export async function setSeatLimit(key: string, calls: number | null): Promise<v
   if (calls !== null && !(Number.isInteger(calls) && calls >= SEAT_LIMIT_MIN && calls <= SEAT_LIMIT_MAX)) {
     throw new LimitError(`Choose a whole number from ${SEAT_LIMIT_MIN} to ${SEAT_LIMIT_MAX}, or no limit.`)
   }
-  const { data, error } = await db().from('seats').update({ night_calls: calls }).eq('key', key).select('key')
+  const { data, error } = await db().from('seats').update({ night_calls: calls }).eq('key', key).neq('status', 'retired').select('key')
   if (error) throw new Error(`Could not save the limit: ${error.message}`)
-  if (!data?.length) throw new LimitError('There is no such seat.')
+  if (!data?.length) {
+    // A retired seat keeps its last limit; a hire through markos_hire_seat sets a new one.
+    const { data: row } = await db().from('seats').select('status').eq('key', key).maybeSingle()
+    if (row?.status === 'retired') throw new SeatRetired()
+    throw new LimitError('There is no such seat.')
+  }
 }
 
 /** The words on a seat the seat breaker turned off (Slice 4b-4). */
@@ -323,4 +387,122 @@ export async function clearTrip(key: string): Promise<boolean> {
   forgetSeatStates(key)
   if (key === 'gate') { const { requeueChecks } = await import('./checker'); await requeueChecks() }
   return true
+}
+
+// ---- hiring (Slice 6a-3, D64–D67) -----------------------------------------------------------
+
+/** Why a hire, Keep, Extend or Retire was refused: the code from the SQL function, and its words. */
+export class HireError extends Error {
+  constructor(readonly code: string, message: string) { super(message) }
+}
+
+const HIRE_WORDS: Record<string, string> = {
+  HIRE_REFUSED: 'That isn’t a hire you approved.',
+  HIRE_USED: 'That hire was already made.',
+  HIRE_ON_TEAM: 'That role is already on the team.',
+  TRIAL_FULL: 'Two roles are already on trial.',
+  TEAM_FULL: 'The team already has 20 seats.',
+  HIRE_CLASH: 'Another seat already owns one of its words.',
+  RETIRE_REFUSED: 'Only a role you added can be retired here.',
+}
+
+function hireError(message: string): HireError {
+  const code = /^([A-Z_]+):/.exec(message)?.[1] ?? 'HIRE_FAILED'
+  return new HireError(code, HIRE_WORDS[code] ?? `Couldn’t add the role: ${message}`)
+}
+
+/**
+ * The one seat insert (D64): a founder click on Approve (or Start, D67) on a `hire` card, from
+ * the Needs-you route only. The database does every check in one transaction (markos_hire_seat):
+ * the decision is an approved, unused hire; its template is one of the five; at most 2 on trial
+ * and 20 on the team; the words move; nothing clashes. Returns the new seat's key.
+ */
+export async function hireFromDecision(id: string): Promise<string> {
+  const { data, error } = await db().rpc('markos_hire_seat', { p_decision: id, p_now: nowIso() })
+  if (error) throw hireError(error.message)
+  const key = String(data)
+  const { forgetSeatStates } = await import('./seat-of')
+  forgetSeatStates(key)
+  return key
+}
+
+
+/** Keep (D66): the trial ends and the seat stays. A founder click on the day-14 card, for the trial it names. */
+export async function keepTrial(key: string, trialStartedAt: string): Promise<void> {
+  const { data, error } = await db().from('seats').update({ trial_kept_at: nowIso() })
+    .eq('key', key).eq('origin', 'founder').neq('status', 'retired').eq('trial_started_at', trialStartedAt).is('trial_kept_at', null).select('key')
+  if (error) throw new Error(`Could not keep the role: ${error.message}`)
+  if (!data?.length) throw new HireError('NOT_ON_TRIAL', 'That role isn’t on trial.')
+}
+
+/** Extend (D66): 7 more full nights, once. A founder click on the day-14 card, for the trial it names. */
+export async function extendTrial(key: string, trialStartedAt: string): Promise<void> {
+  const { data, error } = await db().from('seats').update({ trial_extended: true })
+    .eq('key', key).eq('origin', 'founder').neq('status', 'retired').eq('trial_started_at', trialStartedAt).is('trial_kept_at', null).eq('trial_extended', false).select('key')
+  if (error) throw new Error(`Could not extend the trial: ${error.message}`)
+  if (!data?.length) throw new HireError('NOT_EXTENDABLE', 'A trial can be extended once.')
+}
+
+/** What a task cancelled by Retire carries. */
+export const retiredText = (name: string) => `You retired ${name}`
+
+/**
+ * Retire (D66), a founder click on the day-14 card: as Turn off (its calls refused at once, its
+ * work in flight stopped, its open tasks cancelled with "You retired <name>"), but the write is
+ * the retirement, which gives its words back to the seats they came from (markos_retire_hired_seat).
+ * Its history stays. Returns how many tasks ended cancelled.
+ */
+export async function retireSeat(key: string, trialStartedAt?: string): Promise<number> {
+  const seat = (await readSeats()).find(s => s.key === key)
+  if (!seat || seat.origin !== 'founder') throw new HireError('RETIRE_REFUSED', HIRE_WORDS.RETIRE_REFUSED)
+  if (seat.status === 'retired') return 0
+  // From a day-14 card: only the trial the card names (a role added again has a new trial).
+  if (trialStartedAt !== undefined && !sameInstant(seat.trial_started_at, trialStartedAt)) throw new HireError('NOT_ON_TRIAL', 'That role isn’t on trial.')
+  const { seatName } = await import('@/lib/ui/seats')
+  return stopSeat(key, retiredText(seatName(key) ?? seat.name), async () => {
+    const { error } = await db().rpc('markos_retire_hired_seat', { p_key: key, p_now: nowIso() })
+    if (error) throw hireError(error.message)
+  })
+}
+
+/** Two timestamps for the same instant (a key's text and the column's may be written differently). */
+export function sameInstant(a: string | null | undefined, b: string | null | undefined): boolean {
+  return !!a && !!b && (a === b || Date.parse(a) === Date.parse(b))
+}
+
+/** How many full nights a trial runs: 14, or 21 once extended (D65, D66). */
+export const TRIAL_NIGHTS = 14
+export const trialLength = (s: { trial_extended?: boolean | null }) => TRIAL_NIGHTS + (s.trial_extended ? 7 : 0)
+
+/** The seats on trial that are on now (on, not tripped): the night reads them as it starts (6a review). */
+export async function trialSeatsOn(): Promise<string[]> {
+  const { data, error } = await db().from('seats').select('key')
+    .eq('origin', 'founder').eq('status', 'active').is('tripped_at', null).not('trial_started_at', 'is', null).is('trial_kept_at', null)
+  if (error) throw new Error(`Could not read the trials: ${error.message}`)
+  return (data ?? []).map(s => s.key as string)
+}
+
+/**
+ * The night's count (D65): each hired seat on trial that was on all night gets this full night,
+ * once. `night` is the calendar night's key (breaker.ts nightKey: the 07:00 it belongs to), so
+ * several Run-now nights on one date, or a night picked up after MarkOS closed, add one night, as
+ * the breaker and the week count them (6a review). Away, Pause, a late start and a night stopped
+ * because the AI provider failed don't count (breaker.ts trialNight decides, in the night).
+ * `onAtStart`: the seats on trial that were on when the night started (trialSeatsOn); a seat
+ * turned on during the night, or off at its end, isn't counted. Returns how many seats it counted.
+ */
+export async function countTrialNights(night: string, onAtStart: readonly string[]): Promise<number> {
+  const { data, error } = await db().from('seats').select('key, trial_nights')
+    .eq('origin', 'founder').eq('status', 'active').is('tripped_at', null).not('trial_started_at', 'is', null).is('trial_kept_at', null)
+  if (error) throw new Error(`Could not count the trials: ${error.message}`)
+  let n = 0
+  for (const s of data ?? []) {
+    if (!onAtStart.includes(s.key as string)) continue
+    const counted = (s.trial_nights ?? []) as string[]
+    if (counted.includes(night)) continue
+    const { data: done } = await db().from('seats').update({ trial_nights: [...counted, night] })
+      .eq('key', s.key).eq('trial_nights', `{${counted.join(',')}}`).select('key')
+    n += (done ?? []).length
+  }
+  return n
 }

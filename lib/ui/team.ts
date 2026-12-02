@@ -15,16 +15,19 @@ import { statusWord } from '@/lib/company/words'
 
 // seatForAgent and agentsFor live in lib/company/seat-of.ts since Slice 5a-5 (the gateway reads them).
 export { agentsFor, seatForAgent } from '@/lib/company/seat-of'
-import { seatForAgent } from '@/lib/company/seat-of'
+import { seatForAgent, seatOfRow } from '@/lib/company/seat-of'
+import { HIRE_KEYS, isHireKey } from '@/lib/engine/schemas'
+import { trialLine } from '@/lib/company/hiring'
 
 /**
  * Calls per seat (3b-3): a call made in a seat run counts toward that run's seat; one with no
- * seat run, toward its agent's seat (seatForAgent). Unattributed calls are left out.
+ * seat run, toward its agent's seat (seatForAgent). Unattributed calls are left out. In a hired
+ * seat's run (6a-2) the Checker's and Myra's calls stay theirs (seatOfRow, as seatOfCall).
  */
 export function callsBySeat(rows: Array<{ seat: string | null; agent: string; n?: number }>): Partial<Record<SeatKey, number>> {
   const out: Partial<Record<SeatKey, number>> = {}
   for (const r of rows) {
-    const s = isSeat(r.seat) ? r.seat : seatForAgent(r.agent)
+    const s = isHireKey(r.seat) ? seatOfRow(r.agent, r.seat) : isSeat(r.seat) ? r.seat : seatForAgent(r.agent)
     if (s) out[s] = (out[s] ?? 0) + (r.n ?? 1)
   }
   return out
@@ -89,7 +92,7 @@ export interface RosterInput {
   activeThisWeek: SeatKey[]
   needs: Partial<Record<SeatKey, number>>
   /** Names and status from the seats table; lib/ui/seats.ts fills in anything missing. */
-  seats?: Array<{ key: string; name: string; title: string; status: string; reports_to?: string | null }>
+  seats?: Array<{ key: string; name: string; title: string; status: string; reports_to?: string | null; origin?: string; trial_started_at?: string | null; trial_nights?: string[] | null; trial_extended?: boolean | null; trial_kept_at?: string | null }>
 }
 
 export interface SeatTile extends SeatWord {
@@ -102,6 +105,8 @@ export interface SeatTile extends SeatWord {
   active: boolean
   /** A task is running this minute (the desk refreshes only then). */
   running: boolean
+  /** A hired seat on trial (6a-3): "Trial · 3 of 14 full nights"; null otherwise. */
+  trial: string | null
 }
 
 export interface TeamView {
@@ -115,6 +120,8 @@ export interface TeamView {
   bySeat: Record<SeatKey, SeatTile>
   /** Who works for whom (5a-6), from seats.reports_to. */
   chart: ChartRow[]
+  /** How many of the five roles you could still add (6a-3): not on the team now. */
+  addable: number
 }
 
 function seatStateOf(status: string | undefined): 'off' | 'retired' | null {
@@ -123,7 +130,10 @@ function seatStateOf(status: string | undefined): 'off' | 'retired' | null {
 
 export function rosterFrom(input: RosterInput): TeamView {
   const bySeat = {} as Record<SeatKey, SeatTile>
-  for (const seat of SEATS) {
+  // Hired seats (6a-2) that aren't retired join the roster after the seed seats, in hiring order.
+  const hired = (input.seats ?? []).filter(r => isHireKey(r.key) && r.status !== 'retired').map(r => r.key as SeatKey)
+  const keys: SeatKey[] = [...SEATS, ...hired]
+  for (const seat of keys) {
     const st = input.status[seat]
     const w = {
       paused: input.paused,
@@ -138,10 +148,12 @@ export function rosterFrom(input: RosterInput): TeamView {
     const names = { ...SEAT_NAMES[seat], ...(row ? { name: row.name || SEAT_NAMES[seat].name, role: row.title || SEAT_NAMES[seat].role } : {}) }
     const callsToday = input.callsToday[seat] ?? 0
     const active = input.activeThisWeek.includes(seat) || w.needs > 0 || w.running || w.queued > 0 || w.failed > 0 || w.doneToday > 0 || callsToday > 0
-    bySeat[seat] = { seat, ...names, ...seatWord(w), callsToday, href: `/team/${seat}`, active, running: w.running && !input.paused }
+    const trial = row ? trialLine(row) : null
+    bySeat[seat] = { seat, ...names, ...seatWord(w), callsToday, href: `/team/${seat}`, active, running: w.running && !input.paused, trial }
   }
-  const all = SEATS.map(s => bySeat[s])
-  const tiles = all.filter(t => t.seat === 'chief_of_staff' || t.active)
+  const all = keys.map(s => bySeat[s])
+  // A seat on trial is always a tile, so you can watch it while you decide (6a-3).
+  const tiles = all.filter(t => t.seat === 'chief_of_staff' || t.active || t.trial !== null)
   return {
     tiles,
     activeCount: all.filter(t => t.active).length,
@@ -149,6 +161,7 @@ export function rosterFrom(input: RosterInput): TeamView {
     paused: input.paused,
     bySeat,
     chart: chartFrom(input.seats ?? []),
+    addable: HIRE_KEYS.filter(k => !hired.includes(k)).length,
   }
 }
 

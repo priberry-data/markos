@@ -9,7 +9,7 @@
 import { db } from '@/lib/db'
 import { nowMs } from '@/lib/utils/clock'
 import { ATTENTION_LINE, dayBefore } from './attention'
-import { seatForAgent } from './seat-of'
+import { seatOfRow } from './seat-of'
 import { draftSeat } from './checker'
 import { fullNight, nightKey } from './breaker'
 import { unownedText } from './gaps'
@@ -17,6 +17,7 @@ import type { LogEntry } from '@/lib/engine/execs/night'
 import { costLabel, tagCalls, type CallRow } from '@/lib/ui/calls'
 import { seatName } from '@/lib/ui/seats'
 import { askHref, hrefFor } from '@/lib/ui/route-map'
+import { scorecardExceptions, type ScorecardRow } from './scorecard'
 
 const DAY = 86400_000
 const PAGE = 1000
@@ -30,7 +31,8 @@ export const MARKED_ASK = 'An ask built from a customer’s words or text you pa
 /** The page's own line about where its numbers come from. */
 export const BY_CODE = 'Counted by MarkOS itself from what happened this week. No AI wrote any of it.'
 
-export interface WeekCall extends CallRow { agent: string }
+/** run_seat (6a-2): the seat of the seat run the call was made in, if any (a hired seat's calls are its own). */
+export interface WeekCall extends CallRow { agent: string; run_seat?: string | null }
 
 export interface WeekInput {
   now: number
@@ -57,6 +59,8 @@ export interface WeekInput {
   seatDrafts: Array<{ seat: string; made: number; rejected: number; working: boolean }>
   /** `nights`: the days this week it had a full night (productNightDays). */
   products: Array<{ id: string; name: string; nightEnabled: boolean; nights: number; approved: number }>
+  /** The approved scorecard rows with the night's last values (6a-5); none before you approve. */
+  scorecard?: ScorecardRow[]
 }
 
 export interface SeatHealth { seat: string; name: string; line: string }
@@ -79,6 +83,8 @@ export interface WeekView {
   customers: string | null
   toSolve: Array<{ text: string; href: string }>
   cuts: Cut[]
+  /** Scorecard numbers past their watch-out line (6a-5), from the night's rerun: numbers only. */
+  exceptions: string[]
 }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
@@ -104,6 +110,12 @@ export function averageMinutes(days: Array<{ minutes: number }>): number | null 
   return Math.round(total / (days.length - first))
 }
 
+/** The seat of the seat run an llm_calls row was made in (its embedded agent_runs row), or null. */
+export function runSeatOf(row: unknown): string | null {
+  const run = (row as { agent_runs?: { seat?: string | null; run_type?: string | null } | null }).agent_runs
+  return run?.seat && String(run.run_type ?? '').startsWith('seat:') ? run.seat : null
+}
+
 export function weekView(input: WeekInput): WeekView {
   const ready = weekReady(input.firstNightAt, input.now)
 
@@ -115,7 +127,7 @@ export function weekView(input: WeekInput): WeekView {
   ]
   const bySeat = new Map<string, WeekCall[]>()
   for (const c of input.calls) {
-    const s = seatForAgent(c.agent) ?? 'other'
+    const s = seatOfRow(c.agent, c.run_seat) ?? 'other'
     bySeat.set(s, [...(bySeat.get(s) ?? []), c])
   }
   const spend = [...bySeat.entries()].sort((a, b) => b[1].length - a[1].length)
@@ -173,7 +185,7 @@ export function weekView(input: WeekInput): WeekView {
   // ---- to solve, oldest first ----
   const toSolve = [...input.toSolve].sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).slice(0, TO_SOLVE_MAX).map(({ text, href }) => ({ text, href }))
 
-  const view: WeekView = { ready, numbers, spend, minutes: { perDay, days: input.minutes }, goals, health, yourAi, customers, toSolve, cuts: [] }
+  const view: WeekView = { ready, numbers, spend, minutes: { perDay, days: input.minutes }, goals, health, yourAi, customers, toSolve, cuts: [], exceptions: scorecardExceptions(input.scorecard ?? []) }
   view.cuts = cutsFor(input, perDay)
   return view
 }
@@ -267,7 +279,7 @@ export async function readWeek(now: number = nowMs(), opts: { from?: string } = 
     pages((a, b) => supabase.from('content_items').select('source_key, product_id').gte('approved_at', since).lte('approved_at', until).order('id').range(a, b)),
     // Rejected drafts carry no time of their own: the reject is their last change.
     pages((a, b) => supabase.from('content_items').select('source_key').eq('status', 'rejected').gte('updated_at', since).lte('updated_at', until).order('id').range(a, b)),
-    pages((a, b) => supabase.from('llm_calls').select('agent, provider, model, cost_usd, status, created_at').gte('created_at', since).lte('created_at', until).order('id').range(a, b)),
+    pages((a, b) => supabase.from('llm_calls').select('agent, provider, model, cost_usd, status, created_at, agent_runs(seat, run_type)').gte('created_at', since).lte('created_at', until).order('id').range(a, b)),
     Promise.all(days.map(async day => {
       const { count } = await supabase.from('attention_minutes').select('minute', { count: 'exact', head: true }).eq('day', day)
       return { day, minutes: count ?? 0 }
@@ -324,7 +336,7 @@ export async function readWeek(now: number = nowMs(), opts: { from?: string } = 
     firstNightAt: (first.data?.started_at as string | undefined) ?? null,
     asks: { done: roots.filter(r => r.status === 'done').length, couldnt: roots.filter(r => r.status !== 'done').length },
     drafts: { approved: approved.length, rejected: rejected.length },
-    calls: tagCalls(calls as never).map((c, i) => ({ ...c, agent: (calls[i] as { agent: string }).agent })),
+    calls: tagCalls(calls as never).map((c, i) => ({ ...c, agent: (calls[i] as { agent: string }).agent, run_seat: runSeatOf(calls[i]) })),
     minutes,
     goals: (goals.data ?? []) as WeekInput['goals'],
     nights: nightRows.map(n => ({ ...n, log: n.log ?? [] })),
@@ -339,6 +351,8 @@ export async function readWeek(now: number = nowMs(), opts: { from?: string } = 
       id: p.id as string, name: p.name as string, nightEnabled: !!p.night_enabled, nights: productNightDays(nightRows, p.name as string),
       approved: approved.filter(a => a.product_id === p.id).length,
     })),
+    // Only numbers the night read this week (6a review), each with the day it was read.
+    scorecard: await import('./scorecard').then(s => s.scorecardRows({ since, until })),
   })
 }
 

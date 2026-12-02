@@ -18,12 +18,16 @@ const OLD_PAGES = [
   '/room', '/meetings', '/meetings/:id', '/settings', '/onboarding',
 ]
 
+// Slice 6a-4: a product's tabs, kept pages of their own.
+const PRODUCT_TAB_PAGES = ['/products/:id/overview', '/products/:id/marketing', '/products/:id/users', '/products/:id/code', '/products/:id/goals']
+
 const sample = (p: string) => p.replace(':seat', 'cmo').replace(':id', '00000000-0000-0000-0000-000000000000')
 
 describe('the route map', () => {
-  it('classifies all 31 old pages exactly once', () => {
+  it('classifies all 31 old pages exactly once, plus the product tabs (6a-4) as kept', () => {
     expect(OLD_PAGES).toHaveLength(31)
-    expect(ROUTES.map(r => r.path).sort()).toEqual([...OLD_PAGES].sort())
+    expect(ROUTES.map(r => r.path).sort()).toEqual([...OLD_PAGES, ...PRODUCT_TAB_PAGES].sort())
+    for (const p of PRODUCT_TAB_PAGES) expect(ROUTES.find(r => r.path === p)?.kind, p).toBe('kept')
     for (const r of ROUTES) expect(['redirect', 'moved', 'kept'], r.path).toContain(r.kind)
   })
 

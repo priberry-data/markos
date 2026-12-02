@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased: Add a role, tabs for each product, and numbers to watch
+
+- **Add a role when the work needs one.** Myra suggests it with what it would cost, and nothing joins the team until you click Approve.
+- **Five roles are ready to add:** Designer, Community Manager, Recruiter, Legal & Compliance and Security. An AI Engineer is planned.
+- **Every new role starts with a trial of 14 full nights.** At the end you choose Keep, Extend or Retire.
+- **With a second product, each one gets its own tabs:** Overview, Marketing, Users, Code and Goals.
+- **With a product database connected, Analytics suggests up to 5 numbers to watch each week.** Once you approve them, they rerun each night the shift runs in full, without an AI call, and any number past its watch-out line shows on the Monday page.
+- **Fixes:** when a content run hit a team member’s limit on one platform and really failed on another, it now reports the failure, not the limit; the morning brief takes its turn in the one-at-a-time queue, so it never runs alongside your ask on a model that does one job at a time; a task left running by an earlier night is put back in the queue and run again; a content calendar written only in part is finished the next night for the missing platforms instead of counting as done; and a check that finished after a draft’s words changed no longer replaces a newer check.
+
 ## Unreleased: Three-screen setup, a limit per team member, and a Monday page
 
 - **Press Cmd+K (Ctrl+K on Windows and Linux) to go anywhere or search your asks, work, decisions, drafts, products and team.** The palette never sends anything to the team.

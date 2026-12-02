@@ -17,6 +17,14 @@ an API key from Gemini, OpenAI, OpenRouter, Groq, DeepSeek, Mistral and others, 
 on your own computer with Ollama or LM Studio. See [Choosing your AI](#choosing-your-ai), and
 [Privacy](#privacy-what-leaves-your-computer) for everything that does leave your computer.
 
+**Add a role, tabs for each product, and numbers to watch:**
+
+- **Add a role when the work needs one.** Myra suggests it with what it would cost, and nothing joins the team until you click Approve.
+- **Five roles are ready to add:** Designer, Community Manager, Recruiter, Legal & Compliance and Security. An AI Engineer is planned.
+- **Every new role starts with a trial of 14 full nights.** At the end you choose Keep, Extend or Retire.
+- **With a second product, each one gets its own tabs:** Overview, Marketing, Users, Code and Goals.
+- **With a product database connected, Analytics suggests up to 5 numbers to watch each week.** Once you approve them, they rerun each night the shift runs in full, without an AI call, and any number past its watch-out line shows on the Monday page.
+
 **Three-screen setup, a limit per team member, and a Monday page:**
 
 - **Press Cmd+K (Ctrl+K on Windows and Linux) to go anywhere or search your asks, work, decisions, drafts, products and team.** The palette never sends anything to the team.

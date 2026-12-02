@@ -95,6 +95,7 @@ afterEach(() => {
 setFakeHandler(fake)
 
 afterAll(async () => {
+  await db().from('decisions').delete().in('kind', ['hire', 'trial']) // 6a-3: gaps and typed asks can make hire cards
   for (const id of asks) {
     for (const t of await tasksOf(id)) cancelJob(`task:${t.id}`)
   }

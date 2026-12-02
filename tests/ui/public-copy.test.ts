@@ -232,6 +232,68 @@ describe('the public copy', () => {
     })
   }
 
+  // Slice 6a: the plan's "What may be said publicly after 6a ships", with only what shipped
+  // (departures-6a): the three 6a-3 lines (the price as "what it would cost"), the 6a-4 tabs line,
+  // the 6a-5 scorecard line as the code does it (after your Approve, on nights the shift runs in
+  // full), and no card line (6a-6 wasn't built). The changelog also carries 6a-1's fixes.
+  const AFTER_6A = [
+    /Add a role when the work needs one\. Myra suggests it with what it would cost, and nothing joins the team until you click Approve\./,
+    /Five roles are ready to add: Designer, Community Manager, Recruiter, Legal (&amp;|&) Compliance and Security\. An AI Engineer is planned\./,
+    /Every new role starts with a trial of 14 full nights\. At the end you choose Keep, Extend or Retire\./,
+    /With a second product, each one gets its own tabs: Overview, Marketing, Users, Code and Goals\./,
+    /With a product database connected, Analytics suggests up to 5 numbers to watch each week\. Once you approve them, they rerun each night the shift runs in full, without an AI call, and any number past its watch-out line shows on the Monday page\./,
+  ]
+  const NOT_6A = [/six roles/i, /one tap/i, /\bAI images?\b/i, /image cards?/i, /\bpaid images?\b/i, /every night/i, /real time/i, /custom roles? you/i, /any role/i, /instantly/i,
+    // The 6a review: a trial is counted in full nights, not days; only a second product gets tabs; code reruns the AI's queries, it doesn't check the numbers.
+    /14-day trial/i, /each product gets its own page/i, /numbers are checked by code/i]
+  const rolesOf = (f: string) => {
+    const text = f === 'CHANGELOG.md' ? unreleased() : read(f)
+    const at = text.search(/Add a role, tabs for each product, and numbers to watch/)
+    expect(at, f).toBeGreaterThan(-1)
+    const end = text.indexOf(f === 'site/index.html' ? '</section>' : f === 'README.md' ? '\n\n**' : '\n\n## ', at + 50)
+    return text.slice(at, end < 0 ? undefined : end).replace(/<\/?b>|\*\*/g, '')
+  }
+  for (const f of ['README.md', 'site/index.html', 'CHANGELOG.md']) {
+    it(`${f} says what 6a made true, in the plan's words, and nothing more`, () => {
+      const block = rolesOf(f)
+      for (const re of AFTER_6A) expect(block, String(re)).toMatch(re)
+      for (const re of NOT_6A) expect(block, String(re)).not.toMatch(re)
+      expectPlain(block, f)
+    })
+  }
+  it('the site\'s 6a intro says what is true: tabs with a second product, and code reruns the queries Analytics drafts', () => {
+    expect(rolesOf('site/index.html')).toContain('A role joins only when you click, a second product gives each one its own tabs, and the queries Analytics drafts for your numbers are rerun by code, with no AI call.')
+  })
+  it('the app says "full nights" where the copy does (6a review)', () => {
+    expect(read('lib/engine/execs/inbox.ts')).toContain('Every new role starts with a trial of 14 full nights. Custom roles are planned.')
+    expect(read('lib/engine/execs/inbox.ts')).toContain('Approve and they rerun on full nights with no AI call')
+    expect(read('app/(dashboard)/team/add/page.tsx')).toContain('Every new role starts with a trial of 14 full nights')
+    expect(read('components/today/actions.tsx')).toContain('Its trial of 14 full nights has started.')
+    for (const f of ['lib/engine/execs/inbox.ts', 'lib/company/hiring.ts', 'components/today/actions.tsx', 'app/(dashboard)/team/add/page.tsx']) expect(read(f), f).not.toMatch(/14-day trial|rerun every night/)
+  })
+  it('the changelog names 6a-1\'s fixes', () => {
+    const block = rolesOf('CHANGELOG.md')
+    for (const re of [/reports the failure, not the limit/, /morning brief takes its turn in the one-at-a-time queue/, /put back in the queue and run again/, /finished the next night for the missing platforms/, /no longer replaces a newer check/]) expect(block, String(re)).toMatch(re)
+  })
+
+  it('the app’s own 6a words agree with the copy', async () => {
+    const { HIREABLE, TEMPLATES } = await import('@/lib/company/templates')
+    expect(HIREABLE.map(t => t.name)).toEqual(['Designer', 'Community Manager', 'Recruiter', 'Legal & Compliance', 'Security'])
+    expect(TEMPLATES.find(t => t.planned)?.name).toBe('AI Engineer')
+    const { TRIAL_NIGHTS } = await import('@/lib/company/seats')
+    expect(TRIAL_NIGHTS).toBe(14)
+    const { TRIAL_OPTIONS } = await import('@/lib/company/decisions')
+    expect([...TRIAL_OPTIONS]).toEqual(['keep', 'extend', 'retire'])
+    const { PRODUCT_TABS } = await import('@/lib/ui/product-tabs')
+    expect(PRODUCT_TABS.map(t => t.label)).toEqual(['Overview', 'Marketing', 'Users', 'Code', 'Goals'])
+    const { SCORECARD_MAX } = await import('@/lib/company/scorecard')
+    expect(SCORECARD_MAX).toBe(5)
+    // The rerun is code on a full night only; the draft is the one AI call.
+    expect(read('lib/engine/execs/night.ts')).toMatch(/if \(fullNight\(log\)\) \{\s*const \{ rerunScorecards \}/)
+    // Nothing joins without Approve: the one seat insert is the founder's approved hire.
+    expect(read('supabase/migrations/20261231100000_hire.sql')).toMatch(/d\.state <> 'approved' or d\.answered_by is distinct from 'founder'/)
+  })
+
   it('the app’s own 5b words agree with the copy', async () => {
     const { ATTENTION_LINE } = await import('@/lib/company/attention')
     expect(ATTENTION_LINE).toBe(30)
