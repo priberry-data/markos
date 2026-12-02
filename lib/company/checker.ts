@@ -476,12 +476,13 @@ export const TRIED_OUT = `The Checker couldn’t read it after ${MAX_TRIES} trie
 
 /** Why the Checker didn't run, in one plain line. */
 export function whyNotChecked(err: unknown): string {
-  const e = err as { name?: string; cap?: string; message?: string; key?: string }
+  const e = err as { name?: string; cap?: string; message?: string; key?: string; scope?: string }
   if (e?.name === 'SeatOff') return CHECKER_OFF
   if (e?.name === 'LocalOnlyRefused') return KEEP_LOCAL_REFUSED
   if (e?.name === 'CapReached' && e.cap === 'paused') return PAUSED_DUE
-  // 'attempts' is the call's own tries running out: the AI didn't answer, no limit of yours.
-  if (e?.name === 'CapReached' && e.cap === 'attempts') return 'The Checker’s AI didn’t answer'
+  // 'attempts' on the call itself is its own tries running out: the AI didn't answer, no limit of
+  // yours. The night's call cap, or a writing seat's night limit on the revision (5b-4), is a limit.
+  if (e?.name === 'CapReached' && e.cap === 'attempts' && (e.scope ?? 'call') === 'call') return 'The Checker’s AI didn’t answer'
   if (e?.name === 'CapReached' || e?.name === 'BudgetExceededError') return LIMIT_REACHED
   if (e?.name === 'PausedError') return PAUSED_DUE
   return 'The Checker’s AI didn’t answer'

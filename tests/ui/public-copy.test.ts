@@ -202,6 +202,51 @@ describe('the public copy', () => {
     })
   }
 
+  // Slice 5b: the plan's "What may be said publicly after 5b ships", with only what shipped
+  // (departures-5b): no Products tabs line (moved to Slice 6), no scorecard line (Slice 6), "a team
+  // member" (Myra and the Checker can't have a limit), and the 14-day test checks nothing is sent
+  // without a click (it sends one post after its Release click, on purpose).
+  const AFTER_5B = [
+    /Press Cmd\+K \(Ctrl\+K on Windows and Linux\) to go anywhere or search your asks, work, decisions, drafts, products and team\. The palette never sends anything to the team\./,
+    /Setup takes three screens: test your AI with a real job, say what you’re building, and pick your first goal\. You see first results at once, before any AI runs\./,
+    /Give a team member a nightly limit on AI calls\. Your own asks are never limited\./,
+    /Every Monday, a page built by MarkOS itself, not an AI: the week in numbers, your goals, how each team member did, and what customers raised, as counts\./,
+    /When the week took more than 30 minutes a day, Myra suggests up to three things to cut\. Nothing changes until you click\./,
+    /Every release runs a 14-day test with no one at the keyboard, on Mac, Windows and Linux\. It checks that nothing is sent without a click\./,
+  ]
+  // "search everything" overclaimed (5b review): search covers your asks, work, decisions, drafts, products and the team.
+  const NOT_5B = [/real time/i, /always on/i, /24\/7/, /proven/i, /any team member/i, /\btabs?\b/i, /scorecard/i, /rerun every night/i, /verif/i, /on time/i, /search everything/i]
+  const weekOf = (f: string) => {
+    const text = f === 'CHANGELOG.md' ? unreleased() : read(f)
+    const at = text.search(/Three-screen setup, a limit per team member, and a Monday page/)
+    expect(at, f).toBeGreaterThan(-1)
+    const end = text.indexOf(f === 'site/index.html' ? '</section>' : f === 'README.md' ? '\n\n**' : '\n\n## ', at + 50)
+    return text.slice(at, end < 0 ? undefined : end).replace(/<\/?b>|\*\*/g, '')
+  }
+  for (const f of ['README.md', 'site/index.html', 'CHANGELOG.md']) {
+    it(`${f} says what 5b made true, in the plan's words, and nothing more`, () => {
+      const block = weekOf(f)
+      for (const re of AFTER_5B) expect(block, String(re)).toMatch(re)
+      for (const re of NOT_5B) expect(block, String(re)).not.toMatch(re)
+      expectPlain(block, f)
+    })
+  }
+
+  it('the app’s own 5b words agree with the copy', async () => {
+    const { ATTENTION_LINE } = await import('@/lib/company/attention')
+    expect(ATTENTION_LINE).toBe(30)
+    const { CUTS_MAX } = await import('@/lib/company/week')
+    expect(CUTS_MAX).toBe(3)
+    // What search finds, as the copy names it: asks, work, decisions, drafts, products and the team.
+    expect(read('lib/company/search.ts')).toContain(`{ ask: 'Ask', task: 'Work', decision: 'Decision', draft: 'Draft', seat: 'Team', product: 'Product' }`)
+    const { limitable } = await import('@/lib/company/seats')
+    expect(limitable('cmo')).toBe(true)
+    expect(limitable('chief_of_staff')).toBe(false)
+    expect(limitable('gate')).toBe(false)
+    // The 14-day test is in the suite every OS runs.
+    expect(read('tests/company/fourteen-days.test.ts')).toMatch(/expect\(sends\)\.toEqual\(\[\]\)/)
+  })
+
   it('the app’s own 5a words agree with the copy', async () => {
     const { MYRA_STAYS_ON } = await import('@/lib/company/seats')
     expect(MYRA_STAYS_ON).toBe('Myra passes every ask on. Use Pause to stop everything.')

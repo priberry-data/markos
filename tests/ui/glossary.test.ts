@@ -18,6 +18,10 @@ const SCOPE_FILES = ['lib/engine/execs/inbox.ts', 'lib/company/brief-email.ts', 
   // Slice 4a: the switch's refusals and the AI's place.
   'lib/company/local.ts', 'lib/company/privacy.ts', 'lib/company/faults.ts', 'lib/company/ai-test.ts',
   'lib/company/decisions.ts', 'lib/company/gaps.ts',
+  // Slice 5b: search results' words.
+  'lib/company/search.ts', 'lib/company/onboarding.ts', 'lib/company/onboarding-text.ts',
+  // Slice 5b-4 and 5b-5: the limit's lines and the Monday page.
+  'lib/company/planner.ts', 'lib/company/week.ts',
   // Everything the new screens render from older folders (tests/ui/pages.ts).
   ...RENDERED_ELSEWHERE]
 

@@ -261,7 +261,11 @@ describe('the night', () => {
   it('a night step on this computer holds the place; your ask runs next, the step moved aside by Stop it runs again later', async () => {
     process.env.MARKOS_FORCE_MODEL = 'fake:local'
     // 23:00 tonight: room for the night on a model on this computer.
+    // Always ahead of the real clock: AI calls are stamped by the database's clock, so a pinned
+    // 23:00 already behind it (a run between 23:00 and midnight) would count the suite's earlier
+    // calls toward tonight's 40-call cap and the night would stop at once.
     const at = new Date(); at.setHours(23, 0, 0, 0)
+    if (at.getTime() <= Date.now()) at.setDate(at.getDate() + 1)
     setClockForTests(at.getTime())
     const a = await taskIn('queued', { exec: 'cmo', product_id: productId, origin: 'cmo', task: 'TEST: wakes night A' })
     const b = await taskIn('queued', { exec: 'cmo', product_id: productId, origin: 'cmo', task: 'TEST: wakes night B' })

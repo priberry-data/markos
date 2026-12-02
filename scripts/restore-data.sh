@@ -44,8 +44,9 @@ SAFE="$SAFE_DIR/before-restore-$(date +%Y%m%d-%H%M%S).sql.gz"
 # changed (a guess of "not paused" would let a restore lift it).
 PAUSED="$(docker exec -i "$DB" psql -U postgres -tAq -c "select coalesce(paused_at::text, 'off') from company_controls where id = 1" 2>/dev/null)" \
   || { rm -f "$SAFE"; echo "Couldn't read whether MarkOS is Paused, so nothing was changed."; exit 1; }
-# A backup never turns a seat back on (Restore rule 16): the seats off or tripped now stay so.
-SEATS_OFF="$(docker exec -i "$DB" psql -U postgres -tAq -c "select coalesce(jsonb_agg(jsonb_build_object('key', key, 'status', status, 'tripped_at', tripped_at, 'tripped_reason', tripped_reason)) filter (where status = 'off' or tripped_at is not null), '[]'::jsonb)::text from seats" 2>/dev/null)" \
+# A backup never turns a seat back on (Restore rule 16): the seats off or tripped now stay so,
+# and a night limit now is kept (5b-4; read through to_jsonb, so a database from before 5b reads null).
+SEATS_OFF="$(docker exec -i "$DB" psql -U postgres -tAq -c "select coalesce(jsonb_agg(jsonb_build_object('key', key, 'status', status, 'tripped_at', tripped_at, 'tripped_reason', tripped_reason, 'night_calls', to_jsonb(s) -> 'night_calls')) filter (where status = 'off' or tripped_at is not null or to_jsonb(s) ->> 'night_calls' is not null), '[]'::jsonb)::text from seats s" 2>/dev/null)" \
   || { rm -f "$SAFE"; echo "Couldn't read which team members are off, so nothing was changed."; exit 1; }
 SEATS_SQL=${SEATS_OFF//"'"/"''"}
 load() {

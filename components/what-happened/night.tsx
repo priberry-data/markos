@@ -1,4 +1,5 @@
 import Link from 'next/link'
+import { WEEK_HREF } from '@/lib/ui/palette'
 import { StatusWordChip, type StatusWord } from '@/components/shell/status-word'
 import { clockTime } from '@/lib/company/night-health'
 import { localZone } from '@/lib/utils/clock'
@@ -47,6 +48,7 @@ export function NightView({ night, rows, calls, nights, exact = false, runMs = 0
         </p>
         {night.paused_reason && <p className="text-sm text-mk-body">Why it stopped: {night.paused_reason}</p>}
         {attention && <p className="text-sm text-mk-body">{attention}</p>}
+        <p className="text-sm"><Link href={WEEK_HREF} className="rounded font-medium text-mk-accent-soft underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-mk-accent">This week, counted by MarkOS</Link></p>
       </header>
 
       <section aria-labelledby="steps-heading" className="space-y-3">

@@ -260,7 +260,8 @@ describe('the night shift', () => {
     expect(reports.length).toBeGreaterThan(0)
     expect(tasks.length).toBeGreaterThan(0)
     for (const seen of [...reports, ...tasks]) {
-      expect(seen.map(s => [s.scope, s.capUsd])).toEqual([['night', 50], ['run', 0.75]])
+      // 5b-4: the seat's own scope sits between them (no dollar cap; it counts the seat's night calls).
+      expect(seen.map(s => [s.scope, s.capUsd])).toEqual([['night', 50], ['seat', undefined], ['run', 0.75]])
     }
     const { data: task } = await db().from('tasks').select('status').eq('id', taskId).single()
     expect(task!.status).toBe('done')

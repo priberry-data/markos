@@ -3,6 +3,9 @@ import { redirect } from 'next/navigation'
 import { Nav } from '@/components/shell/nav'
 import { AskBar } from '@/components/shell/ask-bar'
 import { Keys } from '@/components/shell/keys'
+import { Palette } from '@/components/shell/palette'
+import { weekIsReady } from '@/lib/company/week'
+import { listSeats } from '@/lib/company/seats'
 import { Attention } from '@/components/shell/attention'
 import { Presence, SafetyBanners } from '@/components/company/safety'
 import { holdState, toView } from '@/lib/company/controls'
@@ -18,12 +21,15 @@ export const dynamic = 'force-dynamic'
 
 export default async function DashboardLayout({ children }: { children: React.ReactNode }) {
   const supabase = db()
-  const [{ data: products }, items, hold, { data: lastNight }] = await Promise.all([
-    supabase.from('products').select('id').eq('status', 'active'),
+  const [{ data: products }, items, hold, { data: lastNight }, seats, week] = await Promise.all([
+    supabase.from('products').select('id, name').eq('status', 'active').order('created_at'),
     needsYou(),
     holdState().then(toView),
     supabase.from('nights').select('id, status, started_at, finished_at, error_message, paused_reason, log')
       .order('started_at', { ascending: false }).limit(1).maybeSingle(),
+    listSeats().catch(() => []),
+    // This week (5b-5) is in the palette once the first finished night is 7 days old.
+    weekIsReady().catch(() => ({ ready: false, today: false })),
     applyModelSettings(),
   ])
 
@@ -58,6 +64,12 @@ export default async function DashboardLayout({ children }: { children: React.Re
         </main>
       </div>
       <Keys />
+      <Palette state={{
+        paused: hold.kind === 'paused',
+        seats: seats.filter(s => s.status !== 'retired').map(s => ({ key: s.key })),
+        products: products.map(p => ({ id: p.id as string, name: p.name as string })),
+        week: week.ready,
+      }} />
     </div>
   )
 }

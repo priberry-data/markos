@@ -13,9 +13,10 @@ import { hrefFor } from '@/lib/ui/route-map'
 import { SEAT_NAMES, askExecFor, isSeat, plainRole, retiredSeatPage } from '@/lib/ui/seats'
 import { teamView, todayCallsLabel } from '@/lib/ui/team'
 import { listSeats } from '@/lib/company/seats'
-import { CALLS_UNIT, liveRun, seatWeek, switchFor } from '@/lib/ui/seat-room'
+import { CALLS_UNIT, LIMIT_HELP, limitFor, liveRun, seatWeek, switchFor } from '@/lib/ui/seat-room'
 import { LiveRun } from '@/components/team/live-run'
 import { SeatSwitch } from '@/components/team/seat-switch'
+import { SeatLimit } from '@/components/team/seat-limit'
 
 export const dynamic = 'force-dynamic'
 
@@ -59,6 +60,7 @@ export default async function DeskPage({ params }: { params: Promise<{ seat: str
   const boss = row?.reports_to ?? 'founder'
   const under = boss === 'founder' ? 'works for you' : `under ${isSeat(boss) ? SEAT_NAMES[boss].name : boss}`
   const sw = switchFor(seat, row)
+  const limit = limitFor(seat, row)
   // Its team: the seats that report to it (seats.reports_to), and for Marketing its specialists.
   const underIt = new Set(seats.filter(r => r.status !== 'retired' && r.reports_to === seat).map(r => r.key))
   const team = ROLES.filter(r => (r.group === 'teams' && underIt.has(r.key)) || (seat === 'cmo' && r.group === 'marketing'))
@@ -153,6 +155,13 @@ export default async function DeskPage({ params }: { params: Promise<{ seat: str
           <p className="text-mk-body">{sw.line}{sw.href && <> <Link href={sw.href} className={linkCls}>Settings</Link></>}</p>
           {sw.button && <SeatSwitch seat={seat} name={names.short} on={sw.button === 'off'} />}
         </div>
+        {limit && (
+          <div className={`${card} space-y-2`} data-seat-limit>
+            <p className="text-mk-body">{limit.line} · {week}</p>
+            <SeatLimit seat={seat} name={names.short} calls={limit.calls} />
+            <p className="text-sm text-mk-muted">{LIMIT_HELP}</p>
+          </div>
+        )}
       </section>
 
       <section aria-labelledby="job-heading" className="space-y-3">

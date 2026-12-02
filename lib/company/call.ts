@@ -29,10 +29,12 @@ const PROVIDER_TIMEOUT_MS: Record<string, number> = {
 
 export class CapReached extends Error {
   /**
-   * cap: which limit. scope: whose limit — this one call, a task or report ('run'), or the
-   * whole night ('night'). A night-scope cap ends the night; the others fail one step.
+   * cap: which limit. scope: whose limit — this one call, a task or report ('run'), the
+   * whole night ('night'), or one seat's night limit ('seat', Slice 5b-4). A night-scope cap ends
+   * the night; a seat-scope cap stops that seat's step (skipped, its task waits for the next
+   * night); the others fail one step.
    */
-  constructor(readonly cap: 'attempts' | 'minutes' | 'paused' | 'dollars', message: string, readonly scope: 'call' | 'run' | 'night' = 'call') {
+  constructor(readonly cap: 'attempts' | 'minutes' | 'paused' | 'dollars', message: string, readonly scope: 'call' | 'run' | 'night' | 'seat' = 'call') {
     super(message)
     this.name = 'CapReached'
   }
@@ -41,7 +43,13 @@ export class CapReached extends Error {
 // ---- spend scopes -------------------------------------------------------------------------
 
 export interface SpendLimits {
-  scope: 'run' | 'night'
+  scope: 'run' | 'night' | 'seat'
+  /**
+   * Only calls made as these agents count against this scope and are stopped by it (a seat's
+   * night limit, 5b-4: its own agents, so the Checker's read of its drafts is never charged to it).
+   * Unset: every call inside counts.
+   */
+  agents?: readonly string[]
   /** Dollars (API-equivalent) for everything inside. Unknown-price calls add nothing. */
   capUsd?: number
   /** Provider attempts for everything inside. */
@@ -62,6 +70,12 @@ export interface SpendScope extends SpendLimits {
   /** Billed dollars recorded so far, and estimates held by billed calls still running (FINAL §5). */
   billedUsd: number
   reservedUsd: number
+  /**
+   * Attempts started and not yet counted (5b review): held when a call gets its turn in the
+   * limiter, released once lib/llm records the attempt (or it ends unrecorded). Calls in parallel
+   * (three at once) see each other's, so a limit of 1 lets exactly one attempt start.
+   */
+  heldAttempts?: number
 }
 
 /** A new scope. `start` carries what was already spent before it opened (a night re-syncs it). */
@@ -86,9 +100,14 @@ export function currentSpendScopes(): readonly SpendScope[] {
 
 const money = (n: number) => `$${Number(n.toFixed(2))}`
 
+/** Whether a call made as `agent` counts against this scope (an unknown agent counts everywhere). */
+function countsFor(s: SpendScope, agent?: string | null): boolean {
+  return !s.agents || !agent || s.agents.includes(agent)
+}
+
 /** The cap this scope has reached, if any. */
 export function spendCapHit(s: SpendScope, at = nowMs()): CapReached | null {
-  const who = s.scope === 'night' ? 'Tonight’s' : 'This step’s'
+  const who = s.scope === 'night' ? 'Tonight’s' : s.scope === 'seat' ? 'This team member’s nightly' : 'This step’s'
   if (s.capUsd !== undefined && s.spentUsd >= s.capUsd) {
     return new CapReached('dollars', s.messages?.dollars ?? `${who} spend cap (${money(s.capUsd)} API-equivalent) was reached.`, s.scope)
   }
@@ -182,12 +201,42 @@ export function releaseBilled(r: Reservation | null | undefined) {
   for (const s of r.scopes) s.reservedUsd = Math.max(0, s.reservedUsd - r.usd)
 }
 
-function firstSpendHit(): CapReached | null {
+function firstSpendHit(agent?: string | null): CapReached | null {
   for (const s of currentSpendScopes()) {
+    if (!countsFor(s, agent)) continue
     const hit = spendCapHit(s)
     if (hit) return hit
   }
   return null
+}
+
+/**
+ * At a call's turn in the limiter (5b review): the caps again, with every attempt already under
+ * way counted as made, so calls in parallel can't all start under one cap's last place.
+ */
+function turnHit(spend: readonly SpendScope[], agent?: string | null): CapReached | null {
+  for (const s of spend) {
+    if (!countsFor(s, agent)) continue
+    const hit = spendCapHit(s)
+      ?? (s.maxAttempts !== undefined && s.attempts + (s.heldAttempts ?? 0) >= s.maxAttempts ? spendCapHit({ ...s, attempts: s.maxAttempts }) : null)
+    if (hit) return hit
+  }
+  return null
+}
+
+/** One attempt's place in each attempt cap around it, from its turn until it is counted. */
+interface AttemptHold { scopes: SpendScope[]; released: boolean }
+
+function holdAttempt(spend: readonly SpendScope[], agent?: string | null): AttemptHold {
+  const scopes = spend.filter(s => s.maxAttempts !== undefined && countsFor(s, agent))
+  for (const s of scopes) s.heldAttempts = (s.heldAttempts ?? 0) + 1
+  return { scopes, released: false }
+}
+
+function releaseAttempt(h: AttemptHold | undefined) {
+  if (!h || h.released) return
+  h.released = true
+  for (const s of h.scopes) s.heldAttempts = Math.max(0, (s.heldAttempts ?? 0) - 1)
 }
 
 /**
@@ -204,6 +253,10 @@ interface Scope {
   reservation: Reservation | null
   /** The seats whose off switch stops this call (its own, and any nested call's): re-checked before every try. */
   gates: CallGate[]
+  /** The agent the call is made as: its turn in the limiter re-checks the caps that count it (5b review). */
+  agent: string | null
+  /** Attempts that got their turn and aren't counted yet, oldest first. */
+  holds: AttemptHold[]
 }
 
 /**
@@ -305,11 +358,14 @@ async function recordAttempt(row: CallRecord) {
  * when the row is given. At any cap, the call's signal aborts so lib/llm makes no further
  * attempt (a retry, a JSON repair, the second half of research-then-shape).
  */
-export function countAttempt(row?: Pick<CallRecord, 'provider' | 'model' | 'cost_usd' | 'status'>) {
+export function countAttempt(row?: Pick<CallRecord, 'provider' | 'model' | 'cost_usd' | 'status'> & { agent?: string | null }) {
   const unknown = row ? priceUnknown(row) : false
   const billed = row ? billsPerCall(row) : false
   const scope = scopes.getStore()
+  // The attempt is counted now, so its hold (taken at its turn) is given back first.
+  if (scope) { const h = scope.holds.shift(); releaseAttempt(h) }
   for (const s of currentSpendScopes()) {
+    if (!countsFor(s, row?.agent)) continue
     s.attempts++
     if (unknown) s.unknownCalls++
     else if (row) s.spentUsd += Number(row.cost_usd ?? 0)
@@ -321,7 +377,7 @@ export function countAttempt(row?: Pick<CallRecord, 'provider' | 'model' | 'cost
     scope.controller.abort(new CapReached('attempts', `Stopped after ${MAX_ATTEMPTS} tries with the AI. Try again later, or check Settings → Your AI.`))
     return
   }
-  const hit = firstSpendHit()
+  const hit = firstSpendHit(row?.agent)
   if (hit) scope.controller.abort(hit)
 }
 
@@ -340,7 +396,10 @@ export function measureQueueWait(limiter: Runner) {
   l.run = <T>(fn: () => Promise<T>, signal?: AbortSignal) => {
     const asked = performance.now()
     const scope = scopes.getStore()
+    // The spend scopes of the code asking for the turn (the turn itself may be granted from another call's context).
+    const spend = currentSpendScopes()
     return run(async () => {
+      let hold: AttemptHold | undefined
       if (scope) {
         scope.queueMs += Math.round(performance.now() - asked)
         // Turn off (5a-5): the seat is read again at every turn, so no try, retry, JSON repair or
@@ -350,9 +409,28 @@ export function measureQueueWait(limiter: Runner) {
           const off = await g.recheck()
           if (off && !scope.controller.signal.aborted) scope.controller.abort(off)
         }
+        // The caps again (5b review), a seat's nightly limit among them, counting the attempts
+        // under way: checked and held with no wait in between, so two turns can't take one place.
+        // Refused, the call ends as the cap it reached (guarded rethrows the abort's reason).
+        if (!scope.controller.signal.aborted) {
+          const hit = turnHit(spend, scope.agent)
+          if (hit) scope.controller.abort(hit)
+          else { hold = holdAttempt(spend, scope.agent); scope.holds.push(hold) }
+        }
         if (scope.controller.signal.aborted) throw new ProviderError('Cancelled.', 'aborted')
       }
-      return fn()
+      try {
+        return await fn()
+      } catch (err) {
+        // A cancelled attempt is never recorded, so its hold is given back here.
+        if (hold && err instanceof ProviderError && err.kind === 'aborted') {
+          releaseAttempt(hold)
+          // Another attempt's count may have taken it off the list already (it releases the oldest).
+          const at = scope!.holds.indexOf(hold)
+          if (at >= 0) scope!.holds.splice(at, 1)
+        }
+        throw err
+      }
     }, signal).catch(err => {
       // Stopped while waiting for a turn: lib/llm's limiter rejects with the abort's reason, which
       // lib/llm would record as a failed try and retry. A cancel it is.
@@ -418,7 +496,7 @@ export async function guarded<T>(ctx: CallContext, fn: (ctx: CallContext) => Pro
   const hold = opts.billed !== undefined ? opts.billed : opts.model ? billedHold([[opts.model]]) : null
   const outer = scopes.getStore()
   if (outer) {
-    const hit = firstSpendHit()
+    const hit = firstSpendHit(ctx.agent)
     if (hit) throw hit
     // A nested call to another billed model holds its own estimate too, until it ends.
     const nested = hold ? reserveBilled(hold.usd) : null
@@ -439,7 +517,7 @@ export async function guarded<T>(ctx: CallContext, fn: (ctx: CallContext) => Pro
   // After the budget branch: the run comes from the item scope only now (see inItem).
   ctx = inItem(ctx)
   if (await pauseCheck()) throw new CapReached('paused', PAUSED_MESSAGE)
-  const hit = firstSpendHit()
+  const hit = firstSpendHit(ctx.agent)
   if (hit) throw hit
   // A call that can reach a key that bills per call holds its estimate first (reservations, 4a-7).
   const reservation = hold ? reserveBilled(hold.usd) : null
@@ -448,7 +526,7 @@ export async function guarded<T>(ctx: CallContext, fn: (ctx: CallContext) => Pro
   const untrack = trackCall(() => { if (!controller.signal.aborted) controller.abort(new CapReached('paused', PAUSED_MESSAGE)) })
   const timer = setTimeout(() => controller.abort(new CapReached('minutes', 'This took longer than its time limit, so it was stopped.')), opts.deadlineMs ?? deadlineFor(ctx))
   const signal = ctx.signal ? AbortSignal.any([ctx.signal, controller.signal]) : controller.signal
-  const scope: Scope = { attempts: 0, controller, signal, queueMs: 0, latencyMs: 0, calls: 0, costUsd: 0, priced: true, purpose: null, provider: null, model: null, reservation, gates: opts.gate ? [opts.gate] : [] }
+  const scope: Scope = { attempts: 0, controller, signal, queueMs: 0, latencyMs: 0, calls: 0, costUsd: 0, priced: true, purpose: null, provider: null, model: null, reservation, gates: opts.gate ? [opts.gate] : [], agent: ctx.agent ?? null, holds: [] }
   // Turn off (5a-5) stops this call even mid-flight, as Pause does, with why. In this process at
   // once (track); made in another process (a night run on its own), within about a second: while
   // the call runs, its seats are read again every second (one cached read a second per process).
@@ -477,6 +555,8 @@ export async function guarded<T>(ctx: CallContext, fn: (ctx: CallContext) => Pro
     throw err
   } finally {
     releaseBilled(reservation)
+    // Any attempt still held (it ended without being recorded) gives its place back.
+    for (const h of scope.holds.splice(0)) releaseAttempt(h)
     clearTimeout(timer)
     untrack()
     untrackSeat?.()

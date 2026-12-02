@@ -426,6 +426,8 @@ export function waitFor(err: unknown, at: Date = now()): { wait_reason: WaitReas
   }
   if (err instanceof LocalOnlyRefused) return { wait_reason: 'needs_plan', resume_after: null, error_message: 'Needs the web or your files: waits for your plan, in the next night shift' }
   if (zeroBilled(err)) return { wait_reason: 'budget', resume_after: null, error_message: 'Waits for a paid key: billed AI is at $0' }
+  // Its seat's night limit (5b-4): the limit's own line says who and how many.
+  if (err instanceof CapReached && err.scope === 'seat') return { wait_reason: 'night_cap', resume_after: null, error_message: err.message }
   return { wait_reason: 'night_cap', resume_after: null, error_message: 'Waiting for the next night shift: tonight’s cap was reached' }
 }
 
@@ -436,12 +438,12 @@ export function zeroBilled(err: unknown): boolean {
 
 /**
  * A task stopped by something that isn't its fault goes back in the queue instead of failing: the
- * plan's usage limit, the night's cap, or, in the night's fallback, work that needs the web or your
+ * plan's usage limit, the night's cap or its seat's night limit (5b-4), or, in the night's fallback, work that needs the web or your
  * files. A paid key refused by a $0 billed cap re-queues only your own ask (origin founder); other
  * refused work is cancelled (round 3 of review 4a).
  */
 export function waitsInQueue(err: unknown, origin?: string | null): boolean {
-  return (err instanceof ProviderError && err.kind === 'usage_limit') || (err instanceof CapReached && err.scope === 'night')
+  return (err instanceof ProviderError && err.kind === 'usage_limit') || (err instanceof CapReached && (err.scope === 'night' || err.scope === 'seat'))
     || (zeroBilled(err) && origin === 'founder')
     || (err instanceof LocalOnlyRefused && currentFallback() !== null)
 }

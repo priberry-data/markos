@@ -369,9 +369,11 @@ async function restore(file) {
     }
     // A backup never turns a seat back on (Restore rule 16, Slice 5a-5): read the seats that are
     // off or tripped now, and keep them so after the load. If they can't be read, nothing changes.
+    // A night limit now is kept too (5b-4): night_calls is read through to_jsonb, so a database
+    // from before 5b (no such column) reads null rather than failing (A28).
     let seatControls = '[]'
     try {
-      const live = await conn`select coalesce(jsonb_agg(jsonb_build_object('key', key, 'status', status, 'tripped_at', tripped_at, 'tripped_reason', tripped_reason)) filter (where status = 'off' or tripped_at is not null), '[]'::jsonb)::text as p from public.seats`
+      const live = await conn`select coalesce(jsonb_agg(jsonb_build_object('key', key, 'status', status, 'tripped_at', tripped_at, 'tripped_reason', tripped_reason, 'night_calls', to_jsonb(s) -> 'night_calls')) filter (where status = 'off' or tripped_at is not null or to_jsonb(s) ->> 'night_calls' is not null), '[]'::jsonb)::text as p from public.seats s`
       seatControls = live[0]?.p ?? '[]'
     } catch (err) {
       die(`Couldn't read which team members are off, so nothing was restored: ${err.message}`)

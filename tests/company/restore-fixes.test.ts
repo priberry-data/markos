@@ -693,6 +693,43 @@ describe.skipIf(!usable)('Slice 4b-4: a tripped seat through a restore (native)'
     }
   })
 
+  it('a night limit set now is kept through a restore of a backup with none, and the lower of two limits wins (rule 16, 5b-4)', async () => {
+    // The backup (made in beforeAll) has no limit on any seat.
+    expect((await sql`select count(*)::int as n from seats where night_calls is not null`)[0].n).toBe(0)
+    await sql`update seats set night_calls = 5 where key = 'data'`
+    try {
+      const r = nativeDb('restore', full)
+      expect(r.status, r.stderr).toBe(0)
+      const rows = await sql`select key, night_calls from seats where night_calls is not null order by key`
+      expect(rows.map(x => [x.key, x.night_calls])).toEqual([['data', 5]])
+    } finally {
+      await sql`update seats set night_calls = null where key = 'data'`
+    }
+    // The keep function on its own, all four cases of now and the loaded backup, inside a rollback.
+    let seen: unknown = null
+    await sql.begin(async tx => {
+      await tx`update seats set night_calls = case key when 'cpo' then 9 when 'cto' then 3 else null end`
+      // now: data 4 (backup none) -> 4; cpo 6 (backup 9) -> 6; cto none (backup 3) -> 3; qa none, none -> none.
+      await tx`select markos_keep_seat_controls(${JSON.stringify([
+        { key: 'data', status: 'active', tripped_at: null, tripped_reason: null, night_calls: 4 },
+        { key: 'cpo', status: 'active', tripped_at: null, tripped_reason: null, night_calls: 6 },
+        { key: 'cto', status: 'active', tripped_at: null, tripped_reason: null, night_calls: null },
+      ])}::text::jsonb)`
+      seen = (await tx`select key, night_calls from seats where key in ('data', 'cpo', 'cto', 'qa') order by key`).map(x => [x.key, x.night_calls])
+      throw new Error('rollback')
+    }).catch(e => { if ((e as Error).message !== 'rollback') throw e })
+    expect(seen).toEqual([['cpo', 6], ['cto', 3], ['data', 4], ['qa', null]])
+  })
+
+  it('both restore scripts read the night limit through to_jsonb, so a database from before 5b still restores (A28)', () => {
+    for (const f of ['scripts/native-db.mjs', 'scripts/restore-data.sh']) {
+      const src = readSource(path.join(repo, f))
+      expect(src, f).toContain(`'night_calls', to_jsonb(s) -> 'night_calls'`)
+      expect(src, f).toContain(`or to_jsonb(s) ->> 'night_calls' is not null`)
+      expect(src, f).not.toMatch(/'night_calls', night_calls/)
+    }
+  })
+
   it('a backup from before 4b-4 (no trip columns in COPY seats) restores with no seat tripped', async () => {
     // Nothing tripped now either: rule 16 (5a-5) keeps a live trip through any restore.
     await sql`update seats set tripped_at = null, tripped_reason = null where key = 'qa'`

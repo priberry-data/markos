@@ -69,3 +69,8 @@ export function askExecFor(seat: SeatKey): string | null {
 export function plainRole(text: string): string {
   return text.replace(/\bPR\b/g, 'Press')
 }
+
+/** Turn off's confirm, the same wherever Turn off is offered (the seat room, a Monday cut). */
+export function turnOffConfirm(name: string): string {
+  return `Turn ${name} off? Its open work is cancelled now, a call already under way stops within seconds, and it starts no new AI calls until you turn it back on.`
+}

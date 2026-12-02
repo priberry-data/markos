@@ -25,6 +25,7 @@ import { assertNotPaused } from '@/lib/company/controls'
 import { nowIso } from '@/lib/utils/clock'
 import { hrefFor } from '@/lib/ui/route-map'
 import { seatName } from '@/lib/ui/seats'
+import { isLimitText } from '@/lib/company/planner'
 
 // ARIA — the orchestrator.
 //
@@ -263,7 +264,8 @@ async function failRun(runId: string, productId: string, err: unknown, signal: A
   const { message, actionUrl } = describeFailure(err)
   console.error(`[markos] run ${runId} failed:`, err)
   await updateRun(runId, { status: 'failed', phase: null, error: message }).catch(() => {})
-  await notify(productId, { type: 'agent_error', title: 'A run needs your attention', message, actionUrl })
+  // Stopped by a nightly limit (5b review): not something that needs your attention.
+  if (!isLimitText(message)) await notify(productId, { type: 'agent_error', title: 'A run needs your attention', message, actionUrl })
 }
 
 // ── approval ────────────────────────────────────────────────────────────────
@@ -537,12 +539,16 @@ async function auditPlaceholders(productId: string): Promise<string[]> {
 }
 
 async function finishRun(runId: string, productId: string, warnings: string[], label: string) {
-  const { data: steps } = await db().from('run_steps').select('status').eq('run_id', runId)
+  const { data: steps } = await db().from('run_steps').select('status, detail').eq('run_id', runId)
   const ran = (steps ?? []).filter(s => s.status !== 'skipped')
   const failed = ran.filter(s => s.status === 'failed').length
   if (ran.length > 0 && failed === ran.length) {
     await updateRun(runId, { status: 'failed', phase: null, warnings, error: warnings[0] ?? 'Every agent failed.' })
-    await notify(productId, { type: 'agent_error', title: `${label} failed`, message: warnings[0] ?? 'Every agent failed.' })
+    // Every agent stopped by Marketing's nightly limit (5b review): the night's log says so in the
+    // limit's own words, so no "<label> failed" notice is sent for it.
+    if (!ran.every(s => isLimitText(s.detail as string | null))) {
+      await notify(productId, { type: 'agent_error', title: `${label} failed`, message: warnings[0] ?? 'Every agent failed.' })
+    }
     return
   }
   await updateRun(runId, {

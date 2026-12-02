@@ -19,7 +19,7 @@ export function TodayScreen({ view, tz }: { view: TodayView; tz?: string }) {
         <NeedsYou items={view.items} count={view.count} />
         <div className="min-w-0 space-y-8">
           <YourAsks asks={view.asks} />
-          <Overnight view={view.overnight} tz={tz} />
+          <Overnight view={view.overnight} tz={tz} first={view.firstResults} week={view.week ?? null} />
         </div>
       </div>
       {/* The attention meter (Slice 4b-6): part of the status line's region, not a new surface. */}

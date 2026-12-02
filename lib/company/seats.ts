@@ -2,8 +2,8 @@
 // what it can use. Server-only. Not to be confused with lib/ui/seats.ts, which keeps the screen
 // words (plain names and roles) and stays the import for UI code.
 //
-// The only app writers to `seats` are setSeatModel, setSeatStatus, clearSeatModels, tripSeat and
-// clearTrip below, and none of them inserts: the seed comes from markos_ensure_seats() in the migration
+// The only app writers to `seats` are setSeatModel, setSeatStatus, clearSeatModels, tripSeat,
+// clearTrip and setSeatLimit below, and none of them inserts: the seed comes from markos_ensure_seats() in the migration
 // (tests/company/seat-writers.test.ts). A future "Add a role" needs its own founder-click
 // handler here.
 import { cache } from 'react'
@@ -38,9 +38,11 @@ export interface Seat {
   tripped_reason: string | null
   /** When the founder last turned it back on: nights before this don't count again. */
   trip_cleared_at: string | null
+  /** At most this many AI calls a night for its own night work (Slice 5b-4); null: no limit of its own. */
+  night_calls?: number | null
 }
 
-const COLS = 'key, name, title, runs_as, model, reports_to, owns, capabilities, level, status, origin, created_at, tripped_at, tripped_reason, trip_cleared_at'
+const COLS = 'key, name, title, runs_as, model, reports_to, owns, capabilities, level, status, origin, created_at, tripped_at, tripped_reason, trip_cleared_at, night_calls'
 
 /** Taking work: active, and not turned off by the seat breaker. */
 export function isWorking(s: Pick<Seat, 'status'> & { tripped_at?: string | null }): boolean {
@@ -253,6 +255,33 @@ export async function turnSeatOn(key: string): Promise<void> {
   forgetSeatStates(key)
   // The Checker back on: drafts it couldn't read while off go back to it (never throws).
   if (key === 'gate') { const { requeueChecks } = await import('./checker'); await requeueChecks() }
+}
+
+/** The night limit's bounds (the column's check, 20261230100000_seat_limits.sql). */
+export const SEAT_LIMIT_MIN = 1
+export const SEAT_LIMIT_MAX = 40
+
+/** The seats that can have a night limit: the execs. Myra writes the brief and passes every ask on; the Checker's reads keep drafts out of Approve all. */
+export function limitable(key: string): boolean {
+  return (EXEC_KEYS as readonly string[]).includes(key) && !RETIRED_SEAT_KEYS.includes(key)
+}
+
+/** A limit outside 1–40, or not a whole number. */
+export class LimitError extends Error {}
+
+/**
+ * The seat's night limit (Slice 5b-4, D54): at most `calls` AI calls a night for its own night
+ * work, or null for none. A founder click, called only from app/api/team/[seat]/route.ts. It
+ * changes no status, starts and stops nothing: the night reads it before each step.
+ */
+export async function setSeatLimit(key: string, calls: number | null): Promise<void> {
+  if (!limitable(key)) throw new LimitError('This team member can’t have a night limit.')
+  if (calls !== null && !(Number.isInteger(calls) && calls >= SEAT_LIMIT_MIN && calls <= SEAT_LIMIT_MAX)) {
+    throw new LimitError(`Choose a whole number from ${SEAT_LIMIT_MIN} to ${SEAT_LIMIT_MAX}, or no limit.`)
+  }
+  const { data, error } = await db().from('seats').update({ night_calls: calls }).eq('key', key).select('key')
+  if (error) throw new Error(`Could not save the limit: ${error.message}`)
+  if (!data?.length) throw new LimitError('There is no such seat.')
 }
 
 /** The words on a seat the seat breaker turned off (Slice 4b-4). */

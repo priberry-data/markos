@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased: Three-screen setup, a limit per team member, and a Monday page
+
+- **Press Cmd+K (Ctrl+K on Windows and Linux) to go anywhere or search your asks, work, decisions, drafts, products and team.** The palette never sends anything to the team.
+- **Setup takes three screens:** test your AI with a real job, say what you’re building, and pick your first goal. You see first results at once, before any AI runs.
+- **Give a team member a nightly limit on AI calls.** Your own asks are never limited.
+- **Every Monday, a page built by MarkOS itself, not an AI:** the week in numbers, your goals, how each team member did, and what customers raised, as counts.
+- **When the week took more than 30 minutes a day, Myra suggests up to three things to cut.** Nothing changes until you click.
+- **Every release runs a 14-day test with no one at the keyboard, on Mac, Windows and Linux.** It checks that nothing is sent without a click.
+
 ## Unreleased: Checked drafts, team members you can steer
 
 - **Every draft is checked by code before you see it.** A placeholder like [Name], anything shaped like a key or password, or an X post over its length limit blocks approval until it’s fixed. Numbers MarkOS can’t find in what the team was given, and links to your own site that don’t answer, are flagged.

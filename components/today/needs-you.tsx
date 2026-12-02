@@ -126,7 +126,7 @@ function Row({ i }: { i: InboxItem }) {
   }
   // Warnings and setup cards: their own verbs, plus Open.
   const verbs = i.kind === 'warning' ? <WarningActions itemKey={i.key} title={i.title} />
-    : i.kind === 'setup' ? <SetupActions itemKey={i.key} title={i.title} />
+    : i.kind === 'setup' && !i.key.startsWith('setup-goal:') ? <SetupActions itemKey={i.key} title={i.title} />
     : null
   if (verbs) {
     return (

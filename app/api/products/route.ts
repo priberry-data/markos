@@ -41,9 +41,13 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'url is required' }, { status: 400 })
   }
 
+  // Onboarding's screen 2 (Slice 5b-3) saves with `launch: false`: no launch, and nights off until
+  // Work while I sleep. Only the boolean false does this; anything else keeps today's behaviour.
+  const quiet = body.launch === false
+
   const { data: product, error } = await supabase
     .from('products')
-    .insert({ ...payload, status: 'active' })
+    .insert({ ...payload, status: 'active', ...(quiet ? { night_enabled: false } : {}) })
     .select()
     .single()
 
@@ -58,7 +62,7 @@ export async function POST(req: Request) {
   // Start the launch straight away: research → strategy → your approval.
   // With Marketing off (5a-5) no launch starts, and the answer says why in one line.
   let launch: string | null = null
-  try {
+  if (!quiet) try {
     await startLaunch(product.id)
   } catch (err) {
     if (err instanceof MarketingOff) launch = err.message

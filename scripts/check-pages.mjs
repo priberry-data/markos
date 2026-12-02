@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // CI: a fresh install renders on Windows, Linux and Mac, with no browser.
-//   1. On a fresh install, / answers 307 to /onboarding.
+//   1. On a fresh install, / answers 307 to /onboarding, and /onboarding renders its first screen.
 //   2. With one product (inserted through the database's REST API with the keys the install
 //      wrote to .env.local), / shows only week-one regions (data-surface, lib/ui/surfaces.ts).
 //   3. Every old page redirects as lib/ui/route-map.json says.
@@ -83,6 +83,14 @@ async function main() {
   const loc = first.headers.get('location') || ''
   if (first.status === 307 && new URL(loc, BASE).pathname === '/onboarding') ok('/ on a fresh install goes to /onboarding')
   else fail(`/ on a fresh install answered ${first.status} ${loc}`)
+  // Onboarding's first screen (Slice 5b-3) renders on a fresh install. A read only: no clicks.
+  {
+    const r = await page('/onboarding')
+    const h = await r.text()
+    if (r.status !== 200) fail(`/onboarding answered ${r.status}`)
+    else if (!h.includes('Your AI') || !h.includes('What are you building?')) fail('/onboarding is missing its first screen')
+    else ok('/onboarding shows its first screen')
+  }
 
   // 2. One product.
   const made = await rest('/products', { method: 'POST', body: JSON.stringify({ name: 'CI check product', url: 'https://example.com', intake_status: 'confirmed', night_enabled: false }) })
@@ -100,7 +108,7 @@ async function main() {
     }
     if (!extra.length) ok(`/ shows week-one regions only: ${got.join(', ')}`)
 
-    for (const p of ['/team', '/team/more', '/team/cmo', '/what-happened', '/asks', '/review', '/settings', '/settings/product', '/settings/goals']) {
+    for (const p of ['/team', '/team/more', '/team/cmo', '/what-happened', '/what-happened/week', '/asks', '/review', '/settings', '/settings/product', '/settings/goals']) {
       const r = await page(p)
       const h = await r.text()
       if (r.status !== 200) { fail(`${p} answered ${r.status}`); continue }

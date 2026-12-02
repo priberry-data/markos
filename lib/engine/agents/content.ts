@@ -1,4 +1,5 @@
 import { generateObject, type CallContext } from '@/lib/company/llm'
+import { CapReached } from '@/lib/company/call'
 import { CHARTER } from '../charter'
 import { skillsPrompt } from '../execs/skills'
 import { renderBrief, type Brain } from '../brain'
@@ -68,6 +69,11 @@ Write the next 30 days of ${platform} content for ${brain.product.name}.
     if (r.status === 'fulfilled') calendars.push({ ...r.value, platform: platforms[i] })
     else failures.push(`${platforms[i]}: ${(r.reason as Error)?.message ?? r.reason}`)
   })
+  // Every platform refused by Marketing's nightly limit (5b review): the run stops as that limit,
+  // so the night's step reads skipped with its line and the product keeps its place. When some
+  // platforms were written, they are kept and the others are named in the run's notes.
+  const limit = results.find((r): r is PromiseRejectedResult => r.status === 'rejected' && r.reason instanceof CapReached && r.reason.scope === 'seat')
+  if (calendars.length === 0 && limit) throw limit.reason
   if (calendars.length === 0) throw new Error(`NOVA could not write any content. ${failures.join('; ')}`)
 
   const persisted = await persistContent(brain, { calendars, failed_platforms: failures }, opts.runId, opts.startDate)

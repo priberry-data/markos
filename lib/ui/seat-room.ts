@@ -105,3 +105,17 @@ export function switchFor(seat: string, row: { status: string; tripped_at?: stri
   if (row.status === 'off') return { line: 'Off: it makes no AI calls, and its work goes to Myra as a draft card, until you turn it back on.', button: 'on' }
   return { line: 'Turn off stops what it is doing now and cancels its open work. It makes no AI calls until you turn it back on.', button: 'off' }
 }
+
+/** Under the night limit (5b-4): what it counts, and what it never touches. */
+export const LIMIT_HELP = 'It counts this team member’s own night work. Your asks to it always run and don’t count. Most jobs take about 3 AI calls, so a low limit can stop one before it finishes; it then runs again the next night.'
+
+/**
+ * The night limit's place in the seat room (5b-4, D54), or null for a seat that can't have one
+ * (Myra, the Checker, a retired seat). `calls`: the limit now, null for none. Pure.
+ */
+export function limitFor(seat: string, row: { status: string; night_calls?: number | null } | null | undefined): { calls: number | null; line: string } | null {
+  if (!row || row.status === 'retired' || seat === 'chief_of_staff' || seat === 'gate') return null
+  const calls = row.night_calls ?? null
+  return { calls, line: calls ? `At most ${calls} AI call${calls === 1 ? '' : 's'} a night` : 'No nightly limit of its own: the night’s caps still hold' }
+}
+

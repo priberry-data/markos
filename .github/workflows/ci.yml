@@ -17,7 +17,8 @@ jobs:
         # run weekly in mac-arm.yml, where a long queue can't turn every push red.
         os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    # The install (up to 15) and the tests (up to 30) alone can pass 40 minutes on a slow runner.
+    timeout-minutes: 60
     env:
       MARKOS_HOME: ${{ github.workspace }}/../markos-home
       MARKOS_SHORTCUT_DIR: ${{ github.workspace }}/../desktop
@@ -66,7 +67,8 @@ jobs:
       - name: stop
         run: node scripts/markos.mjs stop
       - name: tests
-        timeout-minutes: 15
+        # About 12 minutes on an 8 GB Mac; Windows runners are slower, so twice that is allowed.
+        timeout-minutes: 30
         run: npm test
       - name: uninstall removes the app and the shortcut, keeps the data; a second run finds nothing
         # Last, because the tests use the database programs it removes. The test database runs on

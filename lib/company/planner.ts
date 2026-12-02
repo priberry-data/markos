@@ -19,6 +19,11 @@
 // refused before it starts and logged as skipped, so it takes no room. Your own asks then wait in
 // the queue; other work is skipped (planned again the next night) or, if already queued, cancelled
 // (rounds 3 and 4 of review 4a). A marketing pass skipped at $0 moves back in the order.
+//
+// A seat's night limit (Slice 5b-4, D54): each step of a seat with a limit is counted against it,
+// in the night's order. A step that would start with the seat already at its limit is moved to
+// tomorrow night with why; a step that starts with room left is planned at the calls left (the
+// night stops it there). Your own asks are never limited and use none of a seat's room.
 
 export type Payer = 'local' | 'network' | 'plan' | 'billed' | 'other'
 export type StepKind = 'ask' | 'repeat' | 'marketing' | 'data' | 'intake' | 'report' | 'outreach' | 'brief'
@@ -34,6 +39,19 @@ export const STALE_NIGHTS = 3
 export const MOVED = 'Moved to tomorrow night'
 /** A held-back repeat whose next night is a new period (a daily one, a weekly one on its week's last night): this run is skipped (D5). */
 export const REPEAT_SKIPPED = 'No room tonight, so this run is skipped; it repeats as usual'
+/** Moved because its seat is at its night limit (5b-4). */
+export function atLimitText(name: string, calls: number): string {
+  return `${MOVED}: ${name} is at its limit of ${calls} AI call${calls === 1 ? '' : 's'} a night`
+}
+/** A step stopped in the middle by its seat's night limit (5b-4). The night and the task say this. */
+export function limitCutText(name: string, calls: number): string {
+  return `${name} reached its limit of ${calls} AI call${calls === 1 ? '' : 's'} tonight, so this stopped before it finished. It runs again tomorrow night.`
+}
+/** True for either line above's message, as a marketing run's error carries it back. */
+export function isLimitText(message: string | null | undefined): boolean {
+  return !!message && / (?:is at|reached) its limit of \d+ AI calls? (?:a night|tonight)/.test(message)
+}
+
 /** The kinds the night can hold back by name (lib/engine/execs/night.ts). */
 export const HELD: readonly StepKind[] = ['repeat', 'marketing', 'data', 'intake', 'outreach']
 
@@ -50,6 +68,8 @@ export interface PlanProduct {
   lastSkipped?: string | null
   /** Its reports tonight (each 1 call at most; 0 when nothing is new). */
   reports: number
+  /** Each report's seat, in order (5b-4: a seat's limit counts its reports). */
+  reportSeats?: string[]
   /** Each report's seat's cost, in order (round 3); missing ones use `costs.report`. */
   reportCosts?: StepCost[]
   customers: boolean
@@ -60,13 +80,17 @@ export interface PlanProduct {
 export interface StepCost { payer: Payer; usdPerCall: number; priceUnknown?: boolean; minutesPerCall?: number }
 
 /** A repeat due tonight. keeps: if held back, tomorrow night is still in its period (D5). cost: its seat's. */
-export interface PlanRepeat { id: string; name: string; keeps: boolean; cost?: StepCost }
+export interface PlanRepeat { id: string; name: string; keeps: boolean; cost?: StepCost; seat?: string | null }
 
 export interface PlanInput {
   /** Queued work tonight will run (at most 20, as the night runs it). */
   asks: number
   /** Each queued ask's seat's cost, in order; missing ones use `costs.ask`, then the team's. */
   askCosts?: StepCost[]
+  /** Each queued task's seat, in order, and whether it is your own work (never limited, 5b-4). */
+  askSeats?: Array<{ seat: string | null; mine: boolean }>
+  /** The seats with a night limit (5b-4): at most `calls` AI calls a night; `name` for the line. */
+  seatLimits?: Record<string, { calls: number; name: string }>
   /** Each kind's seat's cost; a kind not listed uses the team's (payer, usdPerCall, priceUnknown). */
   costs?: Partial<Record<StepKind, StepCost>>
   repeats: PlanRepeat[]
@@ -77,6 +101,8 @@ export interface PlanInput {
   portfolioReports: number
   /** Each portfolio report's seat's cost, in order. */
   portfolioReportCosts?: StepCost[]
+  /** Each portfolio report's seat, in order (5b-4). */
+  portfolioReportSeats?: string[]
   topProductId: string | null
   payer: Payer
   /** The night's AI calls (NIGHT_ATTEMPTS); one is kept for the brief. */
@@ -101,6 +127,10 @@ export interface PlanStep {
   name: string; kind: StepKind; key: string; productId?: string; keeps?: boolean
   /** Who pays for it; refused: on a paid key at $0 billed, so it makes no call tonight. */
   payer?: Payer; priceUnknown?: boolean; refused?: boolean
+  /** Whose step it is (5b-4); mine: your own queued work, never limited. */
+  seat?: string; mine?: boolean
+  /** Why it was moved, when it wasn't for room (5b-4: its seat's limit). */
+  why?: string
   est: { calls: number; minutes: number; usd: number }
 }
 
@@ -161,7 +191,7 @@ export function planTonight(input: PlanInput): NightPlan {
   room = Math.max(1, room)
 
   const raw = new Map<PlanStep, number>()
-  const step = (kind: StepKind, name: string, key: string, productId?: string, keeps?: boolean, cost?: StepCost): PlanStep => {
+  const step = (kind: StepKind, name: string, key: string, productId?: string, keeps?: boolean, cost?: StepCost, seat?: string | null, mine?: boolean): PlanStep => {
     const c = cost ?? input.costs?.[kind] ?? team
     const refused = c.payer === 'billed' && billedOff
     const calls = refused ? 0 : CALLS[kind]
@@ -169,6 +199,7 @@ export function planTonight(input: PlanInput): NightPlan {
     const s: PlanStep = {
       name, kind, key, ...(productId ? { productId } : {}), ...(keeps !== undefined ? { keeps } : {}),
       payer: c.payer, ...(c.payer === 'billed' && c.priceUnknown ? { priceUnknown: true } : {}), ...(refused ? { refused: true } : {}),
+      ...(seat ? { seat } : {}), ...(mine ? { mine: true } : {}),
       est: { calls, minutes: timedPayer(c.payer) ? calls * (c.minutesPerCall && c.minutesPerCall > 0 ? c.minutesPerCall : minutesPerCall) : 0, usd: Math.round(usdRaw * 100) / 100 },
     }
     raw.set(s, usdRaw)
@@ -184,14 +215,16 @@ export function planTonight(input: PlanInput): NightPlan {
 
   // Everything tonight could do, in the order the night runs it.
   const inOrder: PlanStep[] = [
-    ...input.products.filter(p => p.data).map(p => step('data', `Data · ${p.name}`, `data:${p.id}`, p.id)),
+    ...input.products.filter(p => p.data).map(p => step('data', `Data · ${p.name}`, `data:${p.id}`, p.id, undefined, undefined, 'data')),
+    // Intake has no seat here (5b review): its agent is no seat's, so no seat's limit moves it.
     ...input.products.filter(p => p.intake).map(p => step('intake', `Intake · ${p.name}`, `intake:${p.id}`, p.id)),
-    ...Array.from({ length: input.asks }, (_, i) => step('ask', `Queued ask ${i + 1}`, `ask:${i + 1}`, undefined, undefined, input.askCosts?.[i])),
-    ...input.repeats.map(r => step('repeat', `Repeat · ${r.name}`, `repeat:${r.id}`, undefined, r.keeps, r.cost)),
-    ...[...first, ...later].map(p => step('marketing', `Marketing · ${p.name}`, `marketing:${p.id}`, p.id)),
-    ...input.products.filter(p => p.customers).map(p => step('outreach', `Customer outreach · ${p.name}`, `outreach:${p.id}`, p.id)),
-    ...input.products.flatMap(p => Array.from({ length: p.reports }, (_, i) => step('report', `Report ${i + 1} · ${p.name}`, `report:${p.id}:${i + 1}`, p.id, undefined, p.reportCosts?.[i]))),
-    ...Array.from({ length: input.portfolioReports }, (_, i) => step('report', `Report ${i + 1} · portfolio`, `report:portfolio:${i + 1}`, undefined, undefined, input.portfolioReportCosts?.[i])),
+    // A queued task whose seat isn't known counts as yours: it is never moved for a limit.
+    ...Array.from({ length: input.asks }, (_, i) => step('ask', `Queued ask ${i + 1}`, `ask:${i + 1}`, undefined, undefined, input.askCosts?.[i], input.askSeats?.[i]?.seat, input.askSeats?.[i]?.mine ?? true)),
+    ...input.repeats.map(r => step('repeat', `Repeat · ${r.name}`, `repeat:${r.id}`, undefined, r.keeps, r.cost, r.seat)),
+    ...[...first, ...later].map(p => step('marketing', `Marketing · ${p.name}`, `marketing:${p.id}`, p.id, undefined, undefined, 'cmo')),
+    ...input.products.filter(p => p.customers).map(p => step('outreach', `Customer outreach · ${p.name}`, `outreach:${p.id}`, p.id, undefined, undefined, 'cx')),
+    ...input.products.flatMap(p => Array.from({ length: p.reports }, (_, i) => step('report', `Report ${i + 1} · ${p.name}`, `report:${p.id}:${i + 1}`, p.id, undefined, p.reportCosts?.[i], p.reportSeats?.[i]))),
+    ...Array.from({ length: input.portfolioReports }, (_, i) => step('report', `Report ${i + 1} · portfolio`, `report:portfolio:${i + 1}`, undefined, undefined, input.portfolioReportCosts?.[i], input.portfolioReportSeats?.[i])),
   ]
   const brief = step('brief', 'Morning brief', 'brief')
   // Room is given in that order, except that what last night held back goes right after your asks.
@@ -215,7 +248,21 @@ export function planTonight(input: PlanInput): NightPlan {
   let minutes = 0
   let usd = 0
   let marketing = 0
+  /** Each limited seat's planned calls so far (5b-4). */
+  const seatUsed = new Map<string, number>()
   for (const s of wanted) {
+    const limit = s.seat && !s.mine ? input.seatLimits?.[s.seat] : undefined
+    if (limit) {
+      const left = limit.calls - (seatUsed.get(s.seat!) ?? 0)
+      // At its limit before this step starts: moved, with why. Never your own work.
+      if (left <= 0) { overflow.push({ ...s, why: atLimitText(limit.name, limit.calls) }); continue }
+      // Room for part of it: planned at the calls left, since the night stops it there.
+      if (s.est.calls > left) {
+        const k = left / s.est.calls
+        raw.set(s, (raw.get(s) ?? 0) * k)
+        s.est = { calls: left, minutes: s.est.minutes * k, usd: Math.round(s.est.usd * k * 100) / 100 }
+      }
+    }
     const u = raw.get(s) ?? 0
     const fits = calls + s.est.calls <= callBudget
       && (s.est.minutes === 0 || minutes + s.est.minutes <= minuteRoom)
@@ -223,6 +270,7 @@ export function planTonight(input: PlanInput): NightPlan {
       && (s.kind !== 'marketing' || marketing < MARKETING_MAX)
     if (!fits) { (HELD.includes(s.kind) ? overflow : pastRoom).push(s); continue }
     steps.push(s)
+    if (limit) seatUsed.set(s.seat!, (seatUsed.get(s.seat!) ?? 0) + s.est.calls)
     calls += s.est.calls
     minutes += s.est.minutes
     usd += u

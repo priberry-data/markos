@@ -12,6 +12,8 @@ import { lastFinishedNight, nightDetail, runningNight } from './nights'
 import { overnightLines, stepCounts, type NightRow } from './what-happened'
 import { tonightLine, type NightPlan } from '@/lib/company/planner'
 import { minutesToday } from '@/lib/company/attention'
+import { firstResults, type FirstResult } from '@/lib/company/onboarding'
+import type { WeekView } from '@/lib/company/week'
 
 export interface StatusInput {
   /** The shift running now, with the step it's on (already safe to show). */
@@ -127,6 +129,10 @@ export interface TodayView {
   tonight?: TonightView | null
   /** The attention meter (Slice 4b-6): minutes here today, from this computer's minute pings. */
   minutesToday?: number
+  /** Before any night (Slice 5b-3): the code results already in, shown as What happened's first lines. */
+  firstResults?: FirstResult[]
+  /** On Mondays, once the first finished night is 7 days old (Slice 5b-5): the week, by code. */
+  week?: WeekView | null
 }
 
 export function greetingAt(hour: number, name: string | null): string {
@@ -147,6 +153,11 @@ export async function todayView(): Promise<TodayView> {
   const tonight = await readTonight(schedule, Boolean(running))
   // The meter never stops Today from rendering.
   const minutes = await minutesToday().catch(() => 0)
+  // Before the first night, the page checks Work while I sleep ran (no AI call) are the first lines.
+  const first = last ? [] : await firstResults().catch(() => [])
+  // The Monday page inside Overnight (5b-5): only on Mondays once ready; no new region.
+  const { readWeek, weekIsReady } = await import('@/lib/company/week')
+  const week = last && (await weekIsReady().catch(() => ({ today: false }))).today ? await readWeek().catch(() => null) : null
   const runningStep = runDetail ? (runDetail.rows.at(-1)?.step ?? 'starting') : null
   return {
     greeting: greetingAt(now().getHours(), (profile?.name as string | null)?.split(' ')[0] || null),
@@ -164,5 +175,7 @@ export async function todayView(): Promise<TodayView> {
     asks,
     tonight,
     minutesToday: minutes,
+    firstResults: first,
+    week,
   }
 }

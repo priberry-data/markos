@@ -77,12 +77,13 @@ export async function tonightPlan(products: PortfolioProduct[], opts: {
   const nightDate = opts.nightDate ?? nightDateOf(opts.start)
   const ids = products.map(p => p.id)
   const supabase = db()
-  const [{ data: goal }, { data: profile }, { data: recent }] = await Promise.all([
+  const [{ data: goal }, { data: profile }, { data: recent }, seatLimits] = await Promise.all([
     supabase.from('goals').select('product_id').eq('status', 'active').not('product_id', 'is', null).order('created_at').limit(1).maybeSingle(),
     supabase.from('profiles').select('night_billed_usd').eq('id', 1).maybeSingle(),
     // What the last planned night held back goes first tonight (D4).
     // From the last full night's plan: a Run now for some products holds back nothing for the rest.
     supabase.from('nights').select('plan').not('plan', 'is', null).order('started_at', { ascending: false }).limit(10),
+    readSeatLimits(),
   ])
   // One count per product, never a row per customer (D8: the 1,000-row cap).
   const withCustomers = new Set<string>()
@@ -117,12 +118,15 @@ export async function tonightPlan(products: PortfolioProduct[], opts: {
     const data = connected.has(p.id)
     // The seats that report on it tonight, as night.ts picks them; each report priced by its own seat.
     const seats = PRODUCT_REPORTS.filter(k => !(k === 'cto' && !p.repo_paths.length) && !(k === 'cx' && !withCustomers.has(p.id)) && !(k === 'data' && !data))
-    return { id: p.id, name: p.name, intake: p.intake_status === 'none', lastDeepNight: p.last_deep_night, lastSkipped: p.last_marketing_skip ?? null, reports: seats.length, reportCosts: seats.map(k => costOf([k])), customers: withCustomers.has(p.id), data }
+    return { id: p.id, name: p.name, intake: p.intake_status === 'none', lastDeepNight: p.last_deep_night, lastSkipped: p.last_marketing_skip ?? null, reports: seats.length, reportCosts: seats.map(k => costOf([k])), reportSeats: seats, customers: withCustomers.has(p.id), data }
   })
   const test = payer === 'local' || payer === 'network' ? testOf(ref) : null
   const planned = planTonight({
     asks: queued.length,
     askCosts: queued.map(t => seatCost(t.exec)),
+    // Your own work (an ask, a decision's work, and what was handed on from them) is never limited (5b-4).
+    askSeats: queued.map(t => ({ seat: t.exec, mine: yoursQueued(t) })),
+    seatLimits,
     costs: {
       data: costOf(['data']), intake: costOf(['intake']), marketing: costOf(MARKETING_SEATS),
       outreach: costOf(['cx']), brief: costOf(['chief_of_staff']),
@@ -132,6 +136,7 @@ export async function tonightPlan(products: PortfolioProduct[], opts: {
     products: plan,
     portfolioReports: opts.portfolioReports,
     portfolioReportCosts: PORTFOLIO_REPORT_SEATS.slice(0, opts.portfolioReports).map(k => costOf([k])),
+    portfolioReportSeats: PORTFOLIO_REPORT_SEATS.slice(0, opts.portfolioReports),
     topProductId: (goal?.product_id as string | null) ?? null,
     payer,
     attemptCap: opts.attemptCap,
@@ -147,6 +152,28 @@ export async function tonightPlan(products: PortfolioProduct[], opts: {
 }
 
 const AGENT_SET: ReadonlySet<string> = new Set(AGENT_KEYS)
+
+/**
+ * Queued work that is yours (5b-4): its root began with your ask or your answer to a decision, or
+ * its root couldn't be read. Never limited by a seat's night limit, and it uses none of its room.
+ */
+export function yoursQueued(t: { origin: string | null; root_origin: string | null; root_unread?: boolean }): boolean {
+  if (t.root_unread) return true
+  const o = t.root_origin ?? t.origin
+  return o === 'founder' || o === 'decision'
+}
+
+/** The seats with a night limit, read now (5b-4). A read that fails plans with no limits; the night still enforces them. */
+export async function readSeatLimits(): Promise<Record<string, { calls: number; name: string }>> {
+  const [{ limitable }, { seatName }] = await Promise.all([import('@/lib/company/seats'), import('@/lib/ui/seats')])
+  const { data, error } = await db().from('seats').select('key, night_calls').not('night_calls', 'is', null)
+  if (error) return {}
+  const out: Record<string, { calls: number; name: string }> = {}
+  for (const r of (data ?? []) as Array<{ key: string; night_calls: number | null }>) {
+    if (r.night_calls && limitable(r.key)) out[r.key] = { calls: r.night_calls, name: seatName(r.key) ?? r.key }
+  }
+  return out
+}
 
 /**
  * The keys last night held back, from the newest saved plan of a full night (newest first): a Run

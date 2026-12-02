@@ -63,6 +63,8 @@ describe('the night and a task that didn\'t run', () => {
 
   it('the step logs it as skipped with no fault (a source check)', async () => {
     const src = readSource('lib/engine/execs/night.ts')
-    expect(src).toMatch(/if \(err instanceof TaskNotRun\) \{ log\.push\(entry\('skipped', NOT_RUN\)\)/)
+    // Its message is NOT_RUN, or STILL_OPEN for an earlier night's task still open (5b review).
+    expect(src).toMatch(/if \(err instanceof TaskNotRun\) \{ log\.push\(entry\('skipped', err\.message\)\)/)
+    expect(src).toMatch(/class TaskNotRun extends Error \{ constructor\(message = NOT_RUN\)/)
   })
 })

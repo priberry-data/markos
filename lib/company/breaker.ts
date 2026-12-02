@@ -49,7 +49,7 @@ export function fullNight(log: LogEntry[]): boolean {
 }
 
 /** The 07:00 a night belongs to, as a key: a night run twice by hand, or picked up, counts once. */
-function nightKey(startedAt: string, stopHour = 7): string {
+export function nightKey(startedAt: string, stopHour = 7): string {
   const at = new Date(startedAt)
   const end = new Date(at)
   end.setHours(stopHour, 0, 0, 0)

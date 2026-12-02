@@ -47,6 +47,12 @@ describe('week one', () => {
     expect(got).not.toContain('review-row')
   })
 
+  it('a fresh install shows no Monday page (5b-5), and the palette offers no This week', () => {
+    expect(render(fresh)).not.toContain('data-week-summary')
+    expect(render({ ...fresh, week: null })).not.toContain('data-week-summary')
+    expect(readSource(join(process.cwd(), 'lib/ui/palette.ts'))).toMatch(/if \(state\.week\) out\.push/)
+  })
+
   it('no goals strip, scoreboard, meetings tiles or team grid', () => {
     const html = render(fresh)
     for (const gone of [/Scoreboard/i, /goals/i, /meeting/i, /Your team/i, /notification/i]) expect(html).not.toMatch(gone)

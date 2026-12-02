@@ -39,6 +39,18 @@ describe('who writes the seats table', () => {
     expect(clear).toEqual(['app/api/settings/ai/route.ts'])
   })
 
+  it('the night limit (5b-4): setSeatLimit is called only from the seat room\'s route, and writes night_calls only', () => {
+    const callers = files.filter(f => f.path !== 'lib/company/seats.ts' && f.src.includes('setSeatLimit(')).map(f => f.path)
+    expect(callers).toEqual(['app/api/team/[seat]/route.ts'])
+    const seats = files.find(f => f.path === 'lib/company/seats.ts')!.src
+    const i = seats.indexOf('export async function setSeatLimit(')
+    const body = seats.slice(i, seats.indexOf('\n}\n', i))
+    expect(body).toMatch(/from\('seats'\)\.update\(\{ night_calls: calls \}\)/)
+    expect(body).not.toMatch(/\bstatus\b\s*:/)
+    // No other app code writes night_calls.
+    expect(files.filter(f => /\.(update|upsert|insert)\(\{[^}]*night_calls/.test(f.src) && f.path !== 'lib/company/seats.ts').map(f => f.path)).toEqual([])
+  })
+
   it('the seat breaker (4b-4): tripSeat only from lib/company/breaker.ts, clearTrip only from the settings route, and tripSeat never writes status', () => {
     const callers = (fn: string) => files.filter(f => f.path !== 'lib/company/seats.ts' && f.src.includes(fn)).map(f => f.path)
     expect(callers('tripSeat(')).toEqual(['lib/company/breaker.ts'])

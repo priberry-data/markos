@@ -4,12 +4,13 @@
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
+import { turnOffConfirm } from '@/lib/ui/seats'
 
 export function SeatSwitch({ seat, name, on }: { seat: string; name: string; on: boolean }) {
   const router = useRouter()
   const [busy, setBusy] = useState(false)
   async function flip() {
-    if (on && !confirm(`Turn ${name} off? Its open work is cancelled now, a call already under way stops within seconds, and it starts no new AI calls until you turn it back on.`)) return
+    if (on && !confirm(turnOffConfirm(name))) return
     setBusy(true)
     try {
       const res = await fetch(`/api/team/${seat}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: on ? 'off' : 'on' }) })
