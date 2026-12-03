@@ -1,0 +1,113 @@
+import { execFile } from 'node:child_process'
+import fs from 'node:fs'
+import path from 'node:path'
+import { engineerRoot } from './paths'
+
+// Slice 7a-2 (D91): the one way MarkOS runs git for the Engineer. Every call gets an empty global
+// config, no system config, no prompts, LFS smudging off, an empty hooks folder and fsmonitor off,
+// and a fresh environment: nothing from the server's own GIT_* (or anything else) leaks in.
+
+export interface GitOptions {
+  /** The copy's git directory and work tree, passed as --git-dir and --work-tree on every call. */
+  gitDir?: string
+  workTree?: string
+  /** Where to run when there is no work tree (the founder's repo for a read, or the root for a clone). */
+  cwd?: string
+  /** A private index (snapshots use one, so the copy's own index isn't touched). */
+  indexFile?: string
+  input?: string
+  /** Extra variables, never GIT_* except the index above. */
+  timeoutMs?: number
+  root?: string
+}
+
+export interface GitResult { stdout: string; stderr: string }
+
+/** The empty config file and empty hooks folder every call points at, made (and emptied) here. */
+export function gitShields(root: string = engineerRoot()): { config: string; hooks: string; home: string } {
+  const base = path.join(/*turbopackIgnore: true*/ root, 'shield')
+  const config = path.join(/*turbopackIgnore: true*/ base, 'empty-gitconfig')
+  const hooks = path.join(/*turbopackIgnore: true*/ base, 'empty-hooks')
+  const home = path.join(/*turbopackIgnore: true*/ base, 'home')
+  fs.mkdirSync(hooks, { recursive: true })
+  fs.mkdirSync(home, { recursive: true })
+  if (!fs.existsSync(config) || fs.statSync(config).size > 0) fs.writeFileSync(config, '')
+  // Anything that appears in the hooks folder is removed before git can run it.
+  for (const f of fs.readdirSync(hooks)) fs.rmSync(path.join(/*turbopackIgnore: true*/ hooks, f), { recursive: true, force: true })
+  return { config, hooks, home }
+}
+
+/** The environment a git call gets: built from nothing, with only what git needs to run. */
+export function gitEnv(shields: { config: string; home: string }, indexFile?: string, from: Record<string, string | undefined> = process.env): NodeJS.ProcessEnv {
+  const env: Record<string, string | undefined> = {
+    PATH: from.PATH ?? from.Path ?? '',
+    HOME: shields.home,
+    LANG: 'C',
+    LC_ALL: 'C',
+    GIT_CONFIG_GLOBAL: shields.config,
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_TERMINAL_PROMPT: '0',
+    GIT_LFS_SKIP_SMUDGE: '1',
+    GIT_OPTIONAL_LOCKS: '0',
+  }
+  // Windows needs these to start a process at all.
+  for (const k of ['SystemRoot', 'SYSTEMROOT', 'ComSpec', 'windir', 'TEMP', 'TMP', 'TMPDIR']) if (from[k]) env[k] = from[k]
+  if (indexFile) env.GIT_INDEX_FILE = indexFile
+  return env as unknown as NodeJS.ProcessEnv
+}
+
+/** The fixed options in front of every command: hooks off, fsmonitor off, no pager, no ext diff. */
+export function gitPrefix(shields: { hooks: string }, o: Pick<GitOptions, 'gitDir' | 'workTree'> = {}): string[] {
+  const out = ['-c', `core.hooksPath=${shields.hooks}`, '-c', 'core.fsmonitor=false', '-c', 'core.symlinks=false', '-c', 'protocol.ext.allow=never', '-c', 'core.quotePath=false', '--no-pager']
+  if (o.gitDir) out.push(`--git-dir=${o.gitDir}`)
+  if (o.workTree) out.push(`--work-tree=${o.workTree}`)
+  return out
+}
+
+export class GitError extends Error {
+  constructor(message: string, readonly stderr: string, readonly code: number | string | null) { super(message) }
+}
+
+/**
+ * git's absolute path, from PATH's absolute folders only, never one of `exclude` (the folder git
+ * would run in: the copy, or your repo). On Windows a bare `git` is looked up in the current folder
+ * first, so a git.exe planted in a copy would run (round 1 of the 7a review); an absolute path never is.
+ */
+export function gitBinary(exclude: string[] = [], env: Record<string, string | undefined> = process.env, platform: string = process.platform): string {
+  const p = platform === 'win32' ? path.win32 : path.posix
+  const fold = (s: string) => { const r = p.resolve(s).replace(/[\\/]+$/, ''); return platform === 'win32' ? r.toLowerCase() : r }
+  const skip = new Set(exclude.filter(Boolean).map(fold))
+  const name = platform === 'win32' ? 'git.exe' : 'git'
+  for (const dir of (env.PATH ?? env.Path ?? '').split(platform === 'win32' ? ';' : ':')) {
+    if (!dir || !p.isAbsolute(dir) || skip.has(fold(dir))) continue
+    const file = p.join(dir, name)
+    try { if (fs.statSync(file).isFile()) return file } catch { /* next */ }
+  }
+  throw new GitError('git is not installed on this computer (or not on PATH).', '', 'ENOENT')
+}
+
+/** Runs one git command for the Engineer. */
+export function git(args: string[], o: GitOptions = {}): Promise<GitResult> {
+  const shields = gitShields(o.root)
+  const argv = [...gitPrefix(shields, o), ...args]
+  const cwd = o.cwd ?? o.workTree ?? shields.home
+  let bin: string
+  try { bin = gitBinary([cwd, o.workTree ?? '', o.cwd ?? '']) } catch (err) { return Promise.reject(err) }
+  return new Promise((resolve, reject) => {
+    const child = execFile(bin, argv, {
+      cwd,
+      env: gitEnv(shields, o.indexFile),
+      encoding: 'utf8',
+      maxBuffer: 256 * 1024 * 1024,
+      timeout: o.timeoutMs ?? 120_000,
+      windowsHide: true,
+    }, (err, stdout, stderr) => {
+      if (err) {
+        const e = err as NodeJS.ErrnoException & { code?: number | string }
+        reject(new GitError(`git ${args[0]} failed: ${String(stderr).trim().split('\n').slice(-3).join(' ') || e.message}`, String(stderr), e.code ?? null))
+      } else resolve({ stdout: String(stdout), stderr: String(stderr) })
+    })
+    if (o.input !== undefined) child.stdin?.end(o.input)
+    else child.stdin?.end()
+  })
+}

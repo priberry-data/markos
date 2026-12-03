@@ -74,6 +74,16 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         timeout-minutes: 5
         run: sudo apt-get install -y zsh
+      - name: bubblewrap, for the Engineer's sandbox tests (7a-2)
+        # tests/engineer/sandbox.test.ts runs the real sandbox on both Ubuntu jobs. Ubuntu 24.04 can
+        # restrict unprivileged user namespaces through AppArmor; if bwrap can't start, this runner
+        # (only) gets the sysctl, and the second bwrap line proves it starts (A52, departures-7a).
+        if: startsWith(matrix.os, 'ubuntu')
+        timeout-minutes: 5
+        run: |
+          sudo apt-get install -y bubblewrap
+          bwrap --ro-bind / / --unshare-all true || sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          bwrap --ro-bind / / --unshare-all true
       - name: tests
         # About 12 minutes on an 8 GB Mac; Windows runners are slower, so twice that is allowed.
         timeout-minutes: 30

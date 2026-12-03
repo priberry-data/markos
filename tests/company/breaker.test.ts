@@ -288,7 +288,7 @@ describe('the seat breaker on real nights', () => {
     expect(fullNight([{ at: 'x', step: 'Paused', status: 'done' }])).toBe(false)
     expect(fullNight([{ at: 'x', step: 'Away', status: 'done' }])).toBe(false)
     expect(fullNight([{ at: 'x', step: 'Late start', status: 'done' }])).toBe(false)
-    expect(fullNight([{ at: 'x', step: 'QA checks · x', status: 'done' }])).toBe(true)
+    expect(fullNight([{ at: 'x', step: 'Live page checks · x', status: 'done' }])).toBe(true)
   })
 })
 

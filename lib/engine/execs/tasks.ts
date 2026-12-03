@@ -7,7 +7,8 @@ import { Preempted, wake } from '@/lib/company/wakes'
 import { describeFailure } from '../orchestrator'
 import { findPlaceholder, verifySources } from '../sources'
 import { recordSources } from '../store'
-import { RETIRED_SEAT_KEYS, RETIRED_SEAT_TEXT, TaskResultSchema, TaskResultSmallSchema, type ExecKey, type TeamKey, type TaskResult } from '../schemas'
+import { RETIRED_SEAT_KEYS, RETIRED_SEAT_TEXT, TaskResultSchema, TaskResultSmallSchema, isHireKey, type ExecKey, type HandoffKey, type TeamKey, type TaskResult } from '../schemas'
+import { templateFor } from '@/lib/company/templates'
 import { SIMPLE_ANSWERS, answersSimply, fromSmallTask, unusableTask } from '@/lib/company/ai-test'
 import { applyModelSettings, publicContext, workContext } from './context'
 import { execFacts } from './exec-facts'
@@ -137,6 +138,18 @@ export function originOf(r: { origin?: string; directiveId?: string | null }): s
 /** A hand-off that wasn't passed on, and why (R7): written to the parent's outcome. */
 export interface RefusedHandoff { to: string; task: string; reason: string }
 
+/**
+ * A hand-off to a seat with no row on the team (7a-1, D87): dropped by code, with this reason. The
+ * AI Engineer's hand-off is dropped the same way in 7a (it becomes a card in 7b, never a task).
+ * Code's words, not the model's, and never counted toward a hire: refused notes are 'refused'
+ * events, which nothing that proposes a role reads.
+ */
+export const NOT_ON_TEAM = 'not on the team'
+/** The name a hand-off target goes by in code's lines. */
+export function handoffName(to: string): string {
+  return EXECS[to as ExecKey]?.title ?? templateFor(to)?.name ?? to
+}
+
 /** The task a hand-off comes from: its marks travel with the work. */
 export interface HandoffParent { id: string; root_id?: string | null; tainted?: boolean | null; taint_kind?: TaintKind | null; web?: boolean | null; notes?: boolean }
 
@@ -147,7 +160,8 @@ export interface HandoffParent { id: string; root_id?: string | null; tainted?: 
  * and every child carries its parent's marks (tainted, taint_kind, web) as a second layer.
  */
 export async function queueHandoffs(
-  handoffs: Array<{ to: ExecKey; task: string; why: string }>,
+  // A stored action replayed after a crash may still name a retired executive, so the stored type.
+  handoffs: Array<{ to: HandoffKey | ExecKey; task: string; why: string }>,
   from: { from: TeamKey; productId: string | null; nightId: string | null; parent?: HandoffParent | null; keyBase?: string; marked?: TaintKind | null },
 ): Promise<{ ids: string[]; refused: RefusedHandoff[] }> {
   if (handoffs.length === 0) return { ids: [], refused: [] }
@@ -167,11 +181,16 @@ export async function queueHandoffs(
   const tripped = new Set(seatsNow.filter(s => s.tripped_at).map(s => s.key))
   // Turned off by you (5a-5): no new work either.
   const off = new Set(seatsNow.filter(s => !s.tripped_at && !isWorking(s)).map(s => s.key))
-  const fresh: typeof handoffs = []
+  const fresh: Array<{ to: TeamKey; task: string; why: string }> = []
   for (const h of handoffs) {
     if (h.to === from.from) continue
-    // A retired seat (Myra's calendar seat, 3b-4) takes no new work.
+    // A retired seat (Myra's calendar seat, 3b-4; Quality checks and Platform, 7a-1) takes no new work.
     if (RETIRED_SEAT_KEYS.includes(h.to)) { refused.push({ to: h.to, task: h.task, reason: 'that seat was retired' }); continue }
+    // Code, not the model, decides (7a-1, D87): the AI Engineer takes no hand-off in 7a, and a role
+    // you haven't added (no row, or a retired one) isn't on the team, so the work isn't passed on.
+    if (h.to === 'ai_engineer' || (isHireKey(h.to) && !seatsNow.some(s => s.key === h.to && s.status !== 'retired'))) {
+      refused.push({ to: h.to, task: h.task, reason: NOT_ON_TEAM }); continue
+    }
     // A seat the seat breaker turned off (4b-4) takes no new work until you turn it back on.
     if (tripped.has(h.to)) { refused.push({ to: h.to, task: h.task, reason: 'that seat is off after 3 failed nights' }); continue }
     if (off.has(h.to)) { refused.push({ to: h.to, task: h.task, reason: 'that seat is off' }); continue }
@@ -181,7 +200,7 @@ export async function queueHandoffs(
     if (n >= WIP_LIMIT) { refused.push({ to: h.to, task: h.task, reason: `at the limit of ${WIP_LIMIT}` }); continue }
     if (fresh.length >= 3) { refused.push({ to: h.to, task: h.task, reason: 'only 3 per task' }); continue }
     load.set(h.to, n + 1)
-    fresh.push(h)
+    fresh.push({ ...h, to: h.to })
   }
   const aligned = await createTasksAligned(fresh.map((h, i) => ({
     exec: h.to, productId: from.productId, task: h.task, why: h.why, origin: from.from, nightId: from.nightId,
@@ -211,7 +230,9 @@ async function noteRefused(refused: RefusedHandoff[], from: { from: TeamKey; nig
 /** The refused hand-offs in plain words, for the parent's outcome. */
 export function refusedText(refused: RefusedHandoff[]): string | null {
   if (!refused.length) return null
-  return `Not passed on: ${refused.map(r => `“${r.task}” to ${EXECS[r.to as ExecKey]?.title ?? r.to} (${r.reason})`).join('; ')}`
+  return `Not passed on: ${refused.map(r => r.reason === NOT_ON_TEAM
+    ? `“${r.task}” (${r.to === 'ai_engineer' ? 'the AI Engineer' : handoffName(r.to)} isn’t on the team, so this wasn’t passed on)`
+    : `“${r.task}” to ${handoffName(r.to)} (${r.reason})`).join('; ')}`
 }
 
 /**

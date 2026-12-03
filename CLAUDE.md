@@ -12,12 +12,21 @@ See README.md for what it does and how it runs.
   `user_id` back.
 - **All AI calls go through `lib/llm`** (`generateText`, `generateObject`,
   `researchThenShape`). They carry the run's AbortSignal, budget and accounting. Never
-  call a provider SDK directly and never `JSON.parse` model text.
+  call a provider SDK directly and never `JSON.parse` model text. **One exception:** the AI
+  Engineer's runner (`lib/engineer/runner.ts`) starts Claude Code itself, because it needs
+  file-editing tools `lib/llm` never gives. It is the only code outside `lib/llm` that starts
+  an AI process. It records its own `llm_calls` and `run_events`, and obeys Pause, Turn off,
+  the seat's limit and the night's caps (a source test pins that nothing else spawns `claude`).
 - **Claude Code is the default provider** (`lib/llm/providers/claude-code.ts`). It runs
   `claude -p` in safe mode, in its own working folder, with only the tools a call needs
-  (web for research, read-only file tools for `readPaths`). It never gets write or
-  shell tools. `ANTHROPIC_API_KEY` is stripped from its environment, because otherwise
-  it bills the API instead of the plan.
+  (web for research, read-only file tools for `readPaths`). Calls through `lib/llm` never get
+  write or shell tools. The AI Engineer's runner is the one place Claude Code gets file-editing
+  tools: Read, Glob, Grep, Edit and Write, never a shell, the web or MCP, and only inside
+  MarkOS's own copy of the one repo the founder ticked. MarkOS's code runs installs and tests in
+  an OS sandbox: installs from the committed lockfile with scripts off (network on), then tests
+  with networking switched off. The GitHub token is held by code, never by the agent,
+  and every push is the founder's click. `ANTHROPIC_API_KEY` is stripped from both, because
+  otherwise it bills the API instead of the plan.
 - **Execs state facts from code, not memory.** Facts come from `lib/engine/execs/facts.ts`
   (git, the database). Reports and tasks are sanitised after the model replies: no
   number without a basis, no citation that isn't a retrieved page or a readable file, no

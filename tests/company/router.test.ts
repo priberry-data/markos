@@ -223,7 +223,7 @@ describe('code decides after the model', () => {
   })
 
   it('an ask from a routine makes routine tasks, which count against the limit', async () => {
-    route = routed([part('qa', { task: 'TEST: router weekly check' })])
+    route = routed([part('cpo', { task: 'TEST: router weekly check' })])
     const id = await ask('TEST: router weekly check', { origin: 'routine' })
     const tasks = await tasksOf(id)
     expect(tasks).toHaveLength(1)
@@ -234,9 +234,9 @@ describe('code decides after the model', () => {
     // task by hand, so `before` never already counts it.
     await db().from('tasks').update({ status: 'cancelled' }).eq('id', tasks[0].id)
     // Held open (as if still queued), it counts in openLoad: only the founder's own asks are exempt.
-    const before = (await openLoad()).get('qa') ?? 0
+    const before = (await openLoad()).get('cpo') ?? 0
     await db().from('tasks').update({ status: 'queued' }).eq('id', tasks[0].id)
-    expect((await openLoad()).get('qa') ?? 0).toBe(before + 1)
+    expect((await openLoad()).get('cpo') ?? 0).toBe(before + 1)
     await db().from('tasks').update({ status: 'cancelled' }).eq('id', tasks[0].id)
   })
 
@@ -354,7 +354,7 @@ describe('decide (pure)', () => {
   it('fills checks, caps parts at 5 and gives a lone option Yes / No', async () => {
     const seats = await listSeats()
     const reg = toRegistry(seats)
-    const keys = ['cmo', 'cfo', 'cpo', 'cto', 'sales', 'qa', 'cx', 'data', 'platform']
+    const keys = ['cmo', 'cfo', 'cpo', 'cto', 'sales', 'cx', 'data', 'security', 'designer']
     const r = decide(routed(keys.map(k => part(k, { checks: [] }))), { tainted: false, reg, taskSeatKeys: keys })
     expect(r.parts).toHaveLength(5)
     expect(r.parts.every(p => p.checks.length === 1 && p.checks[0] === DEFAULT_CHECK)).toBe(true)
@@ -460,7 +460,8 @@ describe('the eval, on the fake AI (not routing accuracy: that is scripts/router
   it('has 30 cases with fake products only, and each says its kind, owners and capability', () => {
     expect(EVAL).toHaveLength(30)
     for (const c of EVAL) expect(Object.keys(c.expect).sort(), String(c.id)).toEqual(['capability', 'kind', 'owners'])
-    expect(EVAL.filter(c => c.expect.kind === 'record')).toHaveLength(3)
+    // 4 since 7a-1: case 29 (MarkOS's own failures) became Myra's, a records question.
+    expect(EVAL.filter(c => c.expect.kind === 'record')).toHaveLength(4)
     expect(EVAL.filter(c => c.expect.kind === 'clarify')).toHaveLength(3)
     expect(EVAL.filter(c => c.after)).toHaveLength(2)
     expect(EVAL.filter(c => c.expect.kind === 'policy')).toHaveLength(2)

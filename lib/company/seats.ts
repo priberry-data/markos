@@ -12,7 +12,8 @@
 // (tests/company/seat-writers.test.ts).
 import { cache } from 'react'
 import { db } from '@/lib/db'
-import { RETIRED_SEAT_KEYS, SUPPORT_KEY, TEAM_KEYS, ownsItsRuns, type TeamKey } from '@/lib/engine/schemas'
+import { RETIRED_SEAT_KEYS, SUPPORT_KEY, TEAM_KEYS, isHireKey, ownsItsRuns, type TeamKey } from '@/lib/engine/schemas'
+import { noteHiredOnTeam } from '@/lib/engine/execs/roster'
 import { AGENT_KEYS, DEFAULT_KEY, allowedRef, modelFor, setModelOverrides, type AgentKey } from '@/lib/llm/models'
 import { nowIso } from '@/lib/utils/clock'
 import { marketingRuns } from '@/lib/engine/runs'
@@ -70,7 +71,10 @@ export function isWorking(s: Pick<Seat, 'status'> & { tripped_at?: string | null
 async function readSeats(): Promise<Seat[]> {
   const { data, error } = await db().from('seats').select(COLS).order('created_at').order('key')
   if (error) throw new Error(`Could not read the team: ${error.message}`)
-  return (data ?? []) as Seat[]
+  const rows = (data ?? []) as Seat[]
+  // The roles you added that are at work, for the teammates line in every seat's instructions (7a-1, D87).
+  noteHiredOnTeam(rows.filter(r => isHireKey(r.key) && isWorking(r)).map(r => r.key))
+  return rows
 }
 
 /** Every seat, once per request (React's cache only holds within one server render). */

@@ -57,7 +57,7 @@ describe.skipIf(!process.env.MARKOS_TEST_DB_URL)('first output (test database)',
     const r = await workWhileISleep(id, 'Get the first 100 users', { where: 'local', runChecks, startLaunch: async () => { throw new Error('not in this test') } })
     expect(r.checks).toMatch(/pages? checked, all up/)
     const mine = (await firstResults()).find(f => f.text.includes(name))!
-    expect(mine.text).toMatch(/^Quality checks looked at \d+ pages? of .*: all up\. No AI was used\.$/)
+    expect(mine.text).toMatch(/^The Checker looked at \d+ live pages? of .*: all up\. No AI was used\.$/)
     const html = renderToStaticMarkup(createElement(Overnight, { view: null, tz: 'UTC', first: [mine] }))
     expect(html).toContain('data-surface="overnight"')
     expect(html).toContain(mine.text)

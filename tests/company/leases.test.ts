@@ -307,7 +307,7 @@ describe('an interrupted night picks up (part 3)', () => {
     expect(cmo).toHaveLength(1)
     expect(cmo[0].detail).toMatch(/before MarkOS closed/)
     expect(log.some(l => l.step === 'Picked up' && /Last night stopped at 03:40 when MarkOS closed/.test(l.detail ?? ''))).toBe(true)
-    expect(log.some(l => l.step === `QA report · ${NAME}`)).toBe(true)
+    expect(log.some(l => l.step === `CPO report · ${NAME}`)).toBe(true)
   })
 
   it('booted at 08:00: no AI work, the brief only, written by code, saying when it stopped', async () => {

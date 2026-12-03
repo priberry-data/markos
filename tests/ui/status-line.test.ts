@@ -15,7 +15,7 @@ const call = (over: Partial<CallRow> = {}): CallRow => ({
 })
 const entry = (step: string, status: LogEntry['status'], seat = 'cmo'): LogEntry => ({ at: '2099-01-01T02:30:00Z', startedAt: '2099-01-01T02:00:00Z', seat, step, status })
 const LOG: LogEntry[] = [
-  entry('QA checks · Acme', 'done', 'qa'),
+  entry('Live page checks · Acme', 'done', 'gate'),
   entry('Marketing · Acme', 'done'),
   entry('CMO report · Acme', 'failed'),
   // Notes about the night itself aren't steps.

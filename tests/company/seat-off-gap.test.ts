@@ -50,7 +50,8 @@ describe.skipIf(!process.env.MARKOS_TEST_DB_URL)('seat_off cards (test database)
   })
 
   it('the card\'s question says what unownedText says, for every seat (SQL and TypeScript agree)', async () => {
-    for (const k of ['gate', 'cmo', 'sales', 'cfo', 'data', 'cpo', 'cto', 'qa', 'platform', 'cx']) {
+    // Quality checks and Platform were retired in 7a-1: a retired seat is never "off", so neither is named.
+    for (const k of ['gate', 'cmo', 'sales', 'cfo', 'data', 'cpo', 'cto', 'cx', 'support', 'security']) {
       const [row] = await sql`select markos_gap_question(${`seat_off:${k}`}) as q`
       expect(row.q, k).toBe(unownedText(`seat_off:${k}`))
     }

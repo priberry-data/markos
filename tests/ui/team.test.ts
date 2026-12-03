@@ -87,7 +87,7 @@ describe('whose AI calls are whose', () => {
     expect(seatForItem({ kind: 'strategy' })).toBe('cmo')
     expect(seatForItem({ kind: 'pitches' })).toBe('sales')
     expect(seatForItem({ kind: 'customer_emails' })).toBe('cx')
-    expect(seatForItem({ kind: 'bug' })).toBe('qa')
+    expect(seatForItem({ kind: 'bug' })).toBe('cto')
     expect(seatForItem({ kind: 'decision', exec: 'cfo' })).toBe('cfo')
     expect(seatForItem({ kind: 'decision', exec: 'nobody' })).toBeNull()
     for (const k of ['goals', 'profile', 'todo', 'setup'] as const) expect(seatForItem({ kind: k })).toBeNull()
@@ -97,19 +97,19 @@ describe('whose AI calls are whose', () => {
 describe('the roster', () => {
   const render = (input: RosterInput) => renderToStaticMarkup(createElement(TeamScreen, { view: rosterFrom(input) }))
 
-  it('a fresh install: 0 active seats, the Chief of Staff, and 10 more join when there’s work (3b-5: the COO is gone; 5a-2: the Checker)', () => {
+  it('a fresh install: 0 active seats, the Chief of Staff, and 8 more join when there’s work (3b-5: the COO is gone; 5a-2: the Checker; 7a-1: Quality checks and Platform retired)', () => {
     const v = rosterFrom(EMPTY)
     expect(v.activeCount).toBe(0)
     expect(v.tiles.map(t => t.seat)).toEqual(['chief_of_staff'])
-    expect(v.resting).toHaveLength(10)
+    expect(v.resting).toHaveLength(8)
     const html = render(EMPTY)
-    expect(html).toContain('10 more join when there’s work')
+    expect(html).toContain('8 more join when there’s work')
     expect(html).toContain('Chief of Staff')
     expect(html).toContain('today: 0 AI calls')
     // No open-roles row. Since 6a-3: "+ Add a role" and the count of roles you can add, and no
     // hired seat until you approve one.
     expect(html).not.toMatch(/open roles/i)
-    expect(html).toContain('10 more join when there’s work</span><span class="text-mk-body"> · 5 roles you can add</span>')
+    expect(html).toContain('8 more join when there’s work</span><span class="text-mk-body"> · 5 roles you can add</span>')
     expect(html).toContain('href="/team/add"')
     expect(v.addable).toBe(5)
     expect(v.tiles.every(t => t.trial === null)).toBe(true)
@@ -142,22 +142,25 @@ describe('the roster', () => {
       activeThisWeek: ['data'],
       callsToday: { cmo: 4 },
       needs: { cfo: 1 },
-      failed: { qa: 1 },
+      failed: { cto: 1 },
     })
-    expect(v.tiles.map(t => t.seat)).toEqual(['chief_of_staff', 'cmo', 'sales', 'cfo', 'data', 'qa'])
+    expect(v.tiles.map(t => t.seat)).toEqual(['chief_of_staff', 'cmo', 'sales', 'cfo', 'data', 'cto'])
     expect(v.activeCount).toBe(5)
-    expect(v.resting).toHaveLength(5)
+    // Quality checks and Platform retired (7a-1): no tile, at rest or otherwise.
+    expect(v.resting).toHaveLength(3)
+    expect(Object.keys(v.bySeat)).not.toContain('qa')
+    expect(Object.keys(v.bySeat)).not.toContain('platform')
     expect(v.bySeat.cmo).toMatchObject({ name: 'Marketing', role: 'CMO', callsToday: 4, word: null })
     expect(v.bySeat.sales).toMatchObject({ word: 'Working', detail: '2 queued' })
     expect(v.bySeat.cfo).toMatchObject({ name: 'Money', word: 'Needs you', detail: '1 waiting' })
-    expect(v.bySeat.qa.word).toBe("Couldn't do it")
+    expect(v.bySeat.cto.word).toBe("Couldn't do it")
     expect(v.bySeat.chief_of_staff.name).toBe('Myra · Chief of Staff')
     // Myra's calendar seat is retired (3b-4): no tile, at rest or otherwise.
     expect(Object.keys(v.bySeat)).not.toContain('ea')
   })
 
   it('every status word shows as text next to its dot, never colour alone', () => {
-    const html = render({ ...EMPTY, needs: { cfo: 1 }, status: { cmo: { state: 'working', queued: 0, doneToday: 0 } }, failed: { qa: 1 } })
+    const html = render({ ...EMPTY, needs: { cfo: 1 }, status: { cmo: { state: 'working', queued: 0, doneToday: 0 } }, failed: { cto: 1 } })
     for (const w of ['Needs you', 'Working', 'Couldn’t do it']) expect(html).toContain(w)
   })
 
@@ -178,20 +181,19 @@ describe('the org chart (5a-6)', () => {
   const seats = [
     ['chief_of_staff', 'founder'], ['gate', 'founder'], ['cmo', 'founder'], ['sales', 'founder'], ['cfo', 'founder'], ['data', 'founder'],
     ['cpo', 'founder'], ['cto', 'founder'], ['qa', 'cto'], ['platform', 'cto'], ['cx', 'chief_of_staff'], ['ea', 'founder'],
-  ].map(([key, reports_to]) => ({ key, reports_to, status: key === 'ea' ? 'retired' : key === 'data' ? 'off' : 'active' }))
+  ].map(([key, reports_to]) => ({ key, reports_to, status: ['ea', 'qa', 'platform'].includes(key) ? 'retired' : key === 'data' ? 'off' : 'active' }))
 
-  it('puts the Checker beside Myra, QA and Platform under Engineering, and the Customer team under Myra', () => {
+  it('puts the Checker beside Myra and the Customer team under Myra; retired seats (Quality checks, Platform) are not drawn', () => {
     const rows = chartFrom(seats)
     expect(rows.map(r => r.nodes.map(n => n.key))).toEqual([
-      ['founder'], ['chief_of_staff', 'gate'], ['cmo', 'sales', 'cfo', 'data', 'cpo', 'cto', 'cx'], ['qa', 'platform'],
+      ['founder'], ['chief_of_staff', 'gate'], ['cmo', 'sales', 'cfo', 'data', 'cpo', 'cto', 'cx'],
     ])
-    expect(rows[3].nodes.map(n => n.under)).toEqual(['cto', 'cto'])
     expect(rows[2].nodes.find(n => n.key === 'cx')!.under).toBe('chief_of_staff')
   })
 
   it('below 1024px it is an indented list: each box, then the boxes under it', () => {
     expect(chartList(chartFrom(seats)).map(n => `${n.depth}:${n.key}`)).toEqual([
-      '0:founder', '1:chief_of_staff', '2:cx', '1:gate', '1:cmo', '1:sales', '1:cfo', '1:data', '1:cpo', '1:cto', '2:qa', '2:platform',
+      '0:founder', '1:chief_of_staff', '2:cx', '1:gate', '1:cmo', '1:sales', '1:cfo', '1:data', '1:cpo', '1:cto',
     ])
   })
 
@@ -281,12 +283,12 @@ describe('the desk and Team › More render, in plain words', () => {
     expect(banned(html)).toEqual([])
   })
 
-  it.each(['cmo', 'chief_of_staff', 'qa'])('the %s desk', async seat => {
+  it.each(['cmo', 'chief_of_staff', 'cto'])('the %s desk', async seat => {
     const { default: Desk } = await import('@/app/(dashboard)/team/[seat]/page')
     const html = renderToStaticMarkup(await Desk({ params: Promise.resolve({ seat }) }))
     expect(html).toContain('On the desk')
     expect(html).toMatch(/today: \d+ AI calls?/)
-    expect(html).toMatch(/>Ask (Marketing|Myra|Quality checks)</)
+    expect(html).toMatch(/>Ask (Marketing|Myra|Engineering)</)
     // The old desk sent you to the team room; the Ask bar replaces it.
     expect(html).not.toContain('/room')
     expect(banned(html)).toEqual([])

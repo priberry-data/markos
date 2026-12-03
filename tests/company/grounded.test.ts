@@ -55,7 +55,7 @@ describe('grounded calls carry no private context', () => {
   })
 
   it('a task’s web search sees no goals, calendar or private fields; its file read sees no web research', async () => {
-    for (const exec of ['qa'] as const) {
+    for (const exec of ['cfo'] as const) {
       const [id] = await createTasks([{ exec, productId, task: 'Check the signup flow', origin: 'night' }])
       await executeTask(id)
     }

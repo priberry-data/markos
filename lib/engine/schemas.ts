@@ -272,13 +272,21 @@ export type WeeklyReview = z.infer<typeof WeeklyReviewSchema>
 
 // ═══ The executive team ═════════════════════════════════════════════════════
 
+/**
+ * Every executive key a stored row may hold (tasks, reports, briefs, goals, events). Quality checks
+ * (`qa`) and Platform retired in 7a-1 (D86) but stay here, so old rows still read. Never a wire
+ * enum: what a model answers in uses ACTIVE_EXEC_KEYS or HANDOFF_KEYS.
+ */
 export const EXEC_KEYS = ['cmo', 'cfo', 'cpo', 'cto', 'sales', 'qa', 'cx', 'data', 'platform'] as const
 export type ExecKey = (typeof EXEC_KEYS)[number]
+/** The seven executives at work (7a-1, D86): the wire enum for moves, top decisions and a goal's owner. */
+export const ACTIVE_EXEC_KEYS = ['cmo', 'cfo', 'cpo', 'cto', 'sales', 'cx', 'data'] as const satisfies readonly ExecKey[]
+export type ActiveExecKey = (typeof ACTIVE_EXEC_KEYS)[number]
 /**
- * The roles you can add (Slice 6a, D61): their seat keys. Never on the wire: EXEC_KEYS and every
- * enum a model answers in stay as they are (D59), so a hired seat can be routed to (the router's
- * seat is a string code checks) but is never a hand-off target. lib/company/templates.ts holds
- * each one's words and tools; the SQL allowlist in markos_hire_seat names the same five.
+ * The roles you can add (Slice 6a, D61): their seat keys. lib/company/templates.ts holds each one's
+ * words and tools; the SQL allowlist in markos_hire_seat names the same five. A hired seat can be
+ * routed to (the router's seat is a string code checks), and since 7a-1 (D87) it is a hand-off
+ * target too (HANDOFF_KEYS); code drops a hand-off to one that isn't on the team.
  */
 export const HIRE_KEYS = ['designer', 'community', 'recruiter', 'legal', 'security'] as const
 export type HireKey = (typeof HIRE_KEYS)[number]
@@ -286,6 +294,16 @@ export type HireKey = (typeof HIRE_KEYS)[number]
 export const TEAM_KEYS = [...EXEC_KEYS, ...HIRE_KEYS] as const
 export type TeamKey = (typeof TEAM_KEYS)[number]
 export const isHireKey = (k: string | null | undefined): k is HireKey => !!k && (HIRE_KEYS as readonly string[]).includes(k)
+/**
+ * Who a hand-off may name (7a-1, D87): the seven executives at work, the five roles you can add, and
+ * the AI Engineer. The one wire change of Slice 7: code, not the model, decides what happens next
+ * (lib/engine/execs/tasks.ts queueHandoffs): a seat with no row on the team is dropped with a code
+ * line, and a hand-off to the AI Engineer never becomes a task (dropped in 7a; a card in 7b).
+ */
+/** The AI Engineer's seat key (Slice 7): dark in 7a, a role you add in 7b. */
+export const ENGINEER_KEY = 'ai_engineer' as const
+export const HANDOFF_KEYS = [...ACTIVE_EXEC_KEYS, ...HIRE_KEYS, ENGINEER_KEY] as const
+export type HandoffKey = (typeof HANDOFF_KEYS)[number]
 /**
  * Support (Slice 6b-1, D72): a seed seat that runs as `cx` and owns its own runs. It is not in
  * TEAM_KEYS: it takes no tasks, is never routed to and is never a hand-off target. Its only work is
@@ -298,17 +316,25 @@ export type SupportKey = typeof SUPPORT_KEY
  * (6a-2's rule, D58): the hired seats, and Support (runs as `cx`, beside Customers).
  */
 export const ownsItsRuns = (k: string | null | undefined): k is HireKey | SupportKey => isHireKey(k) || k === SUPPORT_KEY
-/** Seats MarkOS retired (3b-4: Myra's calendar seat; 3b-5: the COO). They take no new work; their old rows stay readable. */
-export const RETIRED_SEAT_KEYS: readonly string[] = ['ea', 'coo']
+/**
+ * Seats MarkOS retired (3b-4: Myra's calendar seat; 3b-5: the COO; 7a-1: Quality checks and
+ * Platform). They take no new work; their old rows stay readable.
+ */
+export const RETIRED_SEAT_KEYS: readonly string[] = ['ea', 'coo', 'qa', 'platform']
+/**
+ * The AI keys no seat uses any more. `platform` is not one: Security, a role you can add, runs as
+ * `platform` (7a-1, D86), so its model still decides where Security's calls go.
+ */
+export const RETIRED_AGENT_KEYS: readonly string[] = ['ea', 'coo', 'qa']
 /** Said on open work left with a retired seat (the migration writes the same words). */
 export const RETIRED_SEAT_TEXT = 'This seat was retired'
-const execKey = z.enum(EXEC_KEYS)
+const execKey = z.enum(ACTIVE_EXEC_KEYS)
 
 const handoffs = z.array(z.object({
-  to: execKey,
+  to: z.enum(HANDOFF_KEYS),
   task: z.string().describe('One concrete piece of work, written as an instruction'),
   why: z.string(),
-})).describe('Work another exec should pick up because of what you found. Empty if none.')
+})).describe('Work a teammate should pick up because of what you found. Empty if none.')
 
 const numbersNeeded = z.array(z.string())
   .describe('Numbers only the founder has that would change your conclusions, e.g. "paid users this month". Never guess them.')
@@ -384,7 +410,7 @@ export const ExecReportSchema = z.object({
     severity: z.enum(['low', 'medium', 'high', 'critical']),
     evidence: z.string().describe('What shows it: the failing check, the file, or what the customer said'),
     area: z.string().nullable(),
-  })).describe('Bugs and quality problems found. Mostly for QA and the Customer team; empty otherwise.'),
+  })).describe('Bugs and quality problems found. Mostly for Engineering and the Customer team; empty otherwise.'),
   next_24h: z.array(z.string()).describe('What this exec will do next'),
 })
 export type ExecReport = z.infer<typeof ExecReportSchema>
@@ -562,7 +588,7 @@ const goalDraft = z.object({
   target: z.number().nullable(),
   unit: z.string().nullable(),
   due: z.string().nullable().describe('YYYY-MM-DD'),
-  owner: z.enum(EXEC_KEYS).describe('The exec accountable for it'),
+  owner: z.enum(ACTIVE_EXEC_KEYS).describe('The exec accountable for it'),
   why: z.string().describe('Why this, now — from the docs or the numbers'),
 })
 

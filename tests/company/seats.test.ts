@@ -96,18 +96,19 @@ describe('the seed', () => {
     for (const r of rows) {
       expect(RETIRED_SEATS[r.key].name, r.key).toBe(r.name)
       expect(PEOPLE[r.key as keyof typeof PEOPLE]?.name, r.key).toBe(r.name)
-      expect(EXEC_KEYS as readonly string[], r.key).not.toContain(r.key)
+      // 7a-1 (D86): Quality checks and Platform stay in EXEC_KEYS, the stored-row type, so old rows read.
+      if (!['qa', 'platform'].includes(r.key)) expect(EXEC_KEYS as readonly string[], r.key).not.toContain(r.key)
       expect(SEATS as readonly string[], r.key).not.toContain(r.key)
     }
   })
 
-  it('the retirement closes open work for ea and coo only, with a status event; moves their goals to the Chief of Staff; cancels scheduled AI meetings (3b review)', async () => {
+  it('the retirement closes open work for the seats MarkOS retired only, with a status event; moves their goals to the Chief of Staff; cancels scheduled AI meetings (3b review)', async () => {
     const [coo] = await sql`insert into tasks (exec, task, origin, status) values ('coo', 'TEST: seats retire coo', 'night', 'queued') returning id`
-    const [plat] = await sql`insert into tasks (exec, task, origin, status) values ('platform', 'TEST: seats retire platform', 'night', 'waiting') returning id`
+    const [plat] = await sql`insert into tasks (exec, task, origin, status) values ('cpo', 'TEST: seats retire cpo', 'night', 'waiting') returning id`
     const [goal] = await sql`insert into goals (title, owner) values ('TEST: seats goal', 'coo') returning id`
     const [meeting] = await sql`insert into meetings (title, scheduled_at, status) values ('TEST: seats meeting', now() + interval '1 day', 'scheduled') returning id`
-    // A seat someone sets to retired later is not one of the two this step retired.
-    await sql`update seats set status = 'retired' where key = 'platform'`
+    // A seat someone sets to retired later is not one of the seats this step retired.
+    await sql`update seats set status = 'retired' where key = 'cpo'`
     try {
       await ensureSeats()
       const [a] = await sql`select status, error_message from tasks where id = ${coo.id}`
@@ -119,7 +120,7 @@ describe('the seed', () => {
       expect((await sql`select owner from goals where id = ${goal.id}`)[0].owner).toBe('chief_of_staff')
       expect((await sql`select status from meetings where id = ${meeting.id}`)[0].status).toBe('cancelled')
     } finally {
-      await sql`update seats set status = 'active' where key = 'platform'`
+      await sql`update seats set status = 'active' where key = 'cpo'`
       await sql`delete from run_events where task_id in ${sql([coo.id, plat.id])}`
       await sql`delete from tasks where id in ${sql([coo.id, plat.id])}`
       await sql`delete from goals where id = ${goal.id}`
@@ -253,15 +254,15 @@ describe('the registry', () => {
   })
 
   it('turning a seat on refuses words another active seat owns', async () => {
-    const [qa] = await sql`select owns, status from seats where key = 'qa'`
-    await sql`update seats set status = 'off', owns = array_append(owns, 'bugs') where key = 'qa'`
+    const [cpo] = await sql`select owns, status from seats where key = 'cpo'`
+    await sql`update seats set status = 'off', owns = array_append(owns, 'bugs') where key = 'cpo'`
     try {
-      await expect(setSeatStatus('qa', 'active')).rejects.toThrow(/already owns: bugs/)
-      expect((await listSeats()).find(s => s.key === 'qa')!.status).toBe('off')
+      await expect(setSeatStatus('cpo', 'active')).rejects.toThrow(/already owns: bugs/)
+      expect((await listSeats()).find(s => s.key === 'cpo')!.status).toBe('off')
     } finally {
-      await sql`update seats set owns = ${qa.owns}, status = ${qa.status} where key = 'qa'`
+      await sql`update seats set owns = ${cpo.owns}, status = ${cpo.status} where key = 'cpo'`
     }
-    await setSeatStatus('qa', 'active')
+    await setSeatStatus('cpo', 'active')
   })
 })
 

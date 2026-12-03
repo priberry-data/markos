@@ -35,7 +35,9 @@ describe('roles', () => {
       expect(r!.duties.length, key).toBeGreaterThan(0)
       expect(r!.reportsTo, key).toBeTruthy()
     }
-    expect(ROLES.find(r => r.key === 'qa')!.reportsTo).toBe('CTO')
+    // 7a-1: Quality checks and Platform are retired and have no role card.
+    expect(ROLES.find(r => r.key === 'qa')).toBeUndefined()
+    expect(ROLES.find(r => r.key === 'platform')).toBeUndefined()
     // 3b-5: the COO is retired; the Customer team reports to the Chief of Staff.
     expect(ROLES.find(r => r.key === 'cx')!.reportsTo).toBe('Chief of Staff')
     expect(ROLES.find(r => r.key === 'coo')).toBeUndefined()

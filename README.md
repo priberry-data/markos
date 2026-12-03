@@ -31,6 +31,7 @@ on your own computer with Ollama or LM Studio. See [Choosing your AI](#choosing-
 
 - **Add a role when the work needs one.** Myra suggests it with what it would cost, and nothing joins the team until you click Approve.
 - **Five roles are ready to add:** Designer, Community Manager, Recruiter, Legal & Compliance and Security. An AI Engineer is planned.
+- **The executives can pass work to roles you've added.** A hand-off to a role that isn't on the team isn't passed on, and it never adds one.
 - **Every new role starts with a trial of 14 full nights.** At the end you choose Keep, Extend or Retire.
 - **With a second product, each one gets its own tabs:** Overview, Marketing, Users, Code and Goals.
 - **With a product database connected, Analytics suggests up to 5 numbers to watch each week.** Once you approve them, they rerun each night the shift runs in full, without an AI call, and any number past its watch-out line shows on the Monday page.
@@ -304,7 +305,7 @@ send, the Ask bar shows about how many AI calls an ask usually takes.
 |---|---|
 | **Today** | What needs me? Everything waiting for you, most important first, then the morning brief. **Review** (from Today) shows every draft post and outreach message exactly as it will go out; nothing goes out until you approve it. |
 | **Asks** | What did I ask for, and how far did it get? Each ask is a thread you read top to bottom: how your Chief of Staff read it, who took each part, and what came back. Every ask ends Done, Needs you, or Couldn't do it. Needs you and Couldn't do it say why. Follow up in the same thread and it goes back to whoever did the last part, or MarkOS asks which one when several did. |
-| **Team** | Who does what? Each seat has a desk, and the seats that own views keep them as tabs: Marketing's research, strategy, content, images, search, communities and creators, and weekly review; Sales' pipeline; the Customer team's customers; QA's quality; the CFO's fundraising. |
+| **Team** | Who does what? Each seat has a desk, and the seats that own views keep them as tabs: Marketing's research, strategy, content, images, search, communities and creators, and weekly review; Sales' pipeline; the Customer team's customers; Engineering's live pages; the CFO's fundraising. |
 | **Settings** | Your AI, the night shift, connections and limits. Goals live under Settings too. |
 
 With a second product, **Products** joins the sidebar. Pause and Away sit at the foot of the
@@ -369,7 +370,7 @@ on your computer. These are the things that do go out, and how to change each:
   your API key. Web searches go to the AI that searches (see [Choosing your AI](#choosing-your-ai)).
   A model on your computer (Ollama, LM Studio) keeps prompts on it, but if Claude Code or a
   Gemini, Anthropic or OpenRouter key is also set up, web searches go there.
-- **Reading your product's site.** REX reads your site, and QA checks its key pages each night.
+- **Reading your product's site.** REX reads your site, and the Checker checks its key pages each night.
   This computer fetches those pages itself. With `FIRECRAWL_API_KEY` set, REX reads through
   Firecrawl instead, which gets the address. The r.jina.ai page reader is **off** unless you add
   `MARKOS_JINA_READER=1` to `.env.local`; then, whenever Firecrawl isn't set up or fails, the
@@ -430,13 +431,13 @@ or posted without your approval.
 | **Data** | Real numbers straight from your product databases (read-only SQL), data quality | Each product's database, via a read-only login you create (Settings → Data connections) |
 | **CFO** | Pricing, unit economics, runway | Pricing in your code and numbers you enter. Never invents revenue |
 | **CPO** | What shipped; what to announce; where marketing over-promises | The repos (read-only) |
-| **CTO** | Repo health: unfinished work, pending migrations, risks | The repos (read-only) |
+| **CTO** | Repo health: unfinished work, pending migrations, risks; bugs and broken pages | The repos (read-only), the live page checks' issues, web search to look at your live pages |
 | **Sales** | Design partners, customers, colleges, partners, each with a source; drafts pitches | The web, the pipeline |
 
-Under them: **Platform** (reports to the CTO) inspects MarkOS itself: failed tasks,
-AI errors, slow or costly steps. It proposes fixes and never changes anything itself.
-**QA** (also under the CTO) checks your live pages every night, reads risky
-changes, and files bugs as issues. The **Customer team** (reports to the Chief of Staff) drafts
+Quality checks and Platform are no longer separate seats: live page checks are part of the
+**Checker**, which looks at your live pages every night (code, no AI) and files what's broken as
+issues, and bugs go to the CTO. Questions about MarkOS itself (failed tasks, AI errors, slow or
+costly steps) go to Myra, who answers from MarkOS's own records. The **Customer team** (reports to the Chief of Staff) drafts
 check-ins and interview invites to people you added. It also turns conversations you
 paste in into bugs, feature asks and customer quotes, and sends each to whoever can act
 on it.

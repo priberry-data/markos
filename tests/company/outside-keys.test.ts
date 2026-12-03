@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { db } from '@/lib/db'
-import { deleteOutsideKey, hasOutsideKey, keysFilePlaceOk, outsideKeysFile, readOutsideKey, setRenameForTests, storedOutsideSecrets, writeOutsideKey } from '@/lib/company/outside-keys'
+import { CONNECT_SERVICES, OUTSIDE_SERVICES, deleteOutsideKey, envKeyProblem, hasOutsideKey, isConnectService, keysFilePlaceOk, outsideKeysFile, readOutsideKey, setRenameForTests, storedOutsideSecrets, writeOutsideKey } from '@/lib/company/outside-keys'
 import { holdsSecret, hideSecrets, liveSecrets } from '@/lib/company/secret-scan'
 import { redact } from '@/lib/company/events'
 import { OutsideError, outsideGet } from '@/lib/company/outside-fetch'
@@ -10,6 +10,7 @@ import { CLASSIC_TOKEN_REFUSED, SECRET_KEY_REFUSED, connectService, connectionsV
 import { checkLocalRequest } from '@/lib/utils/local-guard'
 import { DELETE as deleteProduct } from '@/app/api/products/[id]/route'
 import { readSource } from '../source'
+import { CLASSIC_WRITE_TOKEN_REFUSED, GITHUB_TOKEN_SHAPE, githubWriteTokenProblem } from '@/lib/company/key-shapes'
 
 // Slice 6b-0 (D70): outside keys live in one file on this computer, 0600, never in the database,
 // a route answer, an error, a log or a prompt. Every key here is fake and built at run time, so no
@@ -297,5 +298,38 @@ describe('env keys pass the same checks as Connect (review 6b)', () => {
     expect(readOutsideKey(productId, 'github', good)?.secret).toBe(GITHUB)
     expect(readOutsideKey(productId, 'stripe', good)?.secret).toBe(STRIPE)
     expect(connectionsView(productId, good).every(v => v.envProblem === null)).toBe(true)
+  })
+})
+
+describe('the AI Engineer’s write-token slot (7a-4, D105)', () => {
+  it('github_write is its own slot, with no env override: MARKOS_GITHUB_WRITE_TOKEN is ignored', () => {
+    expect(OUTSIDE_SERVICES).toContain('github_write')
+    const env = { MARKOS_GITHUB_WRITE_TOKEN: GITHUB, MARKOS_GITHUB_TOKEN: '' }
+    expect(readOutsideKey(productId, 'github_write', env)).toBeNull()
+    expect(hasOutsideKey(productId, 'github_write', env)).toBe(false)
+    expect(envKeyProblem('github_write', env)).toBeNull()
+    expect(readSource(path.join(repo, 'lib/company/outside-keys.ts'))).not.toContain('MARKOS_GITHUB_WRITE_TOKEN =')
+  })
+
+  it('a stored github_write value is in liveSecrets()', () => {
+    const write = fake('github', 'pat', '22BBBBBBB0', 'abcdefghijklmnopqrstuvwxyz0123456789')
+    writeOutsideKey(productId, 'github_write', { secret: write, config: { repo: 'you/app' } }, new Date().toISOString())
+    expect(readOutsideKey(productId, 'github_write', {})?.secret).toBe(write)
+    expect(storedOutsideSecrets()).toContain(write)
+    expect(liveSecrets({}, null)).toContain(write)
+  })
+
+  it('a classic token is refused with the new words; only a fine-grained token passes, and empty is refused', () => {
+    expect(githubWriteTokenProblem(fake('ghp', 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'))).toBe(CLASSIC_WRITE_TOKEN_REFUSED)
+    expect(CLASSIC_WRITE_TOKEN_REFUSED).toBe('Classic tokens reach every repo you can. Make a fine-grained token for this one repo.')
+    expect(githubWriteTokenProblem('')).toBe(GITHUB_TOKEN_SHAPE)
+    expect(githubWriteTokenProblem(GITHUB)).toBeNull()
+  })
+
+  it('Settings can’t connect it yet: the route takes only imap, github and stripe, and Settings lists only those', () => {
+    expect([...CONNECT_SERVICES]).toEqual(['imap', 'github', 'stripe'])
+    expect(isConnectService('github_write')).toBe(false)
+    expect(readSource(path.join(repo, 'app/api/settings/connections/[service]/route.ts'))).toContain('if (!isConnectService(service))')
+    expect(connectionsView(productId, {}).map(v => v.service)).toEqual(['imap', 'github', 'stripe'])
   })
 })

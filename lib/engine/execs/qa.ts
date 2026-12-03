@@ -112,14 +112,15 @@ export async function runChecks(productId: string): Promise<Check[]> {
   const { error } = await supabase.from('qa_checks').insert(checks.map(c => ({
     product_id: productId, url: c.url, status: c.status, ms: c.ms, ok: c.ok, problem: c.problem,
   })))
-  if (error) throw new Error(`Could not save QA checks: ${error.message}`)
+  if (error) throw new Error(`Could not save the live page checks: ${error.message}`)
 
   // Failing pages open (or keep) an issue; recovered pages close the one they opened.
   for (const c of checks) {
     const title = `Live page failing: ${c.url}`
     if (!c.ok) {
       const { data: existing } = await supabase.from('issues').select('id').eq('product_id', productId).eq('title', title).eq('status', 'open').maybeSingle()
-      if (!existing) await recordNote({ seat: 'qa', about: 'issue', seats: ['cto'], text: `${title} — ${c.problem}` })
+      // Live page checks are the Checker's since 7a-1 (D86); the note says so, and goes to Engineering.
+      if (!existing) await recordNote({ seat: 'gate', about: 'issue', seats: ['cto'], text: `${title} — ${c.problem}` })
       const { error: issueError } = await supabase.from('issues').upsert({
         product_id: productId, title, severity: c.url === home ? 'critical' : 'high',
         evidence: `${c.problem} (checked ${nowIso().slice(0, 16).replace('T', ' ')})`,

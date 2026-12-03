@@ -10,7 +10,9 @@ import { now as clockNow } from '@/lib/utils/clock'
 // The seed seats, in Team's order. A role you add (6a, lib/company/templates.ts) is a seat too
 // (SeatKey includes its key), but it exists only once you approved it: lists of hired seats are
 // read from the seats table, never from this constant.
-export const SEATS = ['chief_of_staff', 'gate', 'cmo', 'sales', 'cfo', 'data', 'cpo', 'cto', 'qa', 'platform', 'cx'] as const
+// Quality checks (qa) and Platform retired in 7a-1 (D86): like `ea` and `coo`, they are no longer seats
+// on Team; their old rows read through lib/ui/seats.ts RETIRED_SEATS.
+export const SEATS = ['chief_of_staff', 'gate', 'cmo', 'sales', 'cfo', 'data', 'cpo', 'cto', 'cx'] as const
 export type SeatKey = (typeof SEATS)[number] | HireKey | SupportKey
 
 export interface SeatStatus {

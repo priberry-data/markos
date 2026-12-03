@@ -9,7 +9,7 @@ import { CapReached, ZERO_BILLED, billedRef, spendCapHit, spendScope, withNight,
 import { DEFAULT_BILLED_USD, billedCapFrom, billedUsd, isLocalModel, modelPriceUnknown, spendLabel, summariseSpend } from '@/lib/company/spend'
 import { describeFailure, startAgentRun, startLaunch } from '../orchestrator'
 import { notify } from '../store'
-import { SUPPORT_KEY, isHireKey, type ExecKey, type MorningBrief, type Platform, type TeamKey } from '../schemas'
+import { RETIRED_SEAT_KEYS, RETIRED_SEAT_TEXT, SUPPORT_KEY, isHireKey, type ExecKey, type MorningBrief, type Platform, type TeamKey } from '../schemas'
 import { missingPlatforms } from '../agents/content'
 import { writeBrief } from './chief-of-staff'
 import { applyModelSettings, portfolio, type PortfolioProduct } from './context'
@@ -62,6 +62,8 @@ const MORNING_HOUR = 7
  */
 export function offReason(s: Pick<SeatRow, 'key' | 'status'> & { tripped_at?: string | null }): string {
   const name = seatName(s.key) ?? s.key
+  // A seat MarkOS retired (Quality checks and Platform, 7a-1), not you: the migration's own words.
+  if (RETIRED_SEAT_KEYS.includes(s.key)) return RETIRED_SEAT_TEXT
   if (s.status === 'retired') return retiredText(name)
   return s.tripped_at ? TRIPPED_TEXT : turnedOffText(name)
 }
@@ -97,8 +99,11 @@ export type LogEntry = {
    */
   carried?: Record<string, number>
 }
-/** A step's seat: an exec key, or 'chief_of_staff'. */
-type Seat = TeamKey | 'chief_of_staff' | typeof SUPPORT_KEY
+/**
+ * A step's seat: an exec key, 'chief_of_staff', Support, or the Checker ('gate', whose live page
+ * checks are code: 7a-1). The breaker reads TEAM_KEYS only, so a Checker step never trips it.
+ */
+type Seat = TeamKey | 'chief_of_staff' | typeof SUPPORT_KEY | 'gate'
 
 /**
  * How small tonight is (design §9, Pause and Away):
@@ -499,7 +504,8 @@ async function runNightSteps(nightId: string, signal: AbortSignal, opts: NightOp
         const fault = faultOf(err) ?? undefined
         const cause = aiCauseOf(err) ?? undefined
         // A model fault names the model that answered, for the model card (4b-4).
-        const model = fault === 'model' && seat ? refToString(fallback ?? (seat === 'chief_of_staff' ? seatModel(seat) : seat === SUPPORT_KEY ? supportModelRef() : seatRef(seat))) : undefined
+        // The Checker's live page checks make no AI call, so no model answered.
+        const model = fault === 'model' && seat && seat !== 'gate' ? refToString(fallback ?? (seat === 'chief_of_staff' ? seatModel(seat) : seat === SUPPORT_KEY ? supportModelRef() : seatRef(seat))) : undefined
         const stamped = (status: LogEntry['status'], detail?: string): LogEntry => ({ ...entry(status, detail), ...(fault ? { fault } : {}), ...(cause ? { cause } : {}), ...(model ? { model } : {}) })
         if (fallback && err instanceof LocalOnlyRefused) {
           // The model is no longer on this computer (an OLLAMA_HOST changed in the night): the
@@ -606,13 +612,14 @@ async function runNightSteps(nightId: string, signal: AbortSignal, opts: NightOp
       return true
     }
 
-    // 0. QA's live checks — code, no AI, so they run even when usage is tight.
+    // 0. Live page checks — code, no AI, so they run even when usage is tight, on small nights too.
+    // The Checker's step since Quality checks retired (7a-1, D86): 0 AI calls, so no limit applies.
     for (const p of products.filter(p => p.url)) {
-      await step(`QA checks · ${p.name}`, async () => {
+      await step(`Live page checks · ${p.name}`, async () => {
         const checks = await runChecks(p.id)
         const failing = checks.filter(c => !c.ok).length
         return `${checks.length} pages checked${failing ? `, ${failing} failing` : ', all up'}`
-      }, 'qa')
+      }, 'gate', { noLimit: true })
     }
 
     // Paused or Away: the checks above, then the brief. Nothing else runs tonight.
@@ -829,7 +836,7 @@ async function runNightSteps(nightId: string, signal: AbortSignal, opts: NightOp
     // 5. Every exec reports.
     for (const p of products) {
       const { count: customers } = await db().from('customers').select('id', { count: 'exact', head: true }).eq('product_id', p.id)
-      for (const exec of ['data', 'qa', 'cpo', 'cto', 'cmo', 'sales', 'cx'] as ExecKey[]) {
+      for (const exec of PRODUCT_REPORTS) {
         if (exec === 'cto' && p.repo_paths.length === 0) continue
         if (exec === 'cx' && !customers) continue
         if (exec === 'data' && !connected.some(c => c.id === p.id)) continue
@@ -843,7 +850,7 @@ async function runNightSteps(nightId: string, signal: AbortSignal, opts: NightOp
     }
     for (const exec of scoped ? [] : PORTFOLIO_REPORTS) {
       await step(`${EXECS[exec].title} report · portfolio`, async () => {
-        if (!(await shouldReport(exec, null, exec === 'platform' ? [process.cwd()] : []))) return NOTHING_NEW
+        if (!(await shouldReport(exec, null, []))) return NOTHING_NEW
         const { report } = await writeReport({ exec, productId: null, nightId, signal, budgetUsd: runBudget })
         return report.headline
       }, exec)
@@ -1111,7 +1118,9 @@ export async function nightTask(signal: AbortSignal, row: Parameters<typeof crea
 export const WAITING_STEP = 'Queued work on a paid key'
 
 /** The seats that report on the whole portfolio each full night (3b-5: the COO's report is gone). */
-export const PORTFOLIO_REPORTS: readonly ExecKey[] = ['cfo', 'platform']
+export const PORTFOLIO_REPORTS: readonly ExecKey[] = ['cfo']
+/** Each product's reports, in the night's order (7a-1: Quality checks retired, so no QA report). */
+export const PRODUCT_REPORTS: readonly ExecKey[] = ['data', 'cpo', 'cto', 'cmo', 'sales', 'cx']
 
 /**
  * What the CMO's team does for one product tonight. Waits for each run to finish. `stepSignal` is

@@ -58,7 +58,7 @@ export function seatOffKey(capability: string): string | null {
 // (6a-2) by their template's name.
 const SEAT_OFF_NAMES: Record<string, string> = {
   gate: 'Checker', cmo: 'Marketing', sales: 'Sales', cfo: 'Money', data: 'Analytics', cpo: 'Product',
-  cto: 'Engineering', qa: 'Quality checks', platform: 'Platform', cx: 'Customers', support: 'Support',
+  cto: 'Engineering', cx: 'Customers', support: 'Support',
   ...Object.fromEntries(HIREABLE.map(t => [t.key, t.name])),
 }
 

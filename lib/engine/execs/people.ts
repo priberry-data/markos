@@ -10,10 +10,10 @@ export const PEOPLE: Record<string, { name: string; color: string }> = {
   cto: { name: 'CTO', color: '#38BDF8' },
   sales: { name: 'Sales', color: '#FB923C' },
   coo: { name: 'Operations (retired)', color: '#A3E635' },
-  qa: { name: 'QA', color: '#F87171' },
+  qa: { name: 'Quality checks (retired)', color: '#F87171' },
   cx: { name: 'Customer team', color: '#E879F9' },
   data: { name: 'Data', color: '#14B8A6' },
-  platform: { name: 'Platform', color: '#64748B' },
+  platform: { name: 'Platform (retired)', color: '#64748B' },
   system: { name: 'MarkOS', color: '#8888AA' },
 }
 

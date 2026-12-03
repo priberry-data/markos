@@ -67,7 +67,7 @@ describe('when the AI stops answering', () => {
     nights.push(id)
     const night = await finished(id)
     const log = night.log as Array<{ step: string; status: string; fault?: string; cause?: string; detail?: string }>
-    expect(log.find(l => l.step.startsWith('QA checks'))?.status).toBe('done')
+    expect(log.find(l => l.step.startsWith('Live page checks'))?.status).toBe('done')
     const failed = log.filter(l => l.status === 'failed' && l.step !== 'Night shift')
     expect(failed).toHaveLength(2)
     expect(failed.every(l => l.fault === 'provider')).toBe(true)

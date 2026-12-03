@@ -97,10 +97,8 @@ describe('when the inbox is read', () => {
     setClockForTests(null)
   })
 
-  it('the night reads the inbox before it triages (source pin)', () => {
-    const night = readSource('lib/engine/execs/night.ts')
-    expect(night.indexOf("step('Support inbox'")).toBeGreaterThan(0)
-    expect(night.indexOf("step('Support inbox'")).toBeLessThan(night.indexOf('`Support triage · ${p.name}`'))
+  // The night's order (the inbox before triage) is checked by running nights: night-6b.test.ts (7a-0).
+  it('boot starts the 15-minute read after erasing again (source pin)', () => {
     const boot = readSource('instrumentation.ts')
     expect(boot).toContain('startInboxPoll({ restored })')
     // Erased senders are erased again before the first read can bring anything of theirs back.

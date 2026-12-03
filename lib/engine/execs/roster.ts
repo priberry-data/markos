@@ -1,4 +1,4 @@
-import { isHireKey, type ExecKey, type TeamKey } from '../schemas'
+import { ACTIVE_EXEC_KEYS, isHireKey, type ExecKey, type HireKey, type TeamKey } from '../schemas'
 import type { AgentKey } from '@/lib/llm/models'
 import { templateFor } from '@/lib/company/templates'
 import { skillsPrompt } from './skills'
@@ -53,9 +53,11 @@ export const EXECS: Record<ExecKey, ExecProfile> = {
     role: `You are the CPO. You read what changed in the product's repo, translate it into what users can now do, flag what is worth announcing (hand it to the CMO), and flag any gap between what marketing says and what the product actually does.`,
   },
   cto: {
-    reportsTo: 'founder', team: ['QA', 'Platform'],
-    key: 'cto', title: 'CTO', scope: 'product', web: false, repo: true,
-    owns: 'engineering, code health, bugs, infrastructure, deployments, migrations, security, technical debt, performance',
+    reportsTo: 'founder', team: [],
+    key: 'cto', title: 'CTO', scope: 'product', web: true, repo: true,
+    // Quality checks' words, and its web search for looking at live pages, joined Engineering when
+    // it retired (7a-1, D86; the seats row gains `web` in 20270101100000_retire_qa_platform.sql).
+    owns: 'engineering, code health, bugs, infrastructure, deployments, migrations, security, technical debt, performance, errors, broken pages, crashes, testing, quality, reliability, regressions, things not working',
     role: `You are the CTO. You read the product's repo (read-only) and report on its health: unfinished work, pending migrations, uncommitted changes, risky areas and security notes the repo itself records. You never run or change code.`,
   },
   sales: {
@@ -91,16 +93,29 @@ export const EXECS: Record<ExecKey, ExecProfile> = {
 
 }
 
+const shared = globalThis as { __markosHiredOnTeam?: readonly HireKey[] }
+/**
+ * The roles you added that are at work now (7a-1, D87). lib/company/seats.ts sets it on every read
+ * of the team, so a seat's instructions name only seats a hand-off can reach.
+ */
+export function noteHiredOnTeam(keys: readonly string[]): void {
+  shared.__markosHiredOnTeam = keys.filter(isHireKey)
+}
+
 /**
  * What each teammate can actually do, so nobody hands work to someone who
- * can't do it — and the limits that apply to everyone.
+ * can't do it — and the limits that apply to everyone. Only seats at work are listed (7a-1): the
+ * seven executives (Quality checks and Platform retired) and the roles you added that are on.
  */
 function teammates(exec: TeamKey): string {
-  const lines = (Object.keys(EXECS) as ExecKey[]).filter(k => k !== exec).map(k => {
-    const e = EXECS[k]
-    const tools = [e.web ? 'web search' : null, e.repo ? 'read-only repo access' : null].filter(Boolean).join(', ') || 'no web or repo access'
-    return `- ${k} (${e.title}): ${e.owns} [${tools}]`
-  })
+  const line = (k: string, p: { title: string; owns: string; web: boolean; repo: boolean }) => {
+    const tools = [p.web ? 'web search' : null, p.repo ? 'read-only repo access' : null].filter(Boolean).join(', ') || 'no web or repo access'
+    return `- ${k} (${p.title}): ${p.owns} [${tools}]`
+  }
+  const lines = [
+    ...ACTIVE_EXEC_KEYS.filter(k => k !== exec).map(k => line(k, EXECS[k])),
+    ...(shared.__markosHiredOnTeam ?? []).filter(k => k !== exec).map(k => profileFor(k)).filter((p): p is WorkProfile => !!p).map(p => line(p.key, p)),
+  ]
   return `YOUR TEAMMATES — hand work only to someone who owns it and can do it:
 ${lines.join('\n')}
 WHAT NOBODY ON THE TEAM CAN DO: run code or tests, query or change production databases, deploy, log into third-party dashboards (payments, analytics, stores), or send anything public. Work that needs those goes to the founder as "needs_your_input" — never as a handoff.
@@ -126,8 +141,8 @@ export function profileFor(seat: string | null | undefined): WorkProfile | null 
 }
 
 /**
- * A seat's instructions. A hired seat has no skills of its own yet, and hands work only to the
- * executives (D59), so its teammates are the executives, as an exec's are.
+ * A seat's instructions. A hired seat has no skills of its own yet. Its teammates are the seats at
+ * work, as an exec's are: the executives and the other roles you added (7a-1, D87).
  */
 export function systemFor(seat: TeamKey): string {
   const p = profileFor(seat)

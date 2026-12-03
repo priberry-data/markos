@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { isOutsideService, KEYS_FILE_REFUSED, KEYS_FILE_UNREADABLE } from '@/lib/company/outside-keys'
+import { isConnectService, KEYS_FILE_REFUSED, KEYS_FILE_UNREADABLE } from '@/lib/company/outside-keys'
 import { connectService, disconnectService, testService } from '@/lib/company/connections'
 
 /**
@@ -12,7 +12,8 @@ const KNOWN = new Set([KEYS_FILE_REFUSED, KEYS_FILE_UNREADABLE])
 
 export async function POST(req: Request, { params }: { params: Promise<{ service: string }> }) {
   const { service } = await params
-  if (!isOutsideService(service)) return NextResponse.json({ error: 'There is no such connection.' }, { status: 404 })
+  // The Engineer's write slot (github_write) isn't connected here until 7b-3.
+  if (!isConnectService(service)) return NextResponse.json({ error: 'There is no such connection.' }, { status: 404 })
   const body = (await req.json().catch(() => ({}))) as Record<string, unknown>
   const productId = typeof body.productId === 'string' ? body.productId : ''
   if (!productId) return NextResponse.json({ error: 'Pick a product first.' }, { status: 400 })

@@ -58,7 +58,7 @@ export const VIEWS = {
   fundraising: seatViewHref('cfo', 'fundraising'),
   pipeline: seatViewHref('sales', 'pipeline'),
   customers: seatViewHref('cx', 'customers'),
-  quality: seatViewHref('qa', 'quality'),
+  quality: seatViewHref('cto', 'live-pages'),
 } as const
 
 export type ViewKey = keyof typeof VIEWS

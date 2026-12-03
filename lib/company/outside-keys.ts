@@ -17,9 +17,16 @@ import os from 'node:os'
 import { supportDir } from '@/lib/utils/app-dirs'
 import { githubTokenProblem, stripeKeyProblem } from './key-shapes'
 
-export const OUTSIDE_SERVICES = ['imap', 'github', 'stripe'] as const
+// `github_write` (7a-4, D105): the AI Engineer's write token, a separate slot from the read-only
+// `github`. It has no env override (an override would apply to every product), and until 7b-3's
+// Connect it can't be connected: CONNECT_SERVICES is what Settings' route takes.
+export const OUTSIDE_SERVICES = ['imap', 'github', 'stripe', 'github_write'] as const
 export type OutsideService = (typeof OUTSIDE_SERVICES)[number]
 export const isOutsideService = (s: unknown): s is OutsideService => typeof s === 'string' && (OUTSIDE_SERVICES as readonly string[]).includes(s)
+/** The services Settings → Connections can connect today. */
+export const CONNECT_SERVICES = ['imap', 'github', 'stripe'] as const
+export type ConnectService = (typeof CONNECT_SERVICES)[number]
+export const isConnectService = (s: unknown): s is ConnectService => typeof s === 'string' && (CONNECT_SERVICES as readonly string[]).includes(s)
 
 /** One connection: the secret (null for a public GitHub repo read with no token) and plain settings (host, user, repo). */
 export interface OutsideKey {
@@ -32,7 +39,9 @@ export interface OutsideKey {
 
 interface KeyFile { v: 1; products: Record<string, Partial<Record<OutsideService, OutsideKey>>> }
 
-const ENV: Record<OutsideService, string> = { imap: 'MARKOS_IMAP_PASSWORD', github: 'MARKOS_GITHUB_TOKEN', stripe: 'MARKOS_STRIPE_KEY' }
+/** The env overrides. None for `github_write` (D105): MARKOS_GITHUB_WRITE_TOKEN is never read. */
+const ENV: Partial<Record<OutsideService, string>> = { imap: 'MARKOS_IMAP_PASSWORD', github: 'MARKOS_GITHUB_TOKEN', stripe: 'MARKOS_STRIPE_KEY' }
+const envValue = (service: OutsideService, env: Record<string, string | undefined>) => { const name = ENV[service]; return name ? (env[name] ?? '').trim() : '' }
 
 export const outsideKeysFile = () => path.join(/*turbopackIgnore: true*/ supportDir(), 'outside-keys.json')
 
@@ -128,7 +137,7 @@ function writeFile(next: KeyFile): void {
  * when there is no override, or it passes.
  */
 export function envKeyProblem(service: OutsideService, env: Record<string, string | undefined> = process.env): string | null {
-  const override = (env[ENV[service]] ?? '').trim()
+  const override = envValue(service, env)
   if (!override) return null
   return service === 'github' ? githubTokenProblem(override) : service === 'stripe' ? stripeKeyProblem(override) : null
 }
@@ -137,7 +146,7 @@ export function envKeyProblem(service: OutsideService, env: Record<string, strin
 export function readOutsideKey(productId: string, service: OutsideService, env: Record<string, string | undefined> = process.env): OutsideKey | null {
   let stored: OutsideKey | undefined
   try { stored = readFile().products[productId]?.[service] } catch { stored = undefined }
-  const override = (env[ENV[service]] ?? '').trim()
+  const override = envValue(service, env)
   if (override && !envKeyProblem(service, env)) return { secret: override, config: stored?.config ?? {}, at: stored?.at ?? '' }
   return stored ?? null
 }

@@ -173,6 +173,10 @@ function nativeDb(cmd: 'dump' | 'restore', file: string) {
   })
 }
 
+/** The words Quality checks and Platform owned before 7a-1 retired them (D86). */
+const QA_WORDS = ['errors', 'broken pages', 'crashes', 'testing', 'quality', 'reliability', 'regressions', 'things not working']
+const PLATFORM_WORDS = ['MarkOS failures', 'agent failures', 'slow or wasted AI calls', 'broken hand-offs', 'guardrails that keep tripping', 'improvements to how the team works']
+
 /** A backup as an older MarkOS would have written it: without these tables' COPY blocks. */
 function without(text: string, tables: string[]): string {
   let out = text
@@ -249,8 +253,8 @@ describe.skipIf(!usable)('Slice 3a-1 and 3a-4: the seats and decisions tables an
     const seats = await sql`select key, status, origin from seats order by key`
     expect(seats.map(s => s.key)).toEqual(['cfo', 'chief_of_staff', 'cmo', 'coo', 'cpo', 'cto', 'cx', 'data', 'ea', 'gate', 'platform', 'qa', 'sales', 'support'])
     expect(seats.every(s => s.origin === 'seed')).toBe(true)
-    // Every seat active, except the ones retired since (3b-4: Myra's calendar seat; 3b-5: the COO) and Support, off until you connect (6b-1).
-    expect(seats.filter(s => s.status !== 'active').map(s => [s.key, s.status])).toEqual([['coo', 'retired'], ['ea', 'retired'], ['support', 'off']])
+    // Every seat active, except the ones retired since (3b-4: Myra's calendar seat; 3b-5: the COO; 7a-1: Quality checks and Platform) and Support, off until you connect (6b-1).
+    expect(seats.filter(s => s.status !== 'active').map(s => [s.key, s.status])).toEqual([['coo', 'retired'], ['ea', 'retired'], ['platform', 'retired'], ['qa', 'retired'], ['support', 'off']])
     const [cos] = await sql`select owns from seats where key = 'chief_of_staff'`
     expect(cos.owns).toEqual(expect.arrayContaining(['what is stuck or overdue', 'what is waiting on the founder', 'deadlines']))
     const decisions = await sql`select key, kind, state, answer_directive_id from decisions where night_id = ${night} or directive_id = ${waiting} order by key`
@@ -316,6 +320,10 @@ describe.skipIf(!usable)('Slice 3b: a backup from before 3b restores (native)', 
     await sql`update seats set status = 'active', name = 'Operations', owns = ${COO_OWNS} where key = 'coo'`
     await sql`update seats set owns = ${COS_OWNS} where key = 'chief_of_staff'`
     await sql`update seats set reports_to = 'coo' where key = 'cx'`
+    // And Quality checks and Platform at work with their words, as every install before 7a had them.
+    await sql`update seats set owns = array(select o from unnest(owns) o where o <> all(${QA_WORDS})) where key = 'cto'`
+    await sql`update seats set status = 'active', name = 'Quality checks', owns = ${QA_WORDS} where key = 'qa'`
+    await sql`update seats set status = 'active', name = 'Platform', owns = ${PLATFORM_WORDS} where key = 'platform'`
     const [c] = await sql`insert into tasks (exec, task, origin, status) values ('coo', 'TEST: restore 3b chase the deadlines', 'night', 'waiting') returning id`
     cooTask = c.id
     const [g1] = await sql`insert into gaps (directive_id, capability, why, created_at) values (${ask}, 'legal_filing', 'TEST: restore 3b', now()) returning id`
@@ -371,7 +379,8 @@ describe.skipIf(!usable)('Slice 3b: a backup from before 3b restores (native)', 
     const by = Object.fromEntries(rows.map(x => [x.key, x]))
     expect([by.coo.status, by.coo.name]).toEqual(['retired', 'Operations (retired)'])
     expect(by.coo.owns).toEqual(['operations', 'schedules', 'coordination across products', 'testers and programmes'])
-    expect(by.chief_of_staff.owns).toEqual([...COS_OWNS, 'what is stuck or overdue', 'what is waiting on the founder', 'deadlines'])
+    // The COO's record questions, then Platform's words (7a-1), each once.
+    expect(by.chief_of_staff.owns).toEqual([...COS_OWNS, 'what is stuck or overdue', 'what is waiting on the founder', 'deadlines', ...PLATFORM_WORDS])
     expect(by.cx.reports_to).toBe('chief_of_staff')
     const [t] = await sql`select status, error_message, cannot_do_reason from tasks where id = ${cooTask}`
     expect(t).toEqual({ status: 'cannot_do', error_message: 'This seat was retired', cannot_do_reason: 'other' })
@@ -652,10 +661,10 @@ describe.skipIf(!usable)('Slice 4b-4: a tripped seat through a restore (native)'
   const full = path.join(tmp, 'full.sql.gz')
   let health = ''
   beforeAll(async () => {
-    await sql`update seats set tripped_at = '2100-03-03T22:00:00Z', tripped_reason = 'TEST: restore tripped' where key = 'qa'`
+    await sql`update seats set tripped_at = '2100-03-03T22:00:00Z', tripped_reason = 'TEST: restore tripped' where key = 'cpo'`
     // The backup has Analytics on and Engineering untripped, so rule 16's test (5a-5) proves the keep.
     await sql`update seats set status = 'active', tripped_at = null, tripped_reason = null where key in ('data', 'cto')`
-    const [d] = await sql`insert into decisions (key, kind, seat, question, options, created_at) values ('health:seat:qa:TEST-restore', 'health', 'qa', 'TEST: restore health card', '[]', now()) returning id`
+    const [d] = await sql`insert into decisions (key, kind, seat, question, options, created_at) values ('health:seat:cpo:TEST-restore', 'health', 'cpo', 'TEST: restore health card', '[]', now()) returning id`
     health = d.id
     const r = nativeDb('dump', full)
     if (r.status !== 0) throw new Error(`dump failed: ${r.stderr}`)
@@ -663,15 +672,15 @@ describe.skipIf(!usable)('Slice 4b-4: a tripped seat through a restore (native)'
   afterAll(async () => {
     nativeDb('restore', full)
     fs.rmSync(tmp, { recursive: true, force: true })
-    await sql`update seats set tripped_at = null, tripped_reason = null, trip_cleared_at = null where key = 'qa'`
+    await sql`update seats set tripped_at = null, tripped_reason = null, trip_cleared_at = null where key = 'cpo'`
     await sql`delete from decisions where id = ${health}`
   })
 
   it('a backup with a tripped seat restores it tripped, with its health card (a restore never loosens a trip)', async () => {
-    await sql`update seats set tripped_at = null, tripped_reason = null where key = 'qa'`
+    await sql`update seats set tripped_at = null, tripped_reason = null where key = 'cpo'`
     const r = nativeDb('restore', full)
     expect(r.status, r.stderr).toBe(0)
-    const [s] = await sql`select status, tripped_at, tripped_reason from seats where key = 'qa'`
+    const [s] = await sql`select status, tripped_at, tripped_reason from seats where key = 'cpo'`
     expect(s.status).toBe('active')
     expect(s.tripped_at).not.toBeNull()
     expect(s.tripped_reason).toBe('TEST: restore tripped')
@@ -765,7 +774,7 @@ describe.skipIf(!usable)('Slice 4b-4: a tripped seat through a restore (native)'
 
   it('a backup from before 4b-4 (no trip columns in COPY seats) restores with no seat tripped', async () => {
     // Nothing tripped now either: rule 16 (5a-5) keeps a live trip through any restore.
-    await sql`update seats set tripped_at = null, tripped_reason = null where key = 'qa'`
+    await sql`update seats set tripped_at = null, tripped_reason = null where key = 'cpo'`
     const text = zlib.gunzipSync(fs.readFileSync(full)).toString('utf8')
     const old = path.join(tmp, 'before-4b4.sql.gz')
     const before = ['tripped_at', 'tripped_reason', 'trip_cleared_at'].reduce((t, c) => withoutColumn(t, 'seats', c), without(text, ['decisions']))
@@ -919,6 +928,59 @@ describe.skipIf(!usable)('Slice 6a-3: hired seats through a restore (native, rul
     for (const f of ['scripts/native-db.mjs', 'scripts/restore-data.sh']) {
       expect(readSource(path.join(repo, f)), f).toContain(`filter (where status in ('off', 'retired') or tripped_at is not null`)
     }
+  })
+})
+
+describe.skipIf(!usable)('Slice 7a-1: a backup from before 7a (native, rules 31 and 35)', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'markos-7a-restore-'))
+  const base = path.join(tmp, 'base.sql.gz')
+  const pre7a = path.join(tmp, 'pre-7a.sql.gz')
+  const QA = QA_WORDS
+  const PLATFORM = PLATFORM_WORDS
+  let qaTask = ''
+  let platformTask = ''
+  beforeAll(async () => {
+    let r = nativeDb('dump', base)
+    if (r.status !== 0) throw new Error(`dump failed: ${r.stderr}`)
+    // As a 6b install had them: both seats at work, owning their words, with open work.
+    await sql`update seats set owns = array(select o from unnest(owns) o where o <> all(${QA})), capabilities = array_remove(capabilities, 'web') where key = 'cto'`
+    await sql`update seats set owns = array(select o from unnest(owns) o where o <> all(${PLATFORM})) where key = 'chief_of_staff'`
+    await sql`update seats set status = 'active', name = 'Quality checks', owns = ${QA} where key = 'qa'`
+    await sql`update seats set status = 'active', name = 'Platform', owns = ${PLATFORM} where key = 'platform'`
+    const [a] = await sql`insert into tasks (exec, task, origin, status) values ('qa', 'TEST: restore 7a check the pages', 'night', 'queued') returning id`
+    const [b] = await sql`insert into tasks (exec, task, origin, status) values ('platform', 'TEST: restore 7a slow calls', 'night', 'waiting') returning id`
+    qaTask = a.id
+    platformTask = b.id
+    r = nativeDb('dump', pre7a)
+    if (r.status !== 0) throw new Error(`dump failed: ${r.stderr}`)
+  })
+  afterAll(async () => {
+    nativeDb('restore', base)
+    fs.rmSync(tmp, { recursive: true, force: true })
+    await sql`delete from tasks where id in ${sql([qaTask, platformTask].filter(Boolean))}`
+  })
+
+  it('restores Quality checks and Platform retired, with their words at Engineering and Myra (each once) and their open work closed, even over an install where they are still at work', async () => {
+    // Restored straight over the 6b-like world (both still active here), so the retirement comes
+    // from markos_ensure_seats in the after-restore step, not from today's rows (rule 22).
+    const r = nativeDb('restore', pre7a)
+    expect(r.status, r.stderr).toBe(0)
+    const rows = await sql`select key, status, name, owns from seats where key in ('qa', 'platform') order by key`
+    expect(rows.map(x => [x.key, x.status, x.name, x.owns])).toEqual([
+      ['platform', 'retired', 'Platform (retired)', []],
+      ['qa', 'retired', 'Quality checks (retired)', []],
+    ])
+    const owns = async (key: string) => (await sql`select owns from seats where key = ${key}`)[0].owns as string[]
+    const cto = await owns('cto')
+    const cos = await owns('chief_of_staff')
+    for (const w of QA) expect(cto.filter(x => x === w), w).toHaveLength(1)
+    expect((await sql`select capabilities from seats where key = 'cto'`)[0].capabilities).toContain('web')
+    for (const w of PLATFORM) expect(cos.filter(x => x === w), w).toHaveLength(1)
+    const tasks = await sql`select exec, status, error_message from tasks where id in ${sql([qaTask, platformTask])} order by exec`
+    expect(tasks.map(t => [t.exec, t.status, t.error_message])).toEqual([
+      ['platform', 'cannot_do', 'This seat was retired'],
+      ['qa', 'cannot_do', 'This seat was retired'],
+    ])
   })
 })
 

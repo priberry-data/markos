@@ -1,0 +1,74 @@
+import path from 'node:path'
+import { MARKOS_PRIVATE_FILES, ruleDir, SECRET_FILE_GLOBS } from '@/lib/llm/providers/claude-code'
+
+// Slice 7a-3 (D92): the AI Engineer's Claude Code argv. A pure function. Five file tools and no
+// others (no Bash, no web, no Task, no MCP), allowed only inside the copy, with every secret file,
+// the copy's git pointer, the Engineer's git folders, MarkOS's folder and the home credential paths
+// denied. No --add-dir: the working folder is the copy.
+// Paths use `//`, which Claude Code's permission rules read as filesystem-absolute (ruleDir, as
+// lib/llm/providers/claude-code.ts writes them). Whether Glob and Grep take path rules, and the
+// settings-source flag, are A49/A64: the hand gate (the coordinator's) confirms both.
+
+export const ENGINEER_TOOLS = ['Read', 'Glob', 'Grep', 'Edit', 'Write'] as const
+/** The tools whose deny rules carry paths (Claude Code applies Read's denies to Glob and Grep too, best effort). */
+const PATH_DENY_TOOLS = ['Read', 'Edit', 'Write'] as const
+export const MAX_TURNS = 40
+/** Leaves out every settings file (yours, the repo's, the copy's local one): only these flags rule (A49). */
+export const SETTING_SOURCES: [string, string] = ['--setting-sources', '']
+
+/** Home folders and files that hold credentials, never readable or writable by the agent. */
+export const HOME_CREDENTIALS = ['.ssh', '.config/gh', '.aws', '.npmrc', '.netrc', '.git-credentials', '.docker', '.kube', '.gnupg',
+  '.config/gcloud', '.azure', '.claude/.credentials.json', 'Library/Keychains'] as const
+
+export interface EngineerArgsInput {
+  /** The copy's work tree (the working folder). */
+  copy: string
+  model: string
+  system: string
+  /** The Engineer's folder (its git folders are denied). */
+  engineerRoot: string
+  /** MarkOS's support folder (denied whole). */
+  support: string
+  home: string
+  maxTurns?: number
+  platform?: string
+}
+
+export function engineerArgs(i: EngineerArgsInput): string[] {
+  const platform = i.platform ?? process.platform
+  const p = (dir: string) => `/${ruleDir(dir, platform)}`
+  const join = platform === 'win32' ? path.win32.join : path.posix.join
+  const copy = p(i.copy)
+  const allowed = ENGINEER_TOOLS.map(t => `${t}(${copy}/**)`)
+  const denyPaths = [
+    // Secret files inside the copy and everywhere.
+    ...SECRET_FILE_GLOBS.map(g => `${copy}/${g}`),
+    ...SECRET_FILE_GLOBS.map(g => `//${g}`),
+    // The copy's git pointer, and the Engineer's git folders.
+    `${copy}/.git`, `${copy}/.git/**`, `${p(join(i.engineerRoot, 'git'))}/**`,
+    // MarkOS's whole folder, and its private files by name.
+    `${p(i.support)}/**`,
+    ...[...MARKOS_PRIVATE_FILES, 'ai-policy.json'].map(f => p(join(i.support, f))),
+    // The home credential paths.
+    ...HOME_CREDENTIALS.flatMap(c => [p(join(i.home, c)), `${p(join(i.home, c))}/**`]),
+  ]
+  const denied = PATH_DENY_TOOLS.flatMap(t => denyPaths.map(d => `${t}(${d})`))
+  return [
+    '-p',
+    '--output-format', 'stream-json',
+    '--verbose',
+    '--no-session-persistence',
+    '--safe-mode',
+    '--restricted',
+    '--strict-mcp-config',
+    '--disable-slash-commands',
+    '--permission-mode', 'dontAsk',
+    '--model', i.model,
+    '--max-turns', String(i.maxTurns ?? MAX_TURNS),
+    '--system-prompt', i.system,
+    '--tools', ENGINEER_TOOLS.join(','),
+    '--allowedTools', allowed.join(','),
+    '--disallowedTools', denied.join(','),
+    ...SETTING_SOURCES,
+  ]
+}

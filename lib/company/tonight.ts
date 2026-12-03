@@ -59,8 +59,9 @@ export function teamPayer(refs: ModelRef[], billedOff = false): { payer: Payer; 
 /** A marketing pass: the five marketing seats, and Sales' prospecting after it (round 3). */
 const MARKETING_SEATS: AgentKey[] = ['research', 'strategy', 'content', 'search', 'distribution', 'sales']
 /** Each product's reports, in the night's order, and the portfolio's (night.ts PORTFOLIO_REPORTS). */
-const PRODUCT_REPORTS: AgentKey[] = ['data', 'qa', 'cpo', 'cto', 'cmo', 'sales', 'cx']
-const PORTFOLIO_REPORT_SEATS: AgentKey[] = ['cfo', 'platform']
+// 7a-1: Quality checks and Platform retired, so neither reports (night.ts PRODUCT_REPORTS).
+const PRODUCT_REPORTS: AgentKey[] = ['data', 'cpo', 'cto', 'cmo', 'sales', 'cx']
+const PORTFOLIO_REPORT_SEATS: AgentKey[] = ['cfo']
 
 /**
  * Tonight's plan, from what's in the database now. `start`: when the night starts (now for a

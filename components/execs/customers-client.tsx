@@ -1,7 +1,7 @@
 'use client'
 
 // The Customer team's page (customers you add, conversations you paste, drafts you approve)
-// and Quality checks' issue status. Moved here from office-client.tsx when the meetings pages
+// and the live page checks' issue status. Moved here from office-client.tsx when the meetings pages
 // went (Slice 3b-4). A pasted conversation goes to the Customer team, and the work made from it
 // is marked as a customer's words (lib/engine/execs/customers.ts).
 import { useState } from 'react'

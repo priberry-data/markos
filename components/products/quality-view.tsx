@@ -1,13 +1,14 @@
-// Quality checks' view for one product (moved from app/(dashboard)/team/[seat]/quality/page.tsx in 6a-4).
+// The live pages view for one product (moved from the seat page in 6a-4; Engineering's Live pages tab since 7a-1).
 import { Bug } from 'lucide-react'
 import { db } from '@/lib/db'
 import { Card, PageHeader, Pill, SectionTitle, tone } from '@/components/engine/ui'
 import { IssueStatus } from '@/components/execs/customers-client'
 import type { ActiveProduct } from '@/lib/products/active'
+import { issueFrom } from '@/lib/ui/seats'
 
 const SEV = { critical: 'red', high: 'red', medium: 'amber', low: 'default' } as const
 
-/** Quality checks' view for one product: the seat view (the active product) and a product's Code tab (6a-4). */
+/** The live pages view for one product: Engineering's Live pages tab (the active product) and a product's Code tab (6a-4). */
 export async function QualityView({ product }: { product: ActiveProduct }) {
   const supabase = db()
   const [{ data: issues }, { data: checks }] = await Promise.all([
@@ -21,10 +22,10 @@ export async function QualityView({ product }: { product: ActiveProduct }) {
   const closed = (issues ?? []).filter(i => i.status !== 'open')
   return (
     <div className="p-8 max-w-4xl space-y-6">
-      <PageHeader icon={Bug} title="Quality" subtitle={`${product.name} · QA checks the live product every night, reads what changed, and files what's broken. Reports to the CTO.`} />
+      <PageHeader icon={Bug} title="Live pages" subtitle={`${product.name} · The Checker looks at the live product every night and files what's broken for Engineering.`} />
       <Card>
         <SectionTitle>Live pages</SectionTitle>
-        {latest.size === 0 ? <p className={tone.muted}>Not checked yet — QA runs with the night shift.</p> : (
+        {latest.size === 0 ? <p className={tone.muted}>Not checked yet — the Checker looks with the night shift.</p> : (
           <div className="space-y-1.5">
             {[...latest.values()].map(c => (
               <p key={c.url as string} className="text-sm text-mk-body flex flex-wrap gap-2 items-center">
@@ -45,7 +46,7 @@ export async function QualityView({ product }: { product: ActiveProduct }) {
                 <div className="flex flex-wrap items-center gap-2">
                   <Pill color={SEV[i.severity as keyof typeof SEV]}>{i.severity}</Pill>
                   <p className="text-sm text-mk-text flex-1">{i.title}</p>
-                  <span className="text-[11px] text-mk-muted">from {i.origin}</span>
+                  <span className="text-[11px] text-mk-muted">from {issueFrom(i.origin)}</span>
                   <IssueStatus id={i.id} status={i.status} />
                 </div>
                 {i.evidence && <p className="text-xs text-mk-muted mt-1">{i.evidence}</p>}

@@ -13,6 +13,8 @@ export default defineConfig({
     include: ['tests/**/*.test.ts'],
     environment: 'node',
     setupFiles: ['tests/setup-env.ts'],
+    // Fails the run if your real home's git config, ssh folder, LaunchAgents or shell files changed.
+    globalSetup: ['tests/canary.ts'],
     // Engine tests share the local database; run files one at a time.
     fileParallelism: false,
     // Integration tests hit the local database, which is slower while the dev

@@ -18,7 +18,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { AGENTS, AGENT_KEYS, modelFor, parseRef, refToString, teamDefault, type AgentKey } from '@/lib/llm/models'
 import { supportDir } from '@/lib/utils/app-dirs'
-import { RETIRED_SEAT_KEYS } from '@/lib/engine/schemas'
+import { RETIRED_AGENT_KEYS } from '@/lib/engine/schemas'
 import { confirmHere, fallbackAllowed, onThisComputer } from './local'
 
 /** One full-size Test of a model (4a-3). */
@@ -108,9 +108,12 @@ export function updateAiPolicy(patch: Partial<AiPolicy>): AiPolicy {
 // computer, so the derived value comes from the file instead. On globalThis, like call.ts's stores.
 const shared = globalThis as { __markosModelsLoaded?: boolean }
 
-/** The seats and agents whose models decide the derived value: everything that can still work. */
+/**
+ * The seats and agents whose models decide the derived value: everything that can still work.
+ * `platform` stays (7a-1): Security runs as it, so its model can still send calls off this computer.
+ */
 export function workingAgents(): AgentKey[] {
-  return AGENT_KEYS.filter(k => !RETIRED_SEAT_KEYS.includes(k))
+  return AGENT_KEYS.filter(k => !RETIRED_AGENT_KEYS.includes(k))
 }
 
 /** Every working seat's model is on this computer. Needs the models loaded. */

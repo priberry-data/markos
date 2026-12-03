@@ -140,7 +140,7 @@ export async function firstResults(): Promise<FirstResult[]> {
     const { data: rows } = await supabase.from('qa_checks').select('ok').eq('product_id', p.id).gte('checked_at', since)
     const n = rows?.length ?? 0
     const failing = (rows ?? []).filter(r => !r.ok).length
-    out.push({ at: last.checked_at as string, text: `Quality checks looked at ${n} page${n === 1 ? '' : 's'} of ${p.name as string}: ${failing ? `${failing} failing` : 'all up'}. No AI was used.` })
+    out.push({ at: last.checked_at as string, text: `The Checker looked at ${n} live page${n === 1 ? '' : 's'} of ${p.name as string}: ${failing ? `${failing} failing` : 'all up'}. No AI was used.` })
   }
   return out
 }

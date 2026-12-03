@@ -95,7 +95,9 @@ export const TEMPLATES: readonly Template[] = [
   },
   {
     key: 'ai_engineer', name: 'AI Engineer', role: 'would write code changes for you to review', short: 'AI Engineer',
-    runsAs: 'platform', capabilities: [], words: [], wordsFrom: {},
+    // Runs as `cto` for display (7a-1, D88): `platform` is Security's, and `ai_engineer` can't be an
+    // AI key (the closed list in lib/llm/models.ts). Its runner records its own calls (7a-3).
+    runsAs: 'cto', capabilities: [], words: [], wordsFrom: {},
     looksAt: 'Planned.',
     never: 'Planned · in a later release.',
     firstWeek: 'Until then, Engineering writes fixes as text for you to apply.',

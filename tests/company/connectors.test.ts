@@ -464,10 +464,8 @@ describe('the scorecard watches a connector number at 0 calls', () => {
     expect(panel.lines).toContain('MRR is list prices before discounts, coupons and tax; trials and tiered or metered prices are not counted.')
   })
 
-  it('the night reads connections before the reports, at 0 calls (source pin)', () => {
-    const night = readSource('lib/engine/execs/night.ts')
-    expect(night.indexOf('`Read connections · ${p.name}`')).toBeGreaterThan(0)
-    expect(night.indexOf('`Read connections · ${p.name}`')).toBeLessThan(night.indexOf('// 5. Every exec reports.'))
+  // The night's order (connections before the reports) is checked by running nights: night-6b.test.ts (7a-0).
+  it('the connection readers make no write request and log nothing (source pin)', () => {
     for (const f of ['lib/company/connectors/github.ts', 'lib/company/connectors/stripe.ts']) {
       const src = readSource(f)
       expect(src, f).not.toMatch(/\bfetch\(|method:\s*'(POST|PUT|PATCH|DELETE)'|console\./)

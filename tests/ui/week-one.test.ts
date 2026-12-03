@@ -133,13 +133,13 @@ describe('week one', () => {
     expect(el[0]).not.toMatch(/data-surface/)
   })
 
-  it('Team on a fresh install: only week-one regions, the Chief of Staff and “10 more”', () => {
+  it('Team on a fresh install: only week-one regions, the Chief of Staff and “8 more” (7a-1: Quality checks and Platform retired)', () => {
     const view = rosterFrom({ paused: false, status: {}, failed: {}, callsToday: {}, activeThisWeek: [], needs: {} })
     const html = renderToStaticMarkup(createElement(TeamScreen, { view }))
     const got = surfacesIn(html)
     for (const s of got) expect(WEEK_ONE as readonly string[], s).toContain(s)
     expect(got).toEqual(expect.arrayContaining(['team-working', 'team-more']))
-    expect(html).toContain('10 more join when there’s work')
+    expect(html).toContain('8 more join when there’s work')
     for (const gone of [/open roles/i, /Scoreboard/i, /notification/i]) expect(html).not.toMatch(gone)
     // 6a-3: the tile line and "+ Add a role", and no proposal: nothing seeds a hire card, and only
     // gaps, a typed ask naming a role, or your own click on "+ Add a role" make one.

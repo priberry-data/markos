@@ -28,8 +28,6 @@ export const SEAT_NAMES: Record<SeatKey, SeatName> = {
   data: { name: 'Analytics', role: 'Data', short: 'Analytics' },
   cpo: { name: 'Product', role: 'CPO', short: 'Product' },
   cto: { name: 'Engineering', role: 'CTO', short: 'Engineering' },
-  qa: { name: 'Quality checks', role: 'QA', short: 'Quality checks' },
-  platform: { name: 'Platform', role: 'keeps MarkOS itself working', short: 'Platform' },
   cx: { name: 'Customers', role: 'Customer team', short: 'Customers' },
   // Support (6b-1): a seed seat, off until you connect the inbox or paste an email.
   support: { name: 'Support', role: 'reads customer messages and drafts replies', short: 'Support' },
@@ -38,15 +36,22 @@ export const SEAT_NAMES: Record<SeatKey, SeatName> = {
   ...Object.fromEntries(HIREABLE.map(t => [t.key, { name: t.name, role: t.role, short: t.short }])) as Record<HireKey, SeatName>,
 }
 
-/** Seats MarkOS retired: their old rows keep this name, and their page goes to the seat that took over. */
-export const RETIRED_SEATS: Record<string, { name: string; to: SeatKey }> = {
+/**
+ * Seats MarkOS retired: their old rows keep this name, and their page goes to the seat that took
+ * over (`href` when that's not a seat's room). 7a-1 (D86): Quality checks' page goes to Engineering's
+ * Live pages tab, and Platform's (it watched MarkOS itself) to What happened.
+ */
+export const RETIRED_SEATS: Record<string, { name: string; to: SeatKey; href?: string }> = {
   ea: { name: 'Myra (calendar, retired)', to: 'chief_of_staff' },
   coo: { name: 'Operations (retired)', to: 'chief_of_staff' },
+  qa: { name: 'Quality checks (retired)', to: 'cto', href: '/team/cto/live-pages' },
+  platform: { name: 'Platform (retired)', to: 'chief_of_staff', href: '/what-happened' },
 }
 
 /** Where a retired seat's page goes now, or null. */
 export function retiredSeatPage(seat: string): string | null {
-  return Object.prototype.hasOwnProperty.call(RETIRED_SEATS, seat) ? `/team/${RETIRED_SEATS[seat].to}` : null
+  if (!Object.prototype.hasOwnProperty.call(RETIRED_SEATS, seat)) return null
+  return RETIRED_SEATS[seat].href ?? `/team/${RETIRED_SEATS[seat].to}`
 }
 
 export function isSeat(seat: string | null | undefined): seat is SeatKey {
@@ -58,6 +63,15 @@ export function isSeat(seat: string | null | undefined): seat is SeatKey {
  * like "Your Chief of Staff passed it on" use the role, and Team shows "Myra · Chief of Staff"),
  * "You" for the founder, a retired seat's old name, or null for anything else.
  */
+/**
+ * Where an issue came from, in the screen's words (7a-1, D86): the live page checks file theirs as
+ * `monitor`, and older ones carry `qa` as stored data; both read "live page check".
+ */
+export function issueFrom(origin: string): string {
+  if (origin === 'qa' || origin === 'monitor') return 'live page check'
+  return seatName(origin) ?? origin
+}
+
 export function seatName(seat: string | null | undefined): string | null {
   if (seat === 'founder') return 'You'
   if (seat === 'system') return 'MarkOS'

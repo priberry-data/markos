@@ -17,6 +17,16 @@ export function githubTokenProblem(token: string): string | null {
   return null
 }
 
+export const CLASSIC_WRITE_TOKEN_REFUSED = 'Classic tokens reach every repo you can. Make a fine-grained token for this one repo.'
+
+/** Why the AI Engineer's write token is refused (7a-4, D105), or null: fine-grained `github_pat_` only, never empty. */
+export function githubWriteTokenProblem(token: string): string | null {
+  const t = token.trim()
+  if (/^gh[pousr]_/.test(t)) return CLASSIC_WRITE_TOKEN_REFUSED
+  if (!/^github_pat_[A-Za-z0-9_]{20,255}$/.test(t)) return GITHUB_TOKEN_SHAPE
+  return null
+}
+
 /** Why a Stripe key is refused, or null when it is a restricted key. */
 export function stripeKeyProblem(key: string): string | null {
   const k = key.trim()

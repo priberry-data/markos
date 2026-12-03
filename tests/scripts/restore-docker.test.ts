@@ -165,6 +165,35 @@ describe.skipIf(!!reason)(`the Docker restore script under docker and supabase s
     expect(await cmoOwns()).toContain('brand')
   }, 240_000)
 
+  it('rule 35 (7a-1): a backup from before 7a, with Quality checks and Platform at work, restores them retired, their words with Engineering and Myra, their open work closed', async () => {
+    const QA = ['errors', 'broken pages', 'crashes', 'testing', 'quality', 'reliability', 'regressions', 'things not working']
+    const PLATFORM = ['MarkOS failures', 'agent failures', 'slow or wasted AI calls', 'broken hand-offs', 'guardrails that keep tripping', 'improvements to how the team works']
+    // The world as a 6b install had it.
+    await sql`update seats set owns = array(select o from unnest(owns) o where o <> all(${QA})), capabilities = array_remove(capabilities, 'web') where key = 'cto'`
+    await sql`update seats set owns = array(select o from unnest(owns) o where o <> all(${PLATFORM})) where key = 'chief_of_staff'`
+    await sql`update seats set status = 'active', name = 'Quality checks', owns = ${QA} where key = 'qa'`
+    await sql`update seats set status = 'active', name = 'Platform', owns = ${PLATFORM} where key = 'platform'`
+    const [t] = await sql`insert into tasks (exec, task, origin, status) values ('qa', 'TEST: docker pre-7a check the pages', 'night', 'queued') returning id`
+    const dump = runShim('docker', 'exec', 'supabase_db_markos-restore-test', 'pg_dump', '-U', 'postgres', '--data-only', '--schema=public', '--no-owner', '--no-privileges',
+      '--exclude-table=public.llm_calls', '--exclude-table=public.social_tokens', '--exclude-table=public.run_events', '--exclude-table=public.support_bodies', 'postgres')
+    expect(dump.status, dump.stderr).toBe(0)
+    const pre7a = path.join(tmp, 'pre-7a.sql.gz')
+    fs.writeFileSync(pre7a, zlib.gzipSync(dump.stdout))
+    const r = await restore(pre7a)
+    expect(r.status, `${r.stdout}\n${r.stderr}`).toBe(0)
+    const rows = await sql`select key, status, name, owns from seats where key in ('qa', 'platform') order by key`
+    expect(rows.map(x => [x.key, x.status, x.name, x.owns])).toEqual([
+      ['platform', 'retired', 'Platform (retired)', []],
+      ['qa', 'retired', 'Quality checks (retired)', []],
+    ])
+    const owns = async (key: string) => (await sql`select owns from seats where key = ${key}`)[0].owns as string[]
+    expect(await owns('cto')).toEqual(expect.arrayContaining(QA))
+    expect((await sql`select capabilities from seats where key = 'cto'`)[0].capabilities).toContain('web')
+    expect(await owns('chief_of_staff')).toEqual(expect.arrayContaining(PLATFORM))
+    const [task] = await sql`select status, error_message from tasks where id = ${t.id}`
+    expect(task).toEqual({ status: 'cannot_do', error_message: 'This seat was retired' })
+  }, 240_000)
+
   it('a damaged gzip changes nothing', async () => {
     await sql`insert into products (name, url) values ('TEST: before a damaged backup', 'https://damaged.example.test')`
     const bad = path.join(tmp, 'damaged.sql.gz')

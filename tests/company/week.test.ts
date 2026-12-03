@@ -41,7 +41,7 @@ const base = (over: Partial<WeekInput> = {}): WeekInput => ({
       { at: 'x', step: 'Repeat · S', seat: 'cto', status: 'skipped', detail: 'stopped', fault: 'stopped' },
     ] },
   ],
-  trips: ['qa'],
+  trips: ['sales'],
   couldnt: ['cpo', 'cpo'],
   flags: ['cmo'],
   customers: { notes: 2, pains: 3, requests: 1, bugs: 0 },
@@ -82,7 +82,7 @@ describe('weekView over a scripted week (pure)', () => {
       { seat: 'data', name: 'Analytics', line: '2 nights with faults (1 answers it couldn’t use, 1 nothing usable)' },
       { seat: 'cmo', name: 'Marketing', line: '1 draft flagged by the Checker' },
       { seat: 'cpo', name: 'Product', line: '2 couldn’t be done' },
-      { seat: 'qa', name: 'Quality checks', line: 'turned off by the seat breaker' },
+      { seat: 'sales', name: 'Sales', line: 'turned off by the seat breaker' },
     ])
     // Product's provider fault isn't Product's; your Stop isn't anyone's.
     expect(w.health.find(h => h.seat === 'cpo')?.line).not.toMatch(/fault/)

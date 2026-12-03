@@ -18,7 +18,7 @@
     { "path": "/investor", "kind": "redirect", "to": "/team/cfo/fundraising" },
     { "path": "/pipeline", "kind": "redirect", "to": "/team/sales/pipeline" },
     { "path": "/customers", "kind": "redirect", "to": "/team/cx/customers" },
-    { "path": "/quality", "kind": "redirect", "to": "/team/qa/quality" },
+    { "path": "/quality", "kind": "redirect", "to": "/team/cto/live-pages", "note": "Slice 7a-1: Quality checks retired; its live pages are Engineering's tab" },
     { "path": "/agents", "kind": "redirect", "to": "/team" },
     { "path": "/agent/:seat", "kind": "redirect", "to": "/team/:seat" },
     { "path": "/team", "kind": "kept" },

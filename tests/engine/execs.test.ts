@@ -264,7 +264,7 @@ describe('the night shift', () => {
     const execs = reports!.map(r => r.exec)
     for (const e of ['cpo', 'cto', 'cmo', 'sales']) expect(execs).toContain(e)
     // A scoped night never writes portfolio-wide reports: those would cover the founder's real products.
-    for (const e of ['cfo', 'coo', 'platform']) expect(execs).not.toContain(e)
+    for (const e of ['cfo', 'coo', 'platform', 'qa']) expect(execs).not.toContain(e)
 
     // Each step says who did it and when it began (What happened reads both).
     const steps = (night.log as Array<{ step: string; seat?: string; startedAt?: string; at: string }>).filter(l => l.step.startsWith('CMO report'))
@@ -296,8 +296,8 @@ describe('the night shift', () => {
     expect(reported).not.toContain('coo')
   })
 
-  it('a full night reports on the whole portfolio from finance and Platform only: no COO report (3b-5)', () => {
-    expect(PORTFOLIO_REPORTS).toEqual(['cfo', 'platform'])
+  it('a full night reports on the whole portfolio from finance only: no COO report (3b-5), no Platform report (7a-1)', () => {
+    expect(PORTFOLIO_REPORTS).toEqual(['cfo'])
   })
 
   it('stops cleanly at the plan’s usage limit and still leaves an honest brief', async () => {

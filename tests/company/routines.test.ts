@@ -265,8 +265,8 @@ describe('a run', () => {
   })
 
   it('caps: with a night cap of 4 AI calls (room for the repeat in the plan), the repeat’s step stops at the cap and its task waits in the queue', async () => {
-    // QA searches the web first (one call), so the busy deliver call meets the night's cap before its own.
-    const r = await makeRoutine(await finishedAsk({ parts: [{ exec: 'qa', task: 'TEST: routines check the signup flow' }] }), 'daily')
+    // Money searches the web first (one call), so the busy deliver call meets the night's cap before its own.
+    const r = await makeRoutine(await finishedAsk({ parts: [{ exec: 'cfo', task: 'TEST: routines check the signup flow' }] }), 'daily')
     // The AI is busy on every deliver call, so it retries until the night's cap stops it (the
     // planner's room fits the repeat; the night's cap still holds inside it).
     setFakeHandler(req => { seen.push(req); if (keys(req).includes('deliverable')) throw new ProviderError('busy', 'overloaded'); return { text: req.jsonSchema ? '{}' : 'ok' } })

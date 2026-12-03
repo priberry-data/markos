@@ -5,11 +5,11 @@
 // the repo), never the value.
 import { db } from '@/lib/db'
 import { nowIso } from '@/lib/utils/clock'
-import { deleteOutsideKey, envKeyProblem, hasOutsideKey, readOutsideKey, writeOutsideKey, type OutsideService } from './outside-keys'
+import { deleteOutsideKey, envKeyProblem, hasOutsideKey, readOutsideKey, writeOutsideKey, type ConnectService } from './outside-keys'
 import { githubTokenProblem, isTestKey, stripeKeyProblem } from './key-shapes'
 
 export interface ConnectionView {
-  service: OutsideService
+  service: ConnectService
   name: string
   connected: boolean
   /** Plain settings to show (the mailbox address, the repo, "test data"); never a key. */
@@ -20,9 +20,9 @@ export interface ConnectionView {
   envProblem: string | null
 }
 
-export const SERVICE_NAMES: Record<OutsideService, string> = { imap: 'Support inbox', github: 'GitHub', stripe: 'Stripe' }
+export const SERVICE_NAMES: Record<ConnectService, string> = { imap: 'Support inbox', github: 'GitHub', stripe: 'Stripe' }
 
-const ENV_NAMES: Record<OutsideService, string> = { imap: 'MARKOS_IMAP_PASSWORD', github: 'MARKOS_GITHUB_TOKEN', stripe: 'MARKOS_STRIPE_KEY' }
+const ENV_NAMES: Record<ConnectService, string> = { imap: 'MARKOS_IMAP_PASSWORD', github: 'MARKOS_GITHUB_TOKEN', stripe: 'MARKOS_STRIPE_KEY' }
 
 /** What Settings shows for one product: one row per service. */
 export function connectionsView(productId: string | null, env: Record<string, string | undefined> = process.env): ConnectionView[] {
@@ -83,7 +83,7 @@ async function productExists(productId: string): Promise<boolean> {
  * Connect: checks what was typed, by code, and saves it. Nothing is read from the service here
  * (Test does that). Returns code's words; never echoes the key.
  */
-export async function connectService(productId: string, service: OutsideService, body: Record<string, unknown>): Promise<ConnectResult> {
+export async function connectService(productId: string, service: ConnectService, body: Record<string, unknown>): Promise<ConnectResult> {
   if (!(await productExists(productId))) return { ok: false, error: 'Pick a product first.' }
   const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '')
   if (service === 'stripe') {
@@ -143,7 +143,7 @@ export async function connectService(productId: string, service: OutsideService,
 }
 
 /** Disconnect: removes the key from this computer. A key from the environment stays (it isn't MarkOS's to remove). */
-export async function disconnectService(productId: string, service: OutsideService): Promise<ConnectResult> {
+export async function disconnectService(productId: string, service: ConnectService): Promise<ConnectResult> {
   const had = deleteOutsideKey(productId, service)
   if (!had && hasOutsideKey(productId, service)) return { ok: false, error: `${SERVICE_NAMES[service]} is set by ${ENV_NAMES[service]} in .env.local. Remove it there.` }
   // Disconnect inbox (6b-2): with no inbox left on any product, Support goes back to waiting, off.
@@ -167,7 +167,7 @@ export const inboxTestText = (n: number) => `Read ${n} message${n === 1 ? '' : '
  * reads the last 7 days without changing anything (./support/imap.ts); GitHub and Stripe read their
  * numbers once (./connectors). Never echoes a key or the service's own error text.
  */
-export async function testService(productId: string, service: OutsideService): Promise<ConnectResult> {
+export async function testService(productId: string, service: ConnectService): Promise<ConnectResult> {
   if (!hasOutsideKey(productId, service)) return { ok: false, error: `${SERVICE_NAMES[service]} isn’t connected.` }
   if (service === 'imap') {
     const { InboxError, readInbox } = await import('./support/imap')

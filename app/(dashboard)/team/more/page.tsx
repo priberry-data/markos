@@ -29,10 +29,10 @@ const GROUPS: Array<{ key: Role['group']; title: string }> = [
 const HOW: Array<[string, string]> = [
   ['You set the goals', 'One company goal and a few per product, each with an owner, a number and a date. Everyone works toward them. Change them in Settings, under Goals.'],
   ['You say what you want', 'Type or speak in the Ask bar at the top of every page. Any words, any language. Asks shows what happened to each one.'],
-  ['Myra, your Chief of Staff, passes it on', 'Each part goes to the seat that owns it: marketing to Marketing, money to Money, bugs to Quality checks. A part no one on the team can do comes back to you as a card in Needs you.'],
-  ['Each seat does the work with its team', 'Marketing runs its specialists, Engineering has Quality checks and Platform, and the Customer team works under Myra. They hand work to each other, and every ask shows who did what.'],
+  ['Myra, your Chief of Staff, passes it on', 'Each part goes to the seat that owns it: marketing to Marketing, money to Money, bugs to Engineering. A part no one on the team can do comes back to you as a card in Needs you.'],
+  ['Each seat does the work with its team', 'Marketing runs its specialists, the Checker reads drafts and checks your live pages, and the Customer team works under Myra. They hand work to each other, and every ask shows who did what.'],
   ['Anything public comes to you', 'Posts, emails and pitches wait in Review, and nothing goes out until you approve it. Decisions wait in Needs you on Today.'],
-  ['Every night, the shift runs', 'Quality checks look at your live sites, the marketing team works on two products, every seat reports, and Myra, your Chief of Staff, writes the morning brief against your goals. You read it in What happened.'],
+  ['Every night, the shift runs', 'The Checker looks at your live sites, the marketing team works on two products, every seat reports, and Myra, your Chief of Staff, writes the morning brief against your goals. You read it in What happened.'],
 ]
 
 const card = 'rounded-2xl border border-mk-line bg-mk-card px-5 py-4'

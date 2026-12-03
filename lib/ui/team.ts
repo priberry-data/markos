@@ -34,7 +34,7 @@ export function callsBySeat(rows: Array<{ seat: string | null; agent: string; n?
 }
 
 const KIND_SEAT: Partial<Record<InboxItem['kind'], SeatKey>> = {
-  posts: 'cmo', outreach: 'cmo', strategy: 'cmo', pitches: 'sales', customer_emails: 'cx', bug: 'qa',
+  posts: 'cmo', outreach: 'cmo', strategy: 'cmo', pitches: 'sales', customer_emails: 'cx', bug: 'cto',
 }
 
 /** The seat a Needs-you item belongs to: a decision to the seat that recommends it. Setup, goals and your to-dos belong to nobody. */

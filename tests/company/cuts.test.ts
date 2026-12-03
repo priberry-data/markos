@@ -75,7 +75,7 @@ describe('what the cuts count (pure, 5b review)', () => {
     // Local time, as the night's date is: day d of a week in December 2026 at hh:mm.
     const at = (d: number, hh: number, mm = 0) => new Date(2026, 11, d, hh, mm).toISOString()
     const ran = (name: string) => [{ at: at(1, 3), step: `Marketing · ${name}`, status: 'done' as const }]
-    const short = (step: string, name: string) => [{ at: at(1, 3), step: `QA checks · ${name}`, status: 'done' as const }, { at: at(1, 3), step, status: 'done' as const }]
+    const short = (step: string, name: string) => [{ at: at(1, 3), step: `Live page checks · ${name}`, status: 'done' as const }, { at: at(1, 3), step, status: 'done' as const }]
     const nights = [
       { started_at: at(7, 2), log: ran('Side') },
       { started_at: at(7, 14), log: ran('Side') }, // Run now in the afternoon: the night of the 8th

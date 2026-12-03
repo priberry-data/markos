@@ -24,7 +24,8 @@ export const SEAT_VIEWS: Record<string, SeatView[]> = {
   cfo: [{ view: 'fundraising', label: 'Fundraising', when: 'fundraising' }],
   sales: [{ view: 'pipeline', label: 'Pipeline' }],
   cx: [{ view: 'customers', label: 'Customers' }],
-  qa: [{ view: 'quality', label: 'Quality' }],
+  // 7a-1 (D86): Quality checks retired; its live pages are Engineering's tab.
+  cto: [{ view: 'live-pages', label: 'Live pages' }],
 }
 
 export function seatViewHref(seat: string, view?: string): string {

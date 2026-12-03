@@ -24,7 +24,7 @@ const answer = (bad = false) => setFakeHandler(req => {
   if (Object.keys((req.jsonSchema?.properties ?? {}) as object).includes('deliverable')) return { text: bad ? '{not json' : DONE }
   return { text: req.jsonSchema ? '{}' : 'Working notes.' }
 })
-const run = async (tier: 'quick' | 'standard' | 'deep' | null, exec: 'qa' | 'data' = 'qa') => {
+const run = async (tier: 'quick' | 'standard' | 'deep' | null, exec: 'cfo' | 'data' = 'cfo') => {
   seen.length = 0
   const [id] = await createTasks([{ exec, productId, task: 'Check the signup flow', origin: 'night', tier }])
   await executeTask(id).catch(() => undefined)

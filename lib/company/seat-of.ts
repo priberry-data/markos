@@ -10,7 +10,7 @@ import type { SeatKey } from '@/lib/engine/execs/team-status'
 import { AGENT_KEYS, parseRef } from '@/lib/llm/models'
 import type { ModelRef } from '@/lib/llm/types'
 import { isSeat, seatName } from '@/lib/ui/seats'
-import { ownsItsRuns } from '@/lib/engine/schemas'
+import { ENGINEER_KEY, RETIRED_SEAT_TEXT, ownsItsRuns } from '@/lib/engine/schemas'
 import { currentItem } from './item-scope'
 
 /**
@@ -24,8 +24,17 @@ const MARKETING_AGENTS = ['research', 'strategy', 'content', 'search', 'distribu
  * counts toward Marketing; fundraising (`investor`) toward Money, where its page lives
  * (/team/cfo/fundraising). Product intake and the assistant are nobody's seat: null.
  */
+/**
+ * The seats MarkOS retired in 7a-1 (D86). Their keys are no longer seats on Team, but a call made as
+ * one still belongs to it: outside a hired seat's run it is refused (the seat isn't active), and an
+ * old llm_calls row still counts toward it. `platform` is Security's AI key: inside Security's own
+ * run seatOfCall gives `security`, so Security's calls still run.
+ */
+const RETIRED_IN_7A: readonly string[] = ['qa', 'platform']
+
 export function seatForAgent(agent: string): SeatKey | null {
   if (isSeat(agent)) return agent
+  if (RETIRED_IN_7A.includes(agent)) return agent as SeatKey
   if (agent === 'director') return 'gate'
   if (MARKETING_AGENTS.includes(agent)) return 'cmo'
   if (agent === 'investor') return 'cfo'
@@ -54,6 +63,9 @@ export function seatOfCall(agent: string): SeatKey | null {
  * run is that seat's, the Checker's and Myra's excepted; any other call is seatForAgent(agent).
  */
 export function seatOfRow(agent: string, runSeat: string | null | undefined): SeatKey | null {
+  // The AI Engineer runs as `cto` (D88): a call in its run is its own (7a-3). It joins ownsItsRuns
+  // with HIRE_KEYS in 7b-1; until then it is named here, and nothing makes such a run but its runner.
+  if (runSeat === ENGINEER_KEY) return ENGINEER_KEY as unknown as SeatKey
   const own = seatForAgent(agent)
   if (!ownsItsRuns(runSeat) || own === 'gate' || own === 'chief_of_staff') return own
   return runSeat
@@ -159,6 +171,8 @@ async function seatOn(seat: string): Promise<boolean> {
 /** Why a call of this seat is refused: off by you, or by the seat breaker (then it says so). */
 async function offError(seat: string): Promise<SeatOff> {
   const name = seatName(seat) ?? seat
+  // A seat MarkOS retired (7a-1) never comes back on, so the words don't offer it.
+  if (RETIRED_IN_7A.includes(seat)) return new SeatOff(seat, `${name}: ${RETIRED_SEAT_TEXT.toLowerCase()}, so it makes no AI calls.`)
   const tripped = !shared.__markosSeatOffNow?.has(seat) && (await seatStates()).tripped.has(seat)
   return tripped
     ? new SeatOff(seat, `${name} is off after 3 failed nights: it makes no AI calls until you turn it back on in Settings.`, true)

@@ -12,7 +12,7 @@ const night = (log: LogEntry[]): NightInfo => ({ id: 'n1', status: 'completed', 
 
 describe('What happened: one night as rows', () => {
   const log: LogEntry[] = [
-    { startedAt: T(0), at: T(5), seat: 'qa', step: 'QA checks · Acme', status: 'done', detail: '4 pages checked, all up' },
+    { startedAt: T(0), at: T(5), seat: 'gate', step: 'Live page checks · Acme', status: 'done', detail: '4 pages checked, all up' },
     { startedAt: T(5), at: T(15), seat: 'data', step: 'Data · Acme', status: 'done', detail: 'Core numbers computed from the database' },
     { startedAt: T(15), at: T(30), seat: 'cmo', step: 'Marketing · Acme', status: 'done', detail: 'content completed' },
     { startedAt: T(30), at: T(40), seat: 'sales', step: 'Sales · find 8 new organisations worth approaching', status: 'failed', detail: 'No source found' },
@@ -30,7 +30,7 @@ describe('What happened: one night as rows', () => {
     expect(rows.map(r => r.step)).toEqual(log.map(l => l.step))
     expect(rows.map(r => r.calls)).toEqual([0, 1, 3, 2, 1])
     expect(rows.map(r => r.word)).toEqual(['Done', 'Done', 'Done', "Couldn't do it", 'Done'])
-    expect(rows.map(r => r.seatLabel)).toEqual(['Quality checks', 'Analytics', 'Marketing', 'Sales', 'Marketing'])
+    expect(rows.map(r => r.seatLabel)).toEqual(['Checker', 'Analytics', 'Marketing', 'Sales', 'Marketing'])
     expect(rows[0].cost).toBeNull()
     expect(rows[2].cost).toBe('uses your Claude plan')
     // Where each step's output is.

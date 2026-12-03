@@ -57,11 +57,11 @@ export const ROLES: Role[] = [
   {
     key: 'gate', name: 'Checker', title: 'Checks drafts before you see them', reportsTo: 'You', group: 'office',
     purpose: 'Reads every draft before it reaches you, after the automatic checks, and flags what needs a second look.',
-    duties: ['Read each post, message, pitch and customer reply the team drafts', 'Flag claims the facts don’t support, generic filler and broken house rules', 'Ask the writer for one revision, then read the revised version once more'],
-    when: 'After each draft is written, by day and at night.',
+    duties: ['Read each post, message, pitch and customer reply the team drafts', 'Flag claims the facts don’t support, generic filler and broken house rules', 'Ask the writer for one revision, then read the revised version once more', 'Check each product’s live pages every night (code, not AI): status, errors on the page, speed, titles; file failures as issues for Engineering, and close them when the page recovers'],
+    when: 'After each draft is written, by day and at night. Live pages every night, first thing.',
     decidesAlone: ['Whether a draft passes its read or is flagged'],
     needsYou: ['Every draft still needs your Approve: a pass only lets it into Approve all'],
-    produces: ['A check on each draft: passed, flagged, or not checked yet'],
+    produces: ['A check on each draft: passed, flagged, or not checked yet', 'Live page checks and issues'],
   },
 
 
@@ -96,7 +96,7 @@ export const ROLES: Role[] = [
   {
     key: 'cto', name: 'CTO', title: 'Chief Technology Officer', reportsTo: 'You', group: 'execs',
     purpose: 'Keeps the products safe, reliable and shippable — read-only, it never changes code.',
-    duties: ['Read each repo for unfinished work, pending migrations, uncommitted changes and security notes', 'Review the issues QA files and propose fixes', 'Rank engineering work by risk × effort'],
+    duties: ['Read each repo for unfinished work, pending migrations, uncommitted changes and security notes', 'Review the issues the live page checks file, and the bugs customers report, and propose fixes', 'Rank engineering work by risk × effort'],
     when: 'Every night, per product with a repo.',
     decidesAlone: ['Analysis and fix proposals'],
     needsYou: ['Any change to code or infrastructure — you (or your coding tools) make it'],
@@ -123,18 +123,9 @@ export const ROLES: Role[] = [
 
   // ── teams under the execs ──
   {
-    key: 'qa', name: 'QA', title: 'Quality lead', reportsTo: 'CTO', group: 'teams',
-    purpose: 'Finds errors and bugs before customers do.',
-    duties: ['Check each product’s live pages every night (code, not AI): status, errors on the page, speed, titles', 'File failures as issues; close them when the page recovers', 'Review risky changes (auth, payments, migrations) and note what to test', 'Hand critical issues to the CTO'],
-    when: 'Every night, first thing.',
-    decidesAlone: ['Filing and closing issues', 'Severity'],
-    needsYou: ['Nothing, except deciding fixes with the CTO'],
-    produces: ['Live checks', 'Issues', 'A report'],
-  },
-  {
     key: 'cx', name: 'Customer team', title: 'Customer team lead', reportsTo: 'Chief of Staff', group: 'teams',
     purpose: 'Keeps you close to customers and makes sure what they say gets acted on.',
-    duties: ['Draft check-ins, interview invites and win-backs to people you added', 'Turn conversations you paste into pains, verbatim quotes, bugs and requests', 'Route bugs to QA/CTO, requests to the CPO, customer words to the CMO'],
+    duties: ['Draft check-ins, interview invites and win-backs to people you added', 'Turn conversations you paste into pains, verbatim quotes, bugs and requests', 'Route bugs to the CTO, requests to the CPO, customer words to the CMO'],
     when: 'Every night for products with customers; whenever you paste a conversation.',
     decidesAlone: ['Drafting and routing'],
     needsYou: ['Every email before it is sent', 'Who is on the customer list'],
@@ -149,16 +140,6 @@ export const ROLES: Role[] = [
     decidesAlone: ['Sorting'],
     needsYou: ['Every reply: you send it from your own mail app', 'Refunds, account changes and anything about personal data'],
     produces: ['Sorted messages', 'Reply drafts'],
-  },
-
-  {
-    key: 'platform', name: 'Platform', title: 'Platform team', reportsTo: 'CTO', group: 'teams',
-    purpose: 'Keeps MarkOS itself working well — the system the whole team runs on.',
-    duties: ['Watch MarkOS’s own records every night: failed tasks, AI errors, slow or wasted calls, stuck work, guardrails that keep tripping', 'Read MarkOS’s code (read-only) to find the cause', 'Propose precise fixes and improvements, ranked by impact'],
-    when: 'Every night, once.',
-    decidesAlone: ['What to investigate'],
-    needsYou: ['Every change to MarkOS — you (or Claude Code) make it'],
-    produces: ['A health report', 'Fix proposals'],
   },
 
   // ── the marketing team, under the CMO ──
@@ -196,11 +177,9 @@ export const CAPABILITIES: Record<string, { tools: string[]; actions: string[] }
   cmo: { tools: ['Live web search', 'The marketing team (10 agents)'], actions: ['Run marketing agents', 'Take on tasks', 'Hand work to teammates', 'Ask teammates', 'Draft posts for your approval'] },
   cfo: { tools: ['Live web search', 'Read-only access to every repo (pricing code)', 'Your entered numbers'], actions: ['Take on tasks', 'Hand work to teammates', 'Ask teammates'] },
   cpo: { tools: ['Read-only repo access', 'Git history'], actions: ['Take on tasks', 'Hand launch-worthy work to the CMO', 'Ask teammates'] },
-  cto: { tools: ['Read-only repo access', 'Git history', 'QA’s issues'], actions: ['Take on tasks', 'Propose fixes', 'Ask teammates'] },
+  cto: { tools: ['Read-only repo access', 'Git history', 'Issues from the live page checks', 'Live web search (to look at your live pages, as Quality checks did)'], actions: ['Take on tasks', 'Propose fixes', 'Ask teammates'] },
   sales: { tools: ['Live web search', 'The pipeline'], actions: ['Find prospects (each with a source)', 'Draft pitches for your approval', 'Take on tasks', 'Ask teammates'] },
   data: { tools: ['Read-only SQL on each connected product database', 'Schema discovery'], actions: ['Compute and save real metrics', 'Answer numbers questions', 'Flag data-quality problems', 'Take on tasks', 'Ask teammates'] },
-  platform: { tools: ['MarkOS’s own records (calls, tasks, nights)', 'Read-only repo access to MarkOS'], actions: ['Find failures and waste in MarkOS', 'Propose fixes', 'Take on tasks', 'Ask teammates'] },
-  qa: { tools: ['Live page checks (code)', 'Read-only repo access', 'Live web'], actions: ['File and close issues', 'Hand critical bugs to the CTO', 'Take on tasks', 'Ask teammates'] },
   support: { tools: ['Customer emails you paste or the inbox you connected (read-only)', 'The product’s public facts'], actions: ['Sort messages', 'Draft replies for you to send from your own mail app'] },
   cx: { tools: ['Your customer list', 'Conversations you paste'], actions: ['Draft emails for your approval', 'File bugs, route requests to CPO/CMO', 'Take on tasks', 'Ask teammates'] },
 }

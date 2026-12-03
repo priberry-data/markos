@@ -17,6 +17,8 @@ import { billedHold, billedOff, billedRef, deadlineForRef, guarded } from './cal
 import { LocalOnlyRefused, fallbackAllowed, onThisComputer } from './local'
 import { keepEverythingLocal } from './privacy'
 import { hiredModelFor, refuseIfSeatOff, seatGate, seatOfCall } from './seat-of'
+import { currentItem } from './item-scope'
+import { ENGINEER_KEY } from '@/lib/engine/schemas'
 import { NO_NOTES_SEATS, notesBlock } from '@/lib/engine/execs/notes-digest'
 
 export * from '@/lib/llm'
@@ -188,7 +190,16 @@ export function pinUnbilled(list: ModelRef[]): ModelRef | null {
   return list.find(m => !billedRef(m)) ?? null
 }
 
+/**
+ * The AI Engineer makes no call through this gateway (7a-3, D90): its runner (lib/engineer/runner.ts)
+ * is its only AI, so anything inside its item scope that reaches here is refused before it starts.
+ */
+export function assertNoGatewayCall(): void {
+  if (currentItem()?.seat === ENGINEER_KEY) throw new Error('The AI Engineer makes no calls through MarkOS’s AI gateway; only its own runner starts its AI.')
+}
+
 export async function generateText(ctx: CallContext, args: Parameters<typeof llm.generateText>[1] & WithNotes, opts: { deadlineMs?: number } = {}) {
+  assertNoGatewayCall()
   // Turn off (5a-5): a call for a seat that is off never starts, and one in flight stops (the gate:
   // Turn off aborts it, and every try, repair and limiter turn reads the seat again). Myra and the
   // full-size Test pass.
@@ -200,6 +211,7 @@ export async function generateText(ctx: CallContext, args: Parameters<typeof llm
 }
 
 export async function generateObject<T>(ctx: CallContext, args: Parameters<typeof llm.generateObject<T>>[1] & WithNotes, opts: { deadlineMs?: number } = {}) {
+  assertNoGatewayCall()
   // Turn off (5a-5): a call for a seat that is off never starts, and one in flight stops (the gate:
   // Turn off aborts it, and every try, repair and limiter turn reads the seat again). Myra and the
   // full-size Test pass.
@@ -211,6 +223,7 @@ export async function generateObject<T>(ctx: CallContext, args: Parameters<typeo
 }
 
 export async function researchThenShape<T>(ctx: CallContext, args: Parameters<typeof llm.researchThenShape<T>>[1] & WithNotes) {
+  assertNoGatewayCall()
   // Turn off (5a-5): a call for a seat that is off never starts, and one in flight stops (the gate:
   // Turn off aborts it, and every try, repair and limiter turn reads the seat again). Myra and the
   // full-size Test pass.

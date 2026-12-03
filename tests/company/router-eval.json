@@ -267,7 +267,7 @@
       "expect": {
         "kind": "route",
         "owners": [
-          "qa"
+          "cto"
         ],
         "capability": null
       },
@@ -276,7 +276,7 @@
         "record_question": false,
         "parts": [
           {
-            "seat": "qa",
+            "seat": "cto",
             "task": "Test the signup flow",
             "needs": [
               "web",
@@ -689,7 +689,7 @@
       "expect": {
         "kind": "route",
         "owners": [
-          "qa"
+          "cto"
         ],
         "capability": null
       },
@@ -698,7 +698,7 @@
         "record_question": false,
         "parts": [
           {
-            "seat": "qa",
+            "seat": "cto",
             "task": "Check why the signup page fails",
             "needs": [
               "web"
@@ -829,21 +829,19 @@
       "id": 29,
       "ask": "Make sure MarkOS's own night shift isn't failing",
       "expect": {
-        "kind": "route",
-        "owners": [
-          "platform"
-        ],
+        "kind": "record",
+        "owners": [],
         "capability": null
       },
       "scripted": {
         "kind": "route",
-        "record_question": false,
+        "record_question": true,
         "parts": [
           {
-            "seat": "platform",
+            "seat": "chief_of_staff",
             "task": "Check the night shift for failures",
             "needs": [
-              "files"
+              "records"
             ],
             "product": null
           }
@@ -852,7 +850,8 @@
         "unowned": null
       },
       "work": "done",
-      "ends": "Done"
+      "ends": "Done",
+      "note": "7a-1: Platform retired; MarkOS's own failures are Myra's (A58), answered from the records"
     },
     {
       "id": 30,
