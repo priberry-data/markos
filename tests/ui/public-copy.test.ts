@@ -464,9 +464,9 @@ describe('the Apple-silicon run (after 4a: the run is dispatched after a release
     }
   })
 
-  it('the workflow tries macos-14 and is never retried by itself', () => {
+  it('the workflow runs on macos-15 (arm64; macos-14 is retired) and is never retried by itself', () => {
     const wf = read('.github/workflows/mac-arm.yml')
-    expect(wf).toMatch(/runs-on: macos-14\b/)
+    expect(wf).toMatch(/runs-on: macos-15\b/)
     expect(wf).not.toMatch(/retry|rerun/i)
   })
 })

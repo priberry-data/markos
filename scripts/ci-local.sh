@@ -7,6 +7,9 @@
 # One run at a time: the tests share the local test database.
 set -e
 cd "$(dirname "$0")/.."
+# The same test database CI uses (native, no Docker). Without this, a running Colima sends the
+# tests to the old Docker test stack, whose schema can lag behind (3 Dec: 424 false failures).
+export MARKOS_DB=native
 step() { printf '\n== %s\n' "$1"; }
 
 step "types"; npx tsc --noEmit

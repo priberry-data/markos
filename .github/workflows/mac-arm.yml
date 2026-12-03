@@ -1,7 +1,7 @@
 # The same fresh install and tests on an Apple-silicon Mac, weekly and on demand (one dispatch after
 # each release, never retried). Separate from ci.yml because GitHub's arm64 Macs are often at
-# capacity and a queued job would block a push. macos-14 is arm64 too; tried instead of
-# macos-latest, which went unassigned for every run from 30 Nov 2026.
+# capacity and a queued job would block a push. macos-15 is arm64 (macos-14 was retired: every dispatch from
+# 2 Dec 2026 was cancelled in 1s with "not supported"); macos-latest went unassigned from 30 Nov 2026.
 name: Apple-silicon Mac
 on:
   schedule:
@@ -11,7 +11,7 @@ permissions:
   contents: read
 jobs:
   install:
-    runs-on: macos-14
+    runs-on: macos-15
     # As ci.yml (5b item 65, V7): the install (up to 15) and the tests (up to 30) alone could pass 40.
     timeout-minutes: 60
     env:
