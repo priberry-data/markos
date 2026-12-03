@@ -165,6 +165,40 @@ describe.skipIf(!!reason)(`the Docker restore script under docker and supabase s
     expect(await cmoOwns()).toContain('brand')
   }, 240_000)
 
+  it('the AI Engineer (7b-1, rules 29 and 32): a backup without it leaves it absent; one with it comes back off with its preflight to run again, and a ready change comes back stale', async () => {
+    await sql`update company_controls set paused_at = null where id = 1`
+    let n = 0
+    const hire = async () => {
+      const [d] = await sql`insert into decisions (key, kind, seat, question, options, created_at, state, answered_by, answered_at)
+        values (${`hire:ai_engineer:TEST-docker-${n++}`}, 'hire', 'chief_of_staff', 'TEST: docker hire', '[]', now(), 'approved', 'founder', now()) returning id`
+      await sql`select markos_hire_seat(${d.id}::uuid, now())`
+    }
+    // The backup made in beforeAll has no AI Engineer; it joins after it, and its preflight passes.
+    await hire()
+    await sql`update seats set preflight_ok_at = now() where key = 'ai_engineer'`
+    let r = await restore(backup)
+    expect(r.status, `${r.stdout}\n${r.stderr}`).toBe(0)
+    expect(await sql`select key from seats where key = 'ai_engineer'`).toHaveLength(0)
+    // A backup with it (preflight passed) and a ready change; then that backup is restored.
+    await hire()
+    await sql`update seats set preflight_ok_at = now() where key = 'ai_engineer'`
+    await sql`insert into code_changes (source, state, founder_words, lease_until) values ('ask', 'ready', 'TEST: docker change', now() + interval '1 hour')`
+    const dump = runShim('docker', 'exec', 'supabase_db_markos-restore-test', 'pg_dump', '-U', 'postgres', '--data-only', '--schema=public', '--no-owner', '--no-privileges',
+      '--exclude-table=public.llm_calls', '--exclude-table=public.social_tokens', '--exclude-table=public.run_events', '--exclude-table=public.support_bodies', 'postgres')
+    expect(dump.status, dump.stderr).toBe(0)
+    const withEngineer = path.join(tmp, 'engineer.sql.gz')
+    fs.writeFileSync(withEngineer, zlib.gzipSync(dump.stdout))
+    r = await restore(withEngineer)
+    expect(r.status, `${r.stdout}\n${r.stderr}`).toBe(0)
+    const [e] = await sql`select status, preflight_ok_at, preflight_state, preflight_reason from seats where key = 'ai_engineer'`
+    expect(e).toMatchObject({ status: 'off', preflight_ok_at: null, preflight_state: 'failed' })
+    expect(e.preflight_reason).toMatch(/restored from a backup/)
+    const [c] = await sql`select state, refused_reason, lease_until from code_changes where founder_words = 'TEST: docker change'`
+    expect(c).toMatchObject({ state: 'stale', refused_reason: 'Restored from a backup: run it again', lease_until: null })
+    await sql`delete from code_changes where founder_words = 'TEST: docker change'`
+    await sql`delete from seats where key = 'ai_engineer'`
+  }, 240_000)
+
   it('rule 35 (7a-1): a backup from before 7a, with Quality checks and Platform at work, restores them retired, their words with Engineering and Myra, their open work closed', async () => {
     const QA = ['errors', 'broken pages', 'crashes', 'testing', 'quality', 'reliability', 'regressions', 'things not working']
     const PLATFORM = ['MarkOS failures', 'agent failures', 'slow or wasted AI calls', 'broken hand-offs', 'guardrails that keep tripping', 'improvements to how the team works']

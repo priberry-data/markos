@@ -10,9 +10,10 @@
 // handler is a founder click from the Needs-you route (lib/company/decisions.ts answer), except
 // countTrialNights, which the night runs and which only counts
 // (tests/company/seat-writers.test.ts).
+import { randomUUID } from 'node:crypto'
 import { cache } from 'react'
 import { db } from '@/lib/db'
-import { RETIRED_SEAT_KEYS, SUPPORT_KEY, TEAM_KEYS, isHireKey, ownsItsRuns, type TeamKey } from '@/lib/engine/schemas'
+import { ENGINEER_KEY, RETIRED_SEAT_KEYS, SUPPORT_KEY, TEAM_KEYS, isHireKey, ownsItsRuns, takesTasks, type TeamKey } from '@/lib/engine/schemas'
 import { noteHiredOnTeam } from '@/lib/engine/execs/roster'
 import { AGENT_KEYS, DEFAULT_KEY, allowedRef, modelFor, setModelOverrides, type AgentKey } from '@/lib/llm/models'
 import { nowIso } from '@/lib/utils/clock'
@@ -54,9 +55,16 @@ export interface Seat {
   words_from?: Record<string, string> | null
   /** Support (6b-1): 'connection' until your first Connect or Paste click; null after. */
   waiting_for?: string | null
+  /** The AI Engineer's preflight (7b-1, D90): when it last passed on this computer (cleared on restore). */
+  preflight_ok_at?: string | null
+  /** 'running' while it runs, 'failed' after a failure (with the reason); null otherwise. */
+  preflight_state?: 'running' | 'failed' | null
+  preflight_reason?: string | null
+  /** The token of the run a 'running' preflight belongs to (fix round 1). */
+  preflight_run?: string | null
 }
 
-const COLS = 'key, name, title, runs_as, model, reports_to, owns, capabilities, level, status, origin, created_at, tripped_at, tripped_reason, trip_cleared_at, night_calls, trial_started_at, trial_nights, trial_extended, trial_kept_at, words_from, waiting_for'
+const COLS = 'key, name, title, runs_as, model, reports_to, owns, capabilities, level, status, origin, created_at, tripped_at, tripped_reason, trip_cleared_at, night_calls, trial_started_at, trial_nights, trial_extended, trial_kept_at, words_from, waiting_for, preflight_ok_at, preflight_state, preflight_reason, preflight_run'
 
 /** On trial: a hired seat whose trial started and wasn't kept, not retired (D65). */
 export function onTrial(s: Pick<Seat, 'origin' | 'status'> & { trial_started_at?: string | null; trial_kept_at?: string | null }): boolean {
@@ -90,11 +98,12 @@ export async function activeSeats(): Promise<Seat[]> {
 
 /** The only seats a task may name: active, and an exec MarkOS can run (not the Chief of Staff). */
 export async function taskSeats(): Promise<Seat[]> {
-  return (await activeSeats()).filter(s => (TEAM_KEYS as readonly string[]).includes(s.key))
+  return (await activeSeats()).filter(s => takesTasks(s.key))
 }
 
+/** A seat that takes ordinary tasks and is at work. Never the AI Engineer (7b-1, D93: takesTasks). */
 export function isTaskSeat(seats: Array<Pick<Seat, 'key' | 'status'> & { tripped_at?: string | null }>, key: string | null | undefined): key is TeamKey {
-  return !!key && (TEAM_KEYS as readonly string[]).includes(key) && seats.some(s => s.key === key && isWorking(s))
+  return takesTasks(key) && seats.some(s => s.key === key && isWorking(s))
 }
 
 export async function seatFor(key: string): Promise<Seat | null> {
@@ -318,6 +327,8 @@ export async function turnSeatOn(key: string): Promise<void> {
   if (seat.tripped_at) throw new Error('This seat was turned off after failed nights. Use Turn it back on, which runs the Test first.')
   // Support waiting for its first click (6b-1, D72): only Connect inbox or Paste an email turns it on.
   if (seat.waiting_for) throw new Error(SUPPORT_NEEDS_CLICK)
+  // The AI Engineer after a failed preflight (7b-1, D90): only Try again turns it back on, after a pass.
+  if (seat.preflight_state === 'failed') throw new Error(PREFLIGHT_NEEDS_TRY_AGAIN)
   await setSeatStatus(key, 'active')
   const { forgetSeatStates } = await import('./seat-of')
   forgetSeatStates(key)
@@ -550,4 +561,103 @@ export async function disconnectSupport(): Promise<number> {
     const { error } = await db().from('seats').update({ status: 'off', waiting_for: 'connection' }).eq('key', SUPPORT_KEY).neq('status', 'retired')
     if (error) throw new Error(`Could not turn Support off: ${error.message}`)
   })
+}
+
+// ---- the AI Engineer's preflight (Slice 7b-1, D90) -------------------------------------------
+
+/** Said when Turn on is clicked on an AI Engineer whose preflight failed. */
+export const PREFLIGHT_NEEDS_TRY_AGAIN = 'The AI Engineer’s practice run didn’t pass. Use Try again in its room: it turns back on only after a pass.'
+
+/**
+ * Whether the AI Engineer may take a real item now (D90's invariant): on the team, at work (not
+ * off, not tripped, not retired) and its preflight passed on this computer since it was hired or
+ * restored. Pure, over the seat row; 7b-2's queue asks it before every item.
+ */
+export function engineerMayTakeItem(row: Pick<Seat, 'key' | 'status'> & { tripped_at?: string | null; preflight_ok_at?: string | null; preflight_state?: string | null } | null | undefined): boolean {
+  return !!row && row.key === ENGINEER_KEY && isWorking(row) && !!row.preflight_ok_at && row.preflight_state == null
+}
+
+/** engineerMayTakeItem for the seat as it is in the database now (never a cached read). */
+export async function engineerReady(): Promise<boolean> {
+  const { data, error } = await db().from('seats').select('key, status, tripped_at, preflight_ok_at, preflight_state').eq('key', ENGINEER_KEY).maybeSingle()
+  if (error) throw new Error(`Could not read the AI Engineer: ${error.message}`)
+  return engineerMayTakeItem(data as Seat | null)
+}
+
+/**
+ * The preflight run this process is running, if any (the promise lives here, so the seat room can
+ * tell a live "running" from one whose process lost track of it, fix round 1 N2).
+ */
+const preflightShared = globalThis as { __markosPreflight?: Promise<unknown> | null }
+export function setPreflightLive(p: Promise<unknown> | null): void { preflightShared.__markosPreflight = p }
+export function preflightLive(): boolean { return !!preflightShared.__markosPreflight }
+export function preflightLivePromise(): Promise<unknown> | null { return preflightShared.__markosPreflight ?? null }
+
+/**
+ * The preflight starts: after Approve (`first`: a hired AI Engineer with no preflight yet), or on
+ * Try again (`retry`: from a failure, which had turned it off; from a hired seat whose first run
+ * never started; or from a "running" that no live run in this process owns, so a run whose verdict
+ * couldn't be saved is never stuck). It is turned back on, still with no pass, so Turn off can stop
+ * the run. Returns the run's token (its verdict is saved only with it), or null when it couldn't
+ * start. A row that is retired never starts one.
+ */
+export async function markPreflightRunning(how: 'first' | 'retry', o: { stuckOk?: boolean } = {}): Promise<string | null> {
+  const run = randomUUID()
+  const start = async (from: 'failed' | 'never' | 'stuck') => {
+    let q = db().from('seats')
+      .update(how === 'retry' ? { preflight_state: 'running', preflight_reason: null, preflight_ok_at: null, preflight_run: run, status: 'active' } : { preflight_state: 'running', preflight_reason: null, preflight_run: run })
+      .eq('key', ENGINEER_KEY).eq('origin', 'founder').neq('status', 'retired')
+    q = from === 'failed' ? q.eq('preflight_state', 'failed') : from === 'stuck' ? q.eq('preflight_state', 'running') : q.is('preflight_state', null).is('preflight_ok_at', null)
+    const { data, error } = await q.select('key')
+    if (error) throw new Error(`Could not start the AI Engineer’s practice run: ${error.message}`)
+    return !!data?.length
+  }
+  // Try again also covers a first run that never started, and a "running" nobody here is running.
+  const ok = how === 'retry'
+    ? (await start('failed')) || (await start('never')) || ((o.stuckOk ?? !preflightLive()) && (await start('stuck')))
+    : await start('never')
+  forgetSeatStatesSoon()
+  return ok ? run : null
+}
+const forgetSeatStatesSoon = () => { void import('./seat-of').then(m => m.forgetSeatStates(ENGINEER_KEY)) }
+
+/** Whether a seat is at work now (on, not tripped), read from the database, never a cached state. */
+export async function seatWorkingNow(key: string): Promise<boolean> {
+  const { data, error } = await db().from('seats').select('status, tripped_at').eq('key', key).maybeSingle()
+  if (error) throw new Error(`Could not read the seat: ${error.message}`)
+  return !!data && isWorking(data as Pick<Seat, 'status'> & { tripped_at?: string | null })
+}
+
+/** Said for a preflight this process was running when MarkOS stopped. */
+export const PREFLIGHT_INTERRUPTED = 'MarkOS stopped before it finished'
+
+/**
+ * At boot: a preflight marked running belongs to a process that is gone, so it failed (the seat is
+ * turned off and its room shows Try again). Its copy, practice repo and outside files sit under the
+ * AI Engineer's own folders and the system temp folder, and the next run's place check reports them.
+ */
+export async function failInterruptedPreflight(): Promise<number> {
+  const { data, error } = await db().from('seats')
+    .update({ preflight_state: 'failed', preflight_reason: PREFLIGHT_INTERRUPTED, preflight_ok_at: null, preflight_run: null, status: 'off' })
+    .eq('key', ENGINEER_KEY).eq('preflight_state', 'running').neq('status', 'retired').select('key')
+  if (error) throw new Error(`Could not read the AI Engineer’s practice run: ${error.message}`)
+  if (data?.length) forgetSeatStatesSoon()
+  return data?.length ?? 0
+}
+
+/**
+ * The preflight's verdict, written by code, only from 'running': a pass sets preflight_ok_at; a
+ * failure turns the seat off with the reason, so it reads "Off · preflight failed: <reason>" and
+ * only Try again brings it back. A pass never turns the seat on (you may have turned it off meanwhile).
+ */
+export async function finishPreflight(v: { ok: true } | { ok: false; reason: string }, run: string): Promise<boolean> {
+  const patch = v.ok
+    ? { preflight_state: null, preflight_reason: null, preflight_ok_at: nowIso(), preflight_run: null }
+    : { preflight_state: 'failed', preflight_reason: v.reason.slice(0, 300), preflight_ok_at: null, preflight_run: null, status: 'off' }
+  // Only the run that started it (its token) writes its verdict: an older run finishing late can't.
+  const { data, error } = await db().from('seats').update(patch).eq('key', ENGINEER_KEY).eq('preflight_state', 'running').eq('preflight_run', run).neq('status', 'retired').select('key')
+  if (error) throw new Error(`Could not save the AI Engineer’s practice run: ${error.message}`)
+  const { forgetSeatStates } = await import('./seat-of')
+  forgetSeatStates(ENGINEER_KEY)
+  return !!data?.length
 }

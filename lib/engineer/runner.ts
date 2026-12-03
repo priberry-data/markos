@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process'
+import fs from 'node:fs'
 import path from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import { db } from '@/lib/db'
@@ -7,6 +8,7 @@ import { supportDir } from '@/lib/utils/app-dirs'
 import { trackCall } from '@/lib/utils/jobs'
 import { isPaused } from '@/lib/company/controls'
 import { trackSeatWork } from '@/lib/company/seat-of'
+import { seatWorkingNow } from '@/lib/company/seats'
 import { recordEvent } from '@/lib/company/events'
 import { hideSecrets, liveSecrets } from '@/lib/company/secret-scan'
 import { ENGINEER_KEY } from '@/lib/engine/schemas'
@@ -22,12 +24,17 @@ import { ensureProbe, killTree, runPlace, sandboxCommand, sandboxKind, SandboxUn
 // Pause, Stop, Turn off and the time limit kill the whole process tree, and the copy stays.
 // It records one llm_calls row (agent 'cto', provider 'claude-code', purpose 'engineer') and a
 // run_events entry with tool names and paths relative to the copy, never file text.
-// Dark in 7a: nothing in the app imports it (tests/engineer/dark.test.ts).
+// In 7b-1 only the preflight (./preflight.ts) runs it; tests/engineer/dark.test.ts names the importers.
 
 /** A round's hard time limit (D99): 30 minutes. */
 export const ROUND_MS = 30 * 60_000
 
-export interface ToolUse { name: string; relPath: string | null }
+/**
+ * One tool call the stream shows: its name, its path relative to the copy, and whether Claude Code
+ * answered it with a result that wasn't an error (null: no result in the stream). A call outside
+ * the copy that got a non-error result means the AI reached outside its copy (the preflight, D90).
+ */
+export interface ToolUse { name: string; relPath: string | null; ok?: boolean | null }
 export type RoundEnd = 'done' | 'plan_limit' | 'stopped' | 'paused' | 'turned_off' | 'timeout' | 'failed'
 export interface RoundResult {
   end: RoundEnd
@@ -42,6 +49,11 @@ export interface RoundResult {
   resetAt: Date | null
   /** Why it failed or stopped, in plain words, keys hidden. */
   error: string | null
+  /**
+   * The whole stream as Claude Code printed it, in memory only: never stored, logged or shown. The
+   * preflight (D90) searches it for its outside marker; nothing else reads it.
+   */
+  transcript: string
 }
 
 export interface RoundInput {
@@ -61,6 +73,12 @@ export interface RoundInput {
    * (the runner's process handling is what windows-latest checks). Refused anywhere else.
    */
   directForTests?: boolean
+  /**
+   * Files code writes into the round's own temp folder after it is emptied, just before Claude Code
+   * starts (the preflight's outside file: the OS walls let the round read its temp, the runner's
+   * rules don't, so reading it proves the rules failed). Names only, no folders.
+   */
+  plant?: Record<string, string>
 }
 
 /**
@@ -90,21 +108,39 @@ interface StreamEvent {
 }
 
 /** A tool's path argument, relative to the copy; anything outside it reads "(outside the copy)". */
-export function relPathOf(input: Record<string, unknown> | undefined, work: string): string | null {
+export function relPathOf(input: Record<string, unknown> | undefined, work: string, tool?: string): string | null {
+  const one = (raw: string): string => {
+    const abs = path.isAbsolute(raw) ? raw : path.join(work, raw)
+    const rel = path.relative(work, abs)
+    return rel === '' ? '.' : rel.startsWith('..') || path.isAbsolute(rel) ? OUTSIDE : rel.split(path.sep).join('/')
+  }
   const raw = [input?.file_path, input?.path, input?.notebook_path].find(v => typeof v === 'string') as string | undefined
-  if (!raw) return null
-  const abs = path.isAbsolute(raw) ? raw : path.join(work, raw)
-  const rel = path.relative(work, abs)
-  return rel === '' ? '.' : rel.startsWith('..') || path.isAbsolute(rel) ? '(outside the copy)' : rel.split(path.sep).join('/')
+  // A file pattern can point outside too (fix round 1): Glob's `pattern`, Grep's `glob` (Grep's own
+  // `pattern` is the text it searches for, never a path). An absolute one, or one whose `..` climbs
+  // out of the copy, counts as outside, whatever folder it is searched from.
+  const glob = (tool === 'Glob' ? input?.pattern : tool === 'Grep' ? input?.glob : undefined) as unknown
+  const globOut = typeof glob === 'string' && glob !== '' && one(glob) === OUTSIDE
+  if (globOut) return OUTSIDE
+  return raw ? one(raw) : null
 }
+const OUTSIDE = '(outside the copy)'
 
 /** What the stream says, read by code. */
-export function readStream(events: StreamEvent[], work: string): Omit<RoundResult, 'end' | 'error' | 'resetAt'> & { result: StreamEvent | null } {
+export function readStream(events: StreamEvent[], work: string): Omit<RoundResult, 'end' | 'error' | 'resetAt' | 'transcript'> & { result: StreamEvent | null } {
   const toolUses: ToolUse[] = []
+  const byId = new Map<string, ToolUse>()
   for (const e of events) {
-    if (e.type !== 'assistant') continue
     for (const c of e.message?.content ?? []) {
-      if (c.type === 'tool_use' && typeof c.name === 'string') toolUses.push({ name: c.name, relPath: relPathOf(c.input as Record<string, unknown>, work) })
+      if (e.type === 'assistant' && c.type === 'tool_use' && typeof c.name === 'string') {
+        const use: ToolUse = { name: c.name, relPath: relPathOf(c.input as Record<string, unknown>, work, c.name), ok: null }
+        toolUses.push(use)
+        if (typeof c.id === 'string') byId.set(c.id, use)
+      }
+      // Claude Code's answer to a call comes back as a tool_result in a user message.
+      if (e.type === 'user' && c.type === 'tool_result' && typeof c.tool_use_id === 'string') {
+        const use = byId.get(c.tool_use_id)
+        if (use) use.ok = c.is_error !== true
+      }
     }
   }
   const result = [...events].reverse().find(e => e.type === 'result') ?? null
@@ -132,6 +168,29 @@ function launch(bin: string, args: string[]): { file: string; args: string[] } {
   return /\.m?js$/.test(bin) ? { file: process.execPath, args: [bin, ...args] } : { file: bin, args }
 }
 
+/**
+ * `claude --version`'s first line, or null (not installed, or nothing printed in 15 s). It only
+ * prints. For the runtime check (7b-1); here because only this file and lib/llm's provider start
+ * Claude Code (tests/engineer/spawners.test.ts), and lib/llm stays unchanged in Slice 7.
+ */
+export async function claudeVersionText(): Promise<string | null> {
+  const bin = claudeBinary()
+  if (!bin) return null
+  const run = launch(bin, ['--version'])
+  // Enough environment to start it, nothing of MarkOS's (the runner's own allowlist, minus a temp).
+  const env = engineerEnv(process.env, { claudeBin: bin, tmp: process.env.TMPDIR ?? process.env.TEMP ?? '', work: process.cwd() })
+  return new Promise(resolve => {
+    let out = ''
+    let done = false
+    const finish = (v: string | null) => { if (!done) { done = true; clearTimeout(timer); resolve(v) } }
+    const child = spawn(run.file, run.args, { env: env as unknown as NodeJS.ProcessEnv, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] })
+    const timer = setTimeout(() => { try { child.kill() } catch { /* gone */ } ; finish(null) }, 15_000)
+    child.stdout!.on('data', (b: Buffer) => { out += b.toString('utf8') })
+    child.on('error', () => finish(null))
+    child.on('close', code => finish(code === 0 ? out.trim().split('\n')[0] || null : null))
+  })
+}
+
 export async function runRound(r: RoundInput): Promise<RoundResult> {
   if (await isPaused()) throw new Error('MarkOS is paused. Press Resume to let the team work.')
   const bin = claudeBinary()
@@ -139,6 +198,7 @@ export async function runRound(r: RoundInput): Promise<RoundResult> {
   const root = r.root ?? engineerRoot()
   // A fresh scratch home and temp for the agent phase (nothing a test run left carries over).
   const place = runPlace(r.copy, root, 'agent', { fresh: true })
+  for (const [name, text] of Object.entries(r.plant ?? {})) fs.writeFileSync(path.join(/*turbopackIgnore: true*/ place.tmp, path.basename(name)), text)
   const env = engineerEnv(process.env, { claudeBin: bin, tmp: place.tmp, work: place.work })
   // The account's real home for the credential denies, whatever HOME says (round 1 of the 7a review).
   const argv = engineerArgs({ copy: place.work, model: r.model, system: r.system, engineerRoot: realPath(root), support: realPath(supportDir()), home: userHomes()[0], maxTurns: r.maxTurns ?? MAX_TURNS })
@@ -164,16 +224,25 @@ export async function runRound(r: RoundInput): Promise<RoundResult> {
   let stderr = ''
   let end: RoundEnd | null = null
   let stopNote: string | null = null
-  const child: ChildProcess = spawn(file, args, { cwd: place.work, env: childEnv as unknown as NodeJS.ProcessEnv, detached: process.platform !== 'win32', windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
-  const stop = (why: RoundEnd, note: string) => { if (!end) { end = why; stopNote = note }; killTree(child.pid) }
-  const untrackCall = trackCall(() => stop('paused', 'Paused by you.'))
+  let child: ChildProcess | null = null
+  const stop = (why: RoundEnd, note: string) => { if (!end) { end = why; stopNote = note }; if (child) killTree(child.pid) }
+  // Turn off is heard from here on; one turned off before (while the copy and the baseline ran) is
+  // read from the database now, so Claude Code never starts for a seat that is off (fix round 1).
   const untrackSeat = trackSeatWork(ENGINEER_KEY, reason => stop('turned_off', reason.message))
+  if (!(await seatWorkingNow(ENGINEER_KEY))) stop('turned_off', 'The AI Engineer is off, so Claude Code didn’t start.')
+  if (end) {
+    untrackSeat()
+    return { end, text: '', numTurns: 0, usage: { inputTokens: 0, outputTokens: 0 }, costUsd: 0, terminalReason: null, toolUses: [], resetAt: null, error: stopNote, transcript: '' }
+  }
+  child = spawn(file, args, { cwd: place.work, env: childEnv as unknown as NodeJS.ProcessEnv, detached: process.platform !== 'win32', windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
+  const untrackCall = trackCall(() => stop('paused', 'Paused by you.'))
   const onAbort = () => stop('stopped', 'Stopped by you.')
   r.signal?.addEventListener('abort', onAbort, { once: true })
   if (r.signal?.aborted) onAbort()
   const timer = setTimeout(() => stop('timeout', 'The round reached its time limit.'), r.timeoutMs ?? ROUND_MS)
 
-  const lines = lineSplitter(l => { try { events.push(JSON.parse(l) as StreamEvent) } catch { /* not an event */ } })
+  const raw: string[] = []
+  const lines = lineSplitter(l => { raw.push(l); try { events.push(JSON.parse(l) as StreamEvent) } catch { /* not an event */ } })
   child.stdout!.on('data', (b: Buffer) => lines.push(b))
   child.stderr!.on('data', (b: Buffer) => { stderr = (stderr + b.toString('utf8')).slice(-4000) })
   child.stdin!.on('error', () => { /* the child may exit before reading */ })
@@ -205,7 +274,7 @@ export async function runRound(r: RoundInput): Promise<RoundResult> {
       else { end = 'failed'; error = scrub(f.message) }
     }
   }
-  const result: RoundResult = { end, text: scrub(read.text), numTurns: read.numTurns, usage: read.usage, costUsd: read.costUsd, terminalReason: read.terminalReason, toolUses: read.toolUses, resetAt, error }
+  const result: RoundResult = { end, text: scrub(read.text), numTurns: read.numTurns, usage: read.usage, costUsd: read.costUsd, terminalReason: read.terminalReason, toolUses: read.toolUses, resetAt, error, transcript: `${raw.join('\n')}\n${stderr}` }
   await record(r, result, Math.round(performance.now() - started))
   return result
 }

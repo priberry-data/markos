@@ -136,7 +136,9 @@ export function profileFor(seat: string | null | undefined): WorkProfile | null 
     return { key: e.key, title: e.title, agent: e.key, web: e.web, repo: e.repo, owns: e.owns, role: e.role }
   }
   const t = isHireKey(seat) ? templateFor(seat) : null
-  if (!t || t.planned || !isHireKey(t.key)) return null
+  // The AI Engineer has no gateway instructions (7b-1, D93): it takes no ordinary task and makes no
+  // gateway call, so it is nobody's teammate for a hand-off until 7b-2's card.
+  if (!t || t.planned || !isHireKey(t.key) || t.key === 'ai_engineer') return null
   return { key: t.key, title: t.name, agent: t.runsAs, web: t.web, repo: t.repo, owns: t.owns, role: t.prompt }
 }
 

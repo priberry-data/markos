@@ -39,8 +39,13 @@ export interface InboxItem {
   fix?: string
   /** A hire or trial card (6a-3): its lines, all code text (evidence, the words that move, the price; a trial's counts). */
   lines?: string[]
-  /** A hire card for a planned role (the AI Engineer): no Approve. */
+  /** A hire card for a planned role: no Approve. (None is planned since 7b-1.) */
   planned?: boolean
+  /**
+   * The AI Engineer's hire card (7b-1, D89): its five checks, each passed or with its plain reason.
+   * Approve shows only when every one passed; the click checks them again on the server.
+   */
+  checks?: Array<{ label: string; ok: boolean; reason: string | null }>
   /** A hire card that waits for a trial place (D67): its button says Start. */
   start?: boolean
   /** One of the (at most) 3 decisions shown at the top; the rest wait under "(n) more waiting". */
@@ -159,7 +164,12 @@ export async function inboxItems(): Promise<InboxItem[]> {
         s.after ? `Two roles are on trial${freesOn ? `; a place frees about ${freesOn}` : ''}.` : '',
         hireable ? 'Every new role starts with a trial of 14 full nights. Custom roles are planned.' : '',
       ].filter(Boolean)
-      items.push({ ...common, kind: 'hire', title: d.question, detail: lines[0] ?? '', lines, href: hrefFor('team'), planned: !hireable, start: !!s.after })
+      // The AI Engineer's card carries its five checks (cached for a few minutes; never throws here).
+      const checks = t?.key === 'ai_engineer'
+        ? await import('@/lib/engineer/runtime-check').then(r => r.runtimeCheck()).then(c => c.lines.map(l => ({ label: l.label, ok: l.ok, reason: l.reason })))
+          .catch(err => [{ label: 'The checks before it can join', ok: false, reason: `MarkOS couldn’t run them: ${(err as Error).message}` }])
+        : undefined
+      items.push({ ...common, kind: 'hire', title: d.question, detail: lines[0] ?? '', lines, href: hrefFor('team'), planned: !hireable, start: !!s.after, ...(checks ? { checks } : {}) })
     } else if (d.kind === 'trial') {
       // The day-14 card (6a-3, D66): Keep, Extend or Retire, with code's counts. No default.
       const s = (d.source ?? {}) as { counts?: { done: number; couldnt: number; approved: number; rejected: number; calls: number; usd: number }; extended?: boolean }

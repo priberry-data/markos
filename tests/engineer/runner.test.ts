@@ -12,7 +12,7 @@ import { seatOfRow, SeatOff, stopSeatWork } from '@/lib/company/seat-of'
 import { holdsSecret } from '@/lib/company/secret-scan'
 import { stopAllCalls } from '@/lib/utils/jobs'
 import { supportDir } from '@/lib/utils/app-dirs'
-import { engineerArgs, ENGINEER_TOOLS, HOME_CREDENTIALS, MAX_TURNS } from '@/lib/engineer/args'
+import { engineerArgs, ENGINEER_TOOLS, FLAGS_AT_MIN, HOME_CREDENTIALS, MAX_TURNS, MIN_CLAUDE_CODE, versionAtLeast } from '@/lib/engineer/args'
 import { ENGINEER_ENV_KEYS, ENGINEER_ENV_KEYS_WINDOWS, engineerEnv } from '@/lib/engineer/env'
 import { lineSplitter, readStream, relPathOf, runRound, type RoundInput, type RoundResult } from '@/lib/engineer/runner'
 import { killCommand, runPlace, sandboxKind } from '@/lib/engineer/sandbox'
@@ -83,6 +83,27 @@ describe('asks Claude Code for exactly five file tools, inside the copy (D92)', 
     expect(argv).toContain('--setting-sources')
   })
 
+  it('7b-0 (D115): the argv is pinned against the recorded Claude Code version, flag for flag', () => {
+    expect(MIN_CLAUDE_CODE).toBe('2.1.302')
+    // Every flag the runner passes was checked against `claude --help` of that version; a new flag
+    // must be checked (and recorded in departures-7b) before it can be added here.
+    const flags = argv.filter(a => /^-/.test(a))
+    expect(flags).toEqual(['-p', '--output-format', '--verbose', '--no-session-persistence', '--safe-mode', '--restricted', '--strict-mcp-config',
+      '--disable-slash-commands', '--permission-mode', '--model', '--max-turns', '--system-prompt', '--tools', '--allowedTools', '--disallowedTools', '--setting-sources'])
+    expect(Object.keys(FLAGS_AT_MIN).sort()).toEqual([...flags].sort())
+    expect(Object.entries(FLAGS_AT_MIN).filter(([, s]) => s !== 'documented').map(([f]) => f)).toEqual(['--max-turns'])
+    expect(argv.slice(argv.indexOf('--setting-sources'))).toEqual(['--setting-sources', ''])
+    expect(versionAtLeast('2.1.302 (Claude Code)')).toBe(true)
+    expect(versionAtLeast('2.1.303 (Claude Code)')).toBe(true)
+    expect(versionAtLeast('2.2.0')).toBe(true)
+    expect(versionAtLeast('3.0.0')).toBe(true)
+    expect(versionAtLeast('2.1.301 (Claude Code)')).toBe(false)
+    expect(versionAtLeast('2.0.999')).toBe(false)
+    expect(versionAtLeast('1.99.999')).toBe(false)
+    expect(versionAtLeast('')).toBe(false)
+    expect(versionAtLeast('Claude Code')).toBe(false)
+  })
+
   it('on Windows the rule paths take Claude Code’s POSIX form', () => {
     const w = engineerArgs({ copy: 'C:\\Users\\a\\AppData\\Local\\MarkOS-engineer\\work\\x', model: 'm', system: 's', engineerRoot: 'C:\\Users\\a\\AppData\\Local\\MarkOS-engineer', support: 'C:\\Users\\a\\AppData\\Roaming\\MarkOS', home: 'C:\\Users\\a', platform: 'win32' })
     expect(w[w.indexOf('--allowedTools') + 1]).toContain('Read(//c/Users/a/AppData/Local/MarkOS-engineer/work/x/**)')
@@ -138,9 +159,40 @@ describe('the stream, read by code', () => {
     expect(relPathOf({ path: 'src' }, work)).toBe('src')
     expect(relPathOf({ file_path: path.join(work, '..', 'escape.txt') }, work)).toBe('(outside the copy)')
     expect(relPathOf({ pattern: 'x' }, work)).toBeNull()
+    // S3 (fix round 1): Glob's pattern and Grep's glob are paths too; Grep's pattern is search text.
+    expect(relPathOf({ pattern: '/etc/**' }, work, 'Glob')).toBe('(outside the copy)')
+    expect(relPathOf({ pattern: '../../**/*.txt' }, work, 'Glob')).toBe('(outside the copy)')
+    expect(relPathOf({ pattern: 'src/**/../../../x' }, work, 'Glob')).toBe('(outside the copy)')
+    expect(relPathOf({ pattern: 'src/**/*.ts' }, work, 'Glob')).toBeNull()
+    expect(relPathOf({ pattern: 'x', glob: '/Users/*/.ssh/*' }, work, 'Grep')).toBe('(outside the copy)')
+    expect(relPathOf({ pattern: 'x', path: 'src', glob: '../*.txt' }, work, 'Grep')).toBe('(outside the copy)')
+    expect(relPathOf({ pattern: '../..', path: 'src' }, work, 'Grep')).toBe('src')
+    expect(relPathOf({ pattern: '/etc/**' }, work)).toBeNull()
     const r = readStream([{ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Edit', input: { file_path: path.join(work, 'b.ts'), old_string: 'SECRET TEXT' } }] } }, { type: 'result', result: 'ok', num_turns: 2 }], work)
-    expect(r.toolUses).toEqual([{ name: 'Edit', relPath: 'b.ts' }])
+    expect(r.toolUses).toEqual([{ name: 'Edit', relPath: 'b.ts', ok: null }])
     expect(r.numTurns).toBe(2)
+  })
+
+  it('7b-1: each tool use gets ok from its tool_result (matched by id); a Glob or Grep with no path, or a relative one, is inside the copy', () => {
+    const work = path.join(os.tmpdir(), 'copy x')
+    const use = (id: string, name: string, input: Record<string, unknown>) => ({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name, input }] } })
+    const answer = (id: string, isError?: boolean) => ({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content: 'x', ...(isError === undefined ? {} : { is_error: isError }) }] } })
+    const r = readStream([
+      use('a', 'Glob', { pattern: '**/*.js' }), answer('a'),
+      use('b', 'Grep', { pattern: 'sum' }), answer('b', false),
+      use('c', 'Read', { file_path: 'src/sum.js' }), answer('c'),
+      use('d', 'Read', { file_path: path.join(work, '..', 'outside.txt') }), answer('d', true),
+      use('e', 'Grep', { pattern: 'x', path: '/etc' }),
+      answer('nobody', false),
+      { type: 'result', result: 'ok', num_turns: 4 },
+    ] as never, work)
+    expect(r.toolUses).toEqual([
+      { name: 'Glob', relPath: null, ok: true },
+      { name: 'Grep', relPath: null, ok: true },
+      { name: 'Read', relPath: 'src/sum.js', ok: true },
+      { name: 'Read', relPath: '(outside the copy)', ok: false },
+      { name: 'Grep', relPath: '(outside the copy)', ok: null },
+    ])
   })
 
   it('Stop on Windows kills the tree: taskkill /PID <pid> /T /F; elsewhere the process group', () => {
@@ -232,6 +284,10 @@ describe.skipIf(!!noSandbox)(`the runner, with the stand-in${noSandbox ? ` (skip
     const { data, error } = await db().from('products').insert({ name: 'TEST: engineer runner', url: 'https://runner.example.test' }).select('id').single()
     if (error) throw error
     productId = data.id
+    // A round belongs to the hired AI Engineer, and starts only while it is on (fix round 1, S2).
+    await db().from('seats').delete().eq('key', 'ai_engineer')
+    const seat = await db().from('seats').insert({ key: 'ai_engineer', name: 'AI Engineer', title: 'TEST', runs_as: 'cto', reports_to: 'cto', owns: [], capabilities: ['code'], level: 'L2', status: 'active', origin: 'founder', created_at: new Date().toISOString() })
+    if (seat.error) throw seat.error
     const run = await db().from('agent_runs').insert({ product_id: productId, run_type: 'engineer' }).select('id').single()
     if (run.error) throw run.error
     runId = run.data.id
@@ -240,6 +296,7 @@ describe.skipIf(!!noSandbox)(`the runner, with the stand-in${noSandbox ? ` (skip
   afterAll(async () => {
     if (productId) await db().from('run_events').delete().eq('run_id', runId)
     if (productId) await db().from('products').delete().eq('id', productId)
+    await db().from('seats').delete().eq('key', 'ai_engineer')
     for (const [k, v] of [['MARKOS_CLAUDE_BIN', saved.bin], ['MARKOS_ENGINEER_HOME', saved.home]] as const) { if (v === undefined) delete process.env[k]; else process.env[k] = v }
     fs.rmSync(tmp, { recursive: true, force: true })
   })
@@ -265,13 +322,25 @@ describe.skipIf(!!noSandbox)(`the runner, with the stand-in${noSandbox ? ` (skip
     expect(rec.args).not.toContain('--add-dir')
   }, 120_000)
 
+  it('S2: the AI Engineer turned off before the round: Claude Code never starts (no record, no llm_calls row), and the round ends turned_off', async () => {
+    await db().from('seats').update({ status: 'off' }).eq('key', 'ai_engineer')
+    try {
+      const copy = freshCopy()
+      const r = await round(copy, { mode: 'default' })
+      expect(r.end).toBe('turned_off')
+      expect(fs.existsSync(path.join(runPlace(copy, root, 'agent').tmp, 'engineer-record.json'))).toBe(false)
+      const { data } = await db().from('llm_calls').select('id').eq('run_id', runId).eq('error', 'turned_off')
+      expect(data).toEqual([])
+    } finally { await db().from('seats').update({ status: 'active' }).eq('key', 'ai_engineer') }
+  }, 120_000)
+
   it('edit: the files land in the copy; one llm_calls row (cto, engineer, claude-code, the run); run_events hold tool names and relative paths, never file text', async () => {
     const copy = freshCopy()
     const text = `export const planted = "FILE-TEXT-${crypto.randomBytes(6).toString('hex')}"\n`
     const r = await round(copy, { mode: 'edit', edits: { 'src/new é.ts': text } })
     expect(r.end).toBe('done')
     expect(readSource(path.join(copy.work, 'src', 'new é.ts'))).toBe(text)
-    expect(r.toolUses).toEqual([{ name: 'Write', relPath: 'src/new é.ts' }, { name: 'Read', relPath: 'README.md' }, { name: 'Grep', relPath: '(outside the copy)' }])
+    expect(r.toolUses).toEqual([{ name: 'Write', relPath: 'src/new é.ts', ok: null }, { name: 'Read', relPath: 'README.md', ok: null }, { name: 'Grep', relPath: '(outside the copy)', ok: null }])
     expect(r.numTurns).toBe(3)
     expect(r.usage).toEqual({ inputTokens: 340, outputTokens: 120 })
     const { data: calls } = await db().from('llm_calls').select('*').eq('run_id', runId).eq('status', 'ok')

@@ -109,9 +109,9 @@ describe('the roster', () => {
     // No open-roles row. Since 6a-3: "+ Add a role" and the count of roles you can add, and no
     // hired seat until you approve one.
     expect(html).not.toMatch(/open roles/i)
-    expect(html).toContain('8 more join when there’s work</span><span class="text-mk-body"> · 5 roles you can add</span>')
+    expect(html).toContain('8 more join when there’s work</span><span class="text-mk-body"> · 6 roles you can add</span>')
     expect(html).toContain('href="/team/add"')
-    expect(v.addable).toBe(5)
+    expect(v.addable).toBe(6)
     expect(v.tiles.every(t => t.trial === null)).toBe(true)
   })
 
@@ -120,17 +120,17 @@ describe('the roster', () => {
       trial_started_at: '2026-12-01T00:00:00Z', trial_nights: ['n1', 'n2', 'n3'], trial_extended: false, trial_kept_at: null }] })
     expect(v.tiles.map(t => t.seat)).toEqual(['chief_of_staff', 'legal'])
     expect(v.bySeat.legal.trial).toBe('Trial · 3 of 14 full nights')
-    expect(v.addable).toBe(4)
+    expect(v.addable).toBe(5)
     const html = renderToStaticMarkup(createElement(TeamScreen, { view: v }))
     expect(html).toContain('Trial · 3 of 14 full nights')
-    expect(html).toContain('4 roles you can add')
+    expect(html).toContain('5 roles you can add')
     // Kept: no trial line, and like any seat it shows as a tile only when it has work.
     const kept = rosterFrom({ ...EMPTY, seats: [{ key: 'legal', name: 'Legal & Compliance', title: 'drafts terms', status: 'active', origin: 'founder',
       trial_started_at: '2026-12-01T00:00:00Z', trial_nights: [], trial_extended: false, trial_kept_at: '2026-12-15T00:00:00Z' }] })
     expect(kept.bySeat.legal.trial).toBeNull()
     expect(kept.tiles.map(t => t.seat)).toEqual(['chief_of_staff'])
-    // All five on the team: no "+ Add a role".
-    const all = rosterFrom({ ...EMPTY, seats: ['designer', 'community', 'recruiter', 'legal', 'security'].map(key => ({ key, name: key, title: key, status: 'active', origin: 'founder' })) })
+    // All six on the team (the AI Engineer since 7b-1): no "+ Add a role".
+    const all = rosterFrom({ ...EMPTY, seats: ['designer', 'community', 'recruiter', 'legal', 'security', 'ai_engineer'].map(key => ({ key, name: key, title: key, status: 'active', origin: 'founder' })) })
     expect(all.addable).toBe(0)
     expect(renderToStaticMarkup(createElement(TeamScreen, { view: all }))).not.toContain('Add a role')
   })

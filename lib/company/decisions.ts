@@ -12,7 +12,7 @@
 // rewrites it in the Ask bar, where the whole text arrives marked as pasted.
 import { refFor, type SourceMap, type SourceRef } from './brief-sources'
 import { db } from '@/lib/db'
-import type { MorningBrief } from '@/lib/engine/schemas'
+import { ENGINEER_KEY, type MorningBrief } from '@/lib/engine/schemas'
 import { localZone, nowIso, nowMs } from '@/lib/utils/clock'
 import { assertNotPaused } from './controls'
 import { PausedError } from '@/lib/utils/jobs'
@@ -624,11 +624,26 @@ async function answerHiring(d: DecisionRow, verb: DecisionVerb, option: unknown)
   if (!t || t.planned) throw new DecisionError('This role is planned for a later release')
   await assertNotPaused()
   if (!['open', 'not_now'].includes(d.state)) return { ok: true, already: true }
+  // The AI Engineer (7b-1, D89): its check runs again here, on the server, at the click, so a card
+  // shown before something changed can't hire. Every failing line is named.
+  if (t.key === ENGINEER_KEY) {
+    const { runtimeCheck, failingText } = await import('@/lib/engineer/runtime-check')
+    const check = await runtimeCheck(null, { fresh: true })
+    if (!check.ok) throw new DecisionError(`The AI Engineer can’t join yet. ${failingText(check)}`, 409)
+  }
   const was = await claim(d.id, 'approved', { answer: d.key.includes(':start:') ? 'start' : 'approve' })
   if (!was) return { ok: true, already: true }
   const { hireFromDecision } = await import('./seats')
   try {
-    return { ok: true, seat: await hireFromDecision(d.id) }
+    const seat = await hireFromDecision(d.id)
+    // Its preflight starts now, in the background (D90): no real item runs before it passes.
+    if (seat === ENGINEER_KEY) {
+      const { startPreflight } = await import('@/lib/engineer/preflight')
+      // If it can't start (a check failed since the click), the room shows Try again.
+      const started = await startPreflight('first').catch(err => ({ ok: false as const, reason: (err as Error).message }))
+      if (!started.ok) console.error('[markos] the AI Engineer’s practice run didn’t start:', started.reason)
+    }
+    return { ok: true, seat }
   } catch (err) {
     if (err instanceof HireError && err.code === 'TRIAL_FULL' && !d.key.includes(':start:')) {
       // Approved, and waiting for a place: the Start card is a new decision linked to this one.

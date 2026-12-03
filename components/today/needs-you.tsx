@@ -11,7 +11,7 @@ import { ClarifyActions, DecisionActions, GapActions, HealthActions, HireActions
 // rest under "(n) more waiting", then one row for drafts, then everything else.
 
 // Hire and trial cards are decisions too (6a-3 gave them actions and labels, but they were left out
-// here, so they showed as a plain link to Team with no Approve).
+// here, so they showed as a plain link to Team with no Approve; found and fixed in 7b-1).
 const DECISION_KINDS = new Set<InboxItem['kind']>(['decision', 'clarify', 'question', 'gap', 'health', 'hire', 'trial'])
 const DRAFT_KINDS = new Set<InboxItem['kind']>(['posts', 'outreach'])
 
@@ -84,7 +84,7 @@ function DecisionCard({ d }: { d: InboxItem }) {
     : d.kind === 'gap'
       ? <GapActions itemKey={d.key} title={d.title} options={d.options} optionKeys={d.optionKeys} fix={d.fix} directiveId={d.directiveId ?? null} tainted={tainted} />
     : d.kind === 'hire'
-      ? <HireActions itemKey={d.key} title={d.title} planned={d.planned === true} start={d.start === true} />
+      ? <HireActions itemKey={d.key} title={d.title} planned={d.planned === true} start={d.start === true} blocked={!!d.checks && d.checks.some(c => !c.ok)} />
     : d.kind === 'trial'
       ? <TrialActions itemKey={d.key} title={d.title} extended={(d.lines ?? []).some(l => l.startsWith('It was extended'))} />
     : d.kind === 'health'
@@ -98,6 +98,12 @@ function DecisionCard({ d }: { d: InboxItem }) {
       <h3 className="font-medium leading-snug text-mk-text">{d.title}</h3>
       {d.source && <p className="text-sm text-mk-muted">From: <Link href={d.source.href} className={linkCls}>{d.source.label}</Link></p>}
       {(d.kind === 'gap' || d.kind === 'health') && d.detail && <p className="text-sm text-mk-body">{d.detail}</p>}
+      {d.kind === 'hire' && !!d.checks?.length && (
+        // The AI Engineer's five checks (7b-1, D89): each passed, or its reason in plain words.
+        <ul data-checks aria-label="Checks before it can join" className="space-y-1 text-sm text-mk-body">
+          {d.checks.map(c => <li key={c.label} data-ok={c.ok ? 'yes' : 'no'}>{c.ok ? '✓' : '✗'} {c.label}{c.ok ? '' : `: ${c.reason}`}</li>)}
+        </ul>
+      )}
       {(d.kind === 'hire' || d.kind === 'trial') && !!d.lines?.length && (
         <ul className="space-y-1 text-sm text-mk-body">{d.lines.map((l, i) => <li key={i}>{l}</li>)}</ul>
       )}

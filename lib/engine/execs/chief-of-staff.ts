@@ -6,7 +6,7 @@ import { assertNotPaused } from '@/lib/company/controls'
 import { shown } from '@/lib/company/marks'
 import { routeAsk, submitAsk, type AskOrigin, type PastedRange } from '@/lib/company/router'
 import { pendingCounts } from '../status'
-import { MorningBriefSchema, MorningBriefSmallSchema, EXEC_KEYS, TEAM_KEYS, type ExecKey, type TeamKey, type MorningBrief } from '../schemas'
+import { MorningBriefSchema, MorningBriefSmallSchema, EXEC_KEYS, takesTasks, type ExecKey, type TeamKey, type MorningBrief } from '../schemas'
 import { answersSimply, fromSmallBrief } from '@/lib/company/ai-test'
 import { applyModelSettings, portfolio, renderPortfolio } from './context'
 import { analyse, renderAnalytics } from './analytics'
@@ -49,7 +49,7 @@ export async function answerAsk(parentId: string, text: string, targetExec?: Tea
   if (!parent || parent.status !== 'needs_clarity') throw new NotWaitingError('That ask isn’t waiting for your answer any more')
   const first = String(parent.text)
   const short = first.length > 500 ? `${first.slice(0, 497)}…` : first
-  const exec = targetExec ?? ((TEAM_KEYS as readonly string[]).includes(parent.target_exec as string) ? parent.target_exec as TeamKey : null)
+  const exec = targetExec ?? (takesTasks(parent.target_exec as string) ? parent.target_exec as TeamKey : null)
   const lead = `About my earlier ask “${short}” (you asked: “${parent.clarify ?? ''}”): `
   const full = `${lead}${answer}`
   // A pasted answer is marked as pasted: one range over the whole answer (it sits inside

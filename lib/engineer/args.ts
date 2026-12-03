@@ -9,6 +9,40 @@ import { MARKOS_PRIVATE_FILES, ruleDir, SECRET_FILE_GLOBS } from '@/lib/llm/prov
 // lib/llm/providers/claude-code.ts writes them). Whether Glob and Grep take path rules, and the
 // settings-source flag, are A49/A64: the hand gate (the coordinator's) confirms both.
 
+/**
+ * Slice 7b-0 (D115, A48): the Claude Code version this argv was checked against, `claude --version`
+ * on the build Mac (3 Dec 2026). The runtime check refuses an older CLI; a newer one that drops or
+ * renames a flag fails the preflight (D90) before any repo of yours is touched.
+ */
+export const MIN_CLAUDE_CODE = '2.1.302'
+/**
+ * Each flag the runner passes, as `claude --help` of MIN_CLAUDE_CODE lists it (departures-7b):
+ * 'documented' is in the help; 'accepted' is missing from the help but a real one-line run took it
+ * (the coordinator's hand gate, departures-7a item 77). `--max-turns` is only accepted, so the
+ * runner's own 30-minute timer stays the real limit.
+ */
+export const FLAGS_AT_MIN: Readonly<Record<string, 'documented' | 'accepted'>> = {
+  '-p': 'documented', '--output-format': 'documented', '--verbose': 'documented', '--no-session-persistence': 'documented',
+  '--safe-mode': 'documented', '--restricted': 'documented', '--strict-mcp-config': 'documented', '--disable-slash-commands': 'documented',
+  '--permission-mode': 'documented', '--model': 'documented', '--max-turns': 'accepted', '--system-prompt': 'documented',
+  '--tools': 'documented', '--allowedTools': 'documented', '--disallowedTools': 'documented', '--setting-sources': 'documented',
+}
+
+/** A `claude --version` line ("2.1.302 (Claude Code)") as [major, minor, patch], or null. */
+export function parseClaudeVersion(text: string | null | undefined): [number, number, number] | null {
+  const m = /(\d+)\.(\d+)\.(\d+)/.exec(text ?? '')
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null
+}
+
+/** Whether a `claude --version` line is at least MIN_CLAUDE_CODE. Unreadable counts as too old. */
+export function versionAtLeast(text: string | null | undefined, min: string = MIN_CLAUDE_CODE): boolean {
+  const v = parseClaudeVersion(text)
+  const m = parseClaudeVersion(min)!
+  if (!v) return false
+  for (let i = 0; i < 3; i++) if (v[i] !== m[i]) return v[i] > m[i]
+  return true
+}
+
 export const ENGINEER_TOOLS = ['Read', 'Glob', 'Grep', 'Edit', 'Write'] as const
 /** The tools whose deny rules carry paths (Claude Code applies Read's denies to Glob and Grep too, best effort). */
 const PATH_DENY_TOOLS = ['Read', 'Edit', 'Write'] as const

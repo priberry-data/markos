@@ -28,7 +28,8 @@ export function hiredRole(key: string): Role | null {
   const t = HIREABLE.find(h => h.key === key)
   if (!t) return null
   return {
-    key: t.key, name: t.name, title: t.name, reportsTo: 'founder', group: 'teams',
+    // The AI Engineer reports to Engineering (7b-1, D88), as markos_hire_seat records it.
+    key: t.key, name: t.name, title: t.name, reportsTo: t.key === 'ai_engineer' ? 'cto' : 'founder', group: 'teams',
     purpose: `${t.name}: ${t.role}.`, duties: [t.firstWeek], when: 'When there is work for it.',
     decidesAlone: [], needsYou: [t.never], produces: [],
   }

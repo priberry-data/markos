@@ -10,7 +10,7 @@
 import { routedTier } from './tiers'
 import { db } from '@/lib/db'
 import { CHARTER } from '@/lib/engine/charter'
-import { TEAM_KEYS, RETIRED_SEAT_KEYS, RecordAnswerSchema, RouterSchema, type TeamKey, type RouterOutput } from '@/lib/engine/schemas'
+import { RETIRED_SEAT_KEYS, RecordAnswerSchema, RouterSchema, takesTasks, type TeamKey, type RouterOutput } from '@/lib/engine/schemas'
 import { wake } from './wakes'
 import { randomUUID } from 'node:crypto'
 import { LEASE, LeaseLost, leaseUntil } from './work'
@@ -300,7 +300,10 @@ export function decide(out: RouterOutput, ctx: { tainted: boolean; reg: Registry
   const owners = (needs: string[]) => ctx.taskSeatKeys.filter(k => needs.every(n => ctx.reg.find(r => r.seat === k)?.capabilities.includes(n)))
   for (const p0 of parts0) {
     // 1. A part needing what nobody on the team can do is cut off; the owned parts still run.
-    const missing = p0.needs.filter(n => whoCan(ctx.reg, n).length === 0)
+    //    Code written and run is never an ordinary task (7b-1, D93): with the AI Engineer on the
+    //    team (whoCan answers it once its preflight passed) the part still becomes the write_code
+    //    gap here, until 7b-2 turns it into the AI Engineer's own card (Start · No).
+    const missing = p0.needs.filter(n => n === 'write_code' || whoCan(ctx.reg, n).length === 0)
     if (missing.length) { gaps.push({ capability: missing[0], why: p0.task }); continue }
     // 2. Records go to the records answer; other work for the Chief of Staff is a question.
     if (isRecord(p0)) { records = true; continue }
@@ -407,7 +410,8 @@ export async function routeAsk(id: string, signal?: AbortSignal): Promise<Routed
     const reg = toRegistry(seats)
     const taskSeatKeys = seats.filter(s => isTaskSeat(seats, s.key)).map(s => s.key)
     // Off or tripped (5a-5): still named, so their work becomes a card Myra can draft, never lost.
-    const offSeats = seats.filter(s => (TEAM_KEYS as readonly string[]).includes(s.key) && s.status !== 'retired' && !RETIRED_SEAT_KEYS.includes(s.key) && !isWorking(s)).map(s => s.key)
+    // Never the AI Engineer (7b-1, D93): it takes no task, off or on.
+    const offSeats = seats.filter(s => takesTasks(s.key) && s.status !== 'retired' && !RETIRED_SEAT_KEYS.includes(s.key) && !isWorking(s)).map(s => s.key)
     const asks = await threadAsks(d)
     const tasks = await tasksOf(asks.map(a => a.id))
     const follow = d.target_exec ? undefined : lastSeats(asks, tasks).filter(s => taskSeatKeys.includes(s))

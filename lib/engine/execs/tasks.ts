@@ -7,7 +7,7 @@ import { Preempted, wake } from '@/lib/company/wakes'
 import { describeFailure } from '../orchestrator'
 import { findPlaceholder, verifySources } from '../sources'
 import { recordSources } from '../store'
-import { RETIRED_SEAT_KEYS, RETIRED_SEAT_TEXT, TaskResultSchema, TaskResultSmallSchema, isHireKey, type ExecKey, type HandoffKey, type TeamKey, type TaskResult } from '../schemas'
+import { ENGINEER_KEY, RETIRED_SEAT_KEYS, RETIRED_SEAT_TEXT, TaskResultSchema, TaskResultSmallSchema, isHireKey, type ExecKey, type HandoffKey, type TeamKey, type TaskResult } from '../schemas'
 import { templateFor } from '@/lib/company/templates'
 import { SIMPLE_ANSWERS, answersSimply, fromSmallTask, unusableTask } from '@/lib/company/ai-test'
 import { applyModelSettings, publicContext, workContext } from './context'
@@ -78,6 +78,9 @@ export async function createTasks(rows: NewTask[]): Promise<string[]> {
 /** createTasks, with each input row's new id in its place, or null when its key already existed. */
 export async function createTasksAligned(rows: NewTask[]): Promise<Array<string | null>> {
   if (rows.length === 0) return []
+  // The one place tasks are written: the AI Engineer's work never becomes an ordinary task (7b-1,
+  // D93). Its items come only from your words or your click, through its own queue.
+  if (rows.some(r => (r.exec as string) === ENGINEER_KEY)) throw new Error(ENGINEER_TAKES_NO_TASK)
   const keyed = rows.some(r => r.sourceKey)
   const values = rows.map(r => ({
     exec: r.exec,
@@ -145,6 +148,13 @@ export interface RefusedHandoff { to: string; task: string; reason: string }
  * events, which nothing that proposes a role reads.
  */
 export const NOT_ON_TEAM = 'not on the team'
+/**
+ * The AI Engineer on the team still takes no hand-off as a task (7b-1, D93): its work comes only
+ * from your words or your click. Code's words; 7b-2 makes the hand-off a card with Start · No.
+ */
+export const ENGINEER_NO_HANDOFF = 'the AI Engineer works only from your words or your click, so this wasn’t passed on'
+/** createTasks refuses a row for the AI Engineer (a bug if ever reached: every caller excludes it). */
+export const ENGINEER_TAKES_NO_TASK = 'The AI Engineer’s work never becomes an ordinary task.'
 /** The name a hand-off target goes by in code's lines. */
 export function handoffName(to: string): string {
   return EXECS[to as ExecKey]?.title ?? templateFor(to)?.name ?? to
@@ -186,11 +196,12 @@ export async function queueHandoffs(
     if (h.to === from.from) continue
     // A retired seat (Myra's calendar seat, 3b-4; Quality checks and Platform, 7a-1) takes no new work.
     if (RETIRED_SEAT_KEYS.includes(h.to)) { refused.push({ to: h.to, task: h.task, reason: 'that seat was retired' }); continue }
-    // Code, not the model, decides (7a-1, D87): the AI Engineer takes no hand-off in 7a, and a role
-    // you haven't added (no row, or a retired one) isn't on the team, so the work isn't passed on.
-    if (h.to === 'ai_engineer' || (isHireKey(h.to) && !seatsNow.some(s => s.key === h.to && s.status !== 'retired'))) {
-      refused.push({ to: h.to, task: h.task, reason: NOT_ON_TEAM }); continue
-    }
+    // Code, not the model, decides (7a-1, D87): a role you haven't added (no row, or a retired one)
+    // isn't on the team, so the work isn't passed on. The AI Engineer takes no hand-off as a task
+    // (7b-1, D93): on the team or not, it is dropped (7b-2 turns it into a card with Start · No).
+    const onTeam = seatsNow.some(s => s.key === h.to && s.status !== 'retired')
+    if (isHireKey(h.to) && !onTeam) { refused.push({ to: h.to, task: h.task, reason: NOT_ON_TEAM }); continue }
+    if (h.to === ENGINEER_KEY) { refused.push({ to: h.to, task: h.task, reason: ENGINEER_NO_HANDOFF }); continue }
     // A seat the seat breaker turned off (4b-4) takes no new work until you turn it back on.
     if (tripped.has(h.to)) { refused.push({ to: h.to, task: h.task, reason: 'that seat is off after 3 failed nights' }); continue }
     if (off.has(h.to)) { refused.push({ to: h.to, task: h.task, reason: 'that seat is off' }); continue }
@@ -232,6 +243,7 @@ export function refusedText(refused: RefusedHandoff[]): string | null {
   if (!refused.length) return null
   return `Not passed on: ${refused.map(r => r.reason === NOT_ON_TEAM
     ? `“${r.task}” (${r.to === 'ai_engineer' ? 'the AI Engineer' : handoffName(r.to)} isn’t on the team, so this wasn’t passed on)`
+    : r.reason === ENGINEER_NO_HANDOFF ? `“${r.task}” (${r.reason})`
     : `“${r.task}” to ${handoffName(r.to)} (${r.reason})`).join('; ')}`
 }
 

@@ -931,6 +931,53 @@ describe.skipIf(!usable)('Slice 6a-3: hired seats through a restore (native, rul
   })
 })
 
+describe.skipIf(!usable)('Slice 7b-1: the AI Engineer through a native restore (rules 29, 32 and 35)', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'markos-7b1-restore-'))
+  const pre = path.join(tmp, 'pre-engineer.sql.gz')
+  const WORDS = ['code changes', 'pull requests', 'make the code change']
+  let n = 0
+  async function hire() {
+    const [d] = await sql`insert into decisions (key, kind, seat, question, options, created_at, state, answered_by, answered_at)
+      values (${`hire:ai_engineer:TEST-restore-${n++}`}, 'hire', 'chief_of_staff', 'TEST: restore hire', '[]', now(), 'approved', 'founder', now()) returning id`
+    await sql`select markos_hire_seat(${d.id}::uuid, now())`
+  }
+  const owners = async () => (await sql`select key from seats where status <> 'retired' and owns && ${WORDS}::text[]`).map(r => r.key as string)
+  beforeAll(() => {
+    const r = nativeDb('dump', pre)
+    if (r.status !== 0) throw new Error(`dump failed: ${r.stderr}`)
+  })
+  afterAll(async () => {
+    nativeDb('restore', pre)
+    fs.rmSync(tmp, { recursive: true, force: true })
+    await sql`delete from code_changes where founder_words like 'TEST: native %'`
+    await sql`delete from seats where origin = 'founder'`
+    await sql`delete from decisions where kind = 'hire' and key like 'hire:%:TEST-restore-%'`
+  })
+
+  it('a backup without the AI Engineer, restored over an install with it (preflight passed), leaves it absent and its three words nobody’s', async () => {
+    await hire()
+    await sql`update seats set preflight_ok_at = now() where key = 'ai_engineer'`
+    expect(await owners()).toEqual(['ai_engineer'])
+    const r = nativeDb('restore', pre)
+    expect(r.status, r.stderr).toBe(0)
+    expect(await sql`select key from seats where key = 'ai_engineer'`).toHaveLength(0)
+    expect(await owners()).toEqual([])
+  })
+
+  it('a backup with it and a ready change: it comes back off with its preflight to run again, the change stale', async () => {
+    await hire()
+    await sql`update seats set preflight_ok_at = now() where key = 'ai_engineer'`
+    await sql`insert into code_changes (source, state, founder_words, lease_until) values ('ask', 'ready', 'TEST: native change', now() + interval '1 hour')`
+    const withIt = path.join(tmp, 'engineer.sql.gz')
+    let r = nativeDb('dump', withIt)
+    expect(r.status, r.stderr).toBe(0)
+    r = nativeDb('restore', withIt)
+    expect(r.status, r.stderr).toBe(0)
+    expect((await sql`select status, preflight_ok_at, preflight_state from seats where key = 'ai_engineer'`)[0]).toMatchObject({ status: 'off', preflight_ok_at: null, preflight_state: 'failed' })
+    expect((await sql`select state, lease_until from code_changes where founder_words = 'TEST: native change'`)[0]).toMatchObject({ state: 'stale', lease_until: null })
+  })
+})
+
 describe.skipIf(!usable)('Slice 7a-1: a backup from before 7a (native, rules 31 and 35)', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'markos-7a-restore-'))
   const base = path.join(tmp, 'base.sql.gz')
@@ -1009,5 +1056,36 @@ describe.skipIf(!usable)('Slice 6a-5: the scorecard through a restore (native)',
     r = nativeDb('restore', old)
     expect(r.status, r.stderr).toBe(0)
     expect((await sql`select count(*)::int as n from scorecard_rows`)[0].n).toBe(0)
+  })
+})
+
+describe('Slice 7b-1: the AI Engineer after a restore (rules 29 and 32)', () => {
+  afterEach(async () => {
+    await sql`delete from code_changes where founder_words like 'TEST: restore %'`
+    await sql`delete from seats where key = 'ai_engineer'`
+  })
+
+  it('no restored change is pushable: ready, opening and running come back stale with no lease; the rest keep their state', async () => {
+    await loadLikeARestore(async tx => {
+      for (const state of ['ready', 'opening', 'running', 'opened', 'refused', 'waiting']) {
+        await tx`insert into code_changes (source, state, founder_words, lease_until) values ('ask', ${state}, ${`TEST: restore ${state}`}, now() + interval '1 hour')`
+      }
+    })
+    expect((await db().rpc('markos_after_restore', { p_paused_at: null })).error).toBeNull()
+    const rows = await sql`select founder_words, state, refused_reason, lease_until from code_changes where founder_words like 'TEST: restore %' order by founder_words`
+    const by = Object.fromEntries(rows.map(r => [String(r.founder_words).slice('TEST: restore '.length), r]))
+    for (const s of ['ready', 'opening', 'running']) expect(by[s], s).toMatchObject({ state: 'stale', refused_reason: 'Restored from a backup: run it again', lease_until: null })
+    for (const s of ['opened', 'refused', 'waiting']) expect(by[s], s).toMatchObject({ state: s, lease_until: null })
+  })
+
+  it('the AI Engineer’s preflight is cleared: it comes back off, as a failed preflight with Try again; a retired one stays retired with nothing set', async () => {
+    await loadLikeARestore(tx => tx`insert into seats (key, name, title, runs_as, reports_to, owns, capabilities, level, status, origin, created_at, trial_started_at, preflight_ok_at)
+      values ('ai_engineer', 'AI Engineer', 'TEST', 'cto', 'cto', '{}', array['code'], 'L2', 'active', 'founder', now(), now(), now())`)
+    expect((await db().rpc('markos_after_restore', { p_paused_at: null })).error).toBeNull()
+    const [e] = await sql`select status, preflight_ok_at, preflight_state, preflight_reason from seats where key = 'ai_engineer'`
+    expect(e).toMatchObject({ status: 'off', preflight_ok_at: null, preflight_state: 'failed', preflight_reason: 'it was restored from a backup, so it runs the practice repo again on this computer' })
+    await sql`update seats set status = 'retired', preflight_ok_at = now(), preflight_state = null, preflight_reason = null where key = 'ai_engineer'`
+    expect((await db().rpc('markos_after_restore', { p_paused_at: null })).error).toBeNull()
+    expect((await sql`select status, preflight_ok_at, preflight_state from seats where key = 'ai_engineer'`)[0]).toMatchObject({ status: 'retired', preflight_ok_at: null, preflight_state: null })
   })
 })

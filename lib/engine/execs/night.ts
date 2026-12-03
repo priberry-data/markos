@@ -35,6 +35,7 @@ import { refToString } from '@/lib/llm/models'
 import { LocalOnlyRefused } from '@/lib/company/local'
 import { MOVED_ASIDE, Preempted, priorityOf, withPlace } from '@/lib/company/wakes'
 import { EXECS, profileFor } from './roster'
+import { hiredRunsAs } from '@/lib/company/templates'
 import { hrefFor } from '@/lib/ui/route-map'
 import { sendMorningEmail } from '@/lib/company/brief-email'
 
@@ -347,7 +348,8 @@ async function runNightSteps(nightId: string, signal: AbortSignal, opts: NightOp
   let fallbackAt: Date | null = null
   /** A seat on a paid key while billed AI is at $0: its work is refused, so it isn't started (round 3). */
   // A hired seat (6a-2): its own model, else the model of the AI key it runs as.
-  const seatRef = (seat: TeamKey) => isHireKey(seat) ? (hiredModelOf(seat) ?? seatModel(profileFor(seat)!.agent)) : seatModel(seat)
+  // The AI Engineer has no gateway profile (7b-1): its template's runs_as (cto) names its model.
+  const seatRef = (seat: TeamKey) => isHireKey(seat) ? (hiredModelOf(seat) ?? seatModel(profileFor(seat)?.agent ?? hiredRunsAs(seat) ?? 'cto')) : seatModel(seat)
   /** Support's model (6b-1): its own pick, else the model Customers' AI key runs on. */
   const supportModelRef = () => hiredModelOf(SUPPORT_KEY) ?? seatModel('cx')
   const paidOff = (seat: TeamKey) => !(billedCap > 0) && !fallback && billedRef(seatRef(seat))

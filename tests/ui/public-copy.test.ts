@@ -338,8 +338,10 @@ describe('the public copy', () => {
 
   it('the app’s own 6a words agree with the copy', async () => {
     const { HIREABLE, TEMPLATES } = await import('@/lib/company/templates')
-    expect(HIREABLE.map(t => t.name)).toEqual(['Designer', 'Community Manager', 'Recruiter', 'Legal & Compliance', 'Security'])
-    expect(TEMPLATES.find(t => t.planned)?.name).toBe('AI Engineer')
+    // 7b-1: the AI Engineer is a sixth role you can add. The README and site lines that still say
+    // "planned" are rewritten with the safety table in 7b-5 (departures-7b), not before.
+    expect(HIREABLE.map(t => t.name)).toEqual(['Designer', 'Community Manager', 'Recruiter', 'Legal & Compliance', 'Security', 'AI Engineer'])
+    expect(TEMPLATES.find(t => t.planned)).toBeUndefined()
     const { TRIAL_NIGHTS } = await import('@/lib/company/seats')
     expect(TRIAL_NIGHTS).toBe(14)
     const { TRIAL_OPTIONS } = await import('@/lib/company/decisions')

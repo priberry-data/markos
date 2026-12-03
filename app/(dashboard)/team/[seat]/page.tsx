@@ -18,7 +18,7 @@ import type { ExecReport, TaskResult } from '@/lib/engine/schemas'
 import { hrefFor } from '@/lib/ui/route-map'
 import { SEAT_NAMES, askExecFor, isSeat, plainRole, retiredSeatPage } from '@/lib/ui/seats'
 import { teamView, todayCallsLabel } from '@/lib/ui/team'
-import { listSeats } from '@/lib/company/seats'
+import { listSeats, preflightLive } from '@/lib/company/seats'
 import { CALLS_UNIT, LIMIT_HELP, limitFor, liveRun, seatWeek, switchFor } from '@/lib/ui/seat-room'
 import { LiveRun } from '@/components/team/live-run'
 import { SeatSwitch } from '@/components/team/seat-switch'
@@ -75,7 +75,7 @@ export default async function DeskPage({ params }: { params: Promise<{ seat: str
   const row = seats.find(r => r.key === seat)
   const boss = row?.reports_to ?? 'founder'
   const under = boss === 'founder' ? 'works for you' : `under ${isSeat(boss) ? SEAT_NAMES[boss].name : boss}`
-  const sw = switchFor(seat, row)
+  const sw = switchFor(seat, row, { preflightLive: preflightLive() })
   const limit = limitFor(seat, row)
   // Its team: the seats that report to it (seats.reports_to), and for Marketing its specialists.
   const underIt = new Set(seats.filter(r => r.status !== 'retired' && r.reports_to === seat).map(r => r.key))
@@ -94,10 +94,13 @@ export default async function DeskPage({ params }: { params: Promise<{ seat: str
             {tile.trial && <span data-trial className="text-sm text-mk-body">{tile.trial} · Keep, Extend or Retire on the last night</span>}
           </p>
         </div>
-        <FillAskBar exec={askExecFor(seat)}
-          className="inline-flex items-center rounded-lg bg-mk-accent px-4 py-2 font-medium text-white hover:bg-mk-accent-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-mk-accent">
-          Ask {names.short}
-        </FillAskBar>
+        {/* Not for the AI Engineer (7b-1, D93): your words to it become a card in 7b-2, never a task. */}
+        {seat !== 'ai_engineer' && (
+          <FillAskBar exec={askExecFor(seat)}
+            className="inline-flex items-center rounded-lg bg-mk-accent px-4 py-2 font-medium text-white hover:bg-mk-accent-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-mk-accent">
+            Ask {names.short}
+          </FillAskBar>
+        )}
       </header>
 
       <section aria-labelledby="now-heading" className="space-y-3">
@@ -199,7 +202,7 @@ export default async function DeskPage({ params }: { params: Promise<{ seat: str
         <h2 id="switch-heading" className="text-lg font-semibold text-mk-text">Turn off</h2>
         <div className={`${card} flex flex-wrap items-center justify-between gap-3`}>
           <p className="text-mk-body">{sw.line}{sw.href && <> <Link href={sw.href} className={linkCls}>Settings</Link></>}</p>
-          {sw.button && <SeatSwitch seat={seat} name={names.short} on={sw.button === 'off'} />}
+          {sw.button && <SeatSwitch seat={seat} name={names.short} on={sw.button === 'off'} tryAgain={sw.button === 'try_again'} />}
         </div>
         {limit && (
           <div className={`${card} space-y-2`} data-seat-limit>

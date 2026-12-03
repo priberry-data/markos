@@ -7,7 +7,7 @@
 // Type-only: team-status reads the database, and client components (the Ask bar, the task row)
 // import this file.
 import type { SeatKey } from '@/lib/engine/execs/team-status'
-import { TEAM_KEYS, type HireKey } from '@/lib/engine/schemas'
+import { takesTasks, type HireKey } from '@/lib/engine/schemas'
 import { HIREABLE } from '@/lib/company/templates'
 
 export interface SeatName {
@@ -82,7 +82,9 @@ export function seatName(seat: string | null | undefined): string | null {
 
 /** The seat key the Ask bar can send to, or null (the Chief of Staff gets every ask without one). */
 export function askExecFor(seat: SeatKey): string | null {
-  return (TEAM_KEYS as readonly string[]).includes(seat) ? seat : null
+  // Not the AI Engineer (7b-1, D93): an ask in its room goes to your Chief of Staff, as any ask
+  // without a seat; 7b-2 makes your words to it a card with Start · No.
+  return takesTasks(seat) ? seat : null
 }
 
 /** Role text written for the team's own instructions, in the words the screens use ("PR" is "Press"). */

@@ -32,6 +32,36 @@ vi.mock('@/lib/company/price', async importOriginal => {
   return { ...real, priceForTemplate: async (key: string) => { if (price.fail) throw new Error('TEST: the price could not be read'); return real.priceForTemplate(key) } }
 })
 
+// The AI Engineer's runtime check (7b-1, D89) and its preflight: the card and the Approve click
+// read the check, set here line by line; Approve starts the preflight, recorded here and never run
+// (tests/engineer/preflight.test.ts runs the real one with the stand-in).
+const engineer = vi.hoisted(() => ({ failing: [] as string[], calls: [] as Array<{ productId?: string | null; fresh?: boolean }>, started: [] as string[] }))
+vi.mock('@/lib/engineer/runtime-check', async importOriginal => {
+  const real = await importOriginal<typeof import('@/lib/engineer/runtime-check')>()
+  const check = () => {
+    const lines = (Object.keys(real.CHECK_LABELS) as Array<keyof typeof real.CHECK_LABELS>).map(key => ({
+      key, label: real.CHECK_LABELS[key], ok: !engineer.failing.includes(key), reason: engineer.failing.includes(key) ? `TEST: ${key} is missing.` : null,
+    }))
+    return { ok: lines.every(l => l.ok), lines }
+  }
+  return { ...real, runtimeCheck: async (productId?: string | null, o: { fresh?: boolean } = {}) => { engineer.calls.push({ productId, fresh: o.fresh }); return check() } }
+})
+vi.mock('@/lib/engineer/preflight', async importOriginal => {
+  const real = await importOriginal<typeof import('@/lib/engineer/preflight')>()
+  const { markPreflightRunning } = await import('@/lib/company/seats')
+  // As the real one orders it (the check, then the database), without running the round.
+  return {
+    ...real,
+    startPreflight: async (how: 'first' | 'retry') => {
+      engineer.started.push(how)
+      const rc = await import('@/lib/engineer/runtime-check')
+      const c = await rc.runtimeCheck(null, { fresh: true })
+      if (!c.ok) return { ok: false, reason: `The AI Engineer can’t run its practice repo yet. ${rc.failingText(c)}` }
+      return (await markPreflightRunning(how, { stuckOk: false })) ? { ok: true } : { ok: false, reason: real.PREFLIGHT_NOT_WAITING }
+    },
+  }
+})
+
 // The card renders on the server in the test; its buttons' router is a stand-in (as gap-cards does).
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: () => {}, refresh: () => {}, replace: () => {}, back: () => {}, prefetch: () => {} }),
@@ -60,6 +90,9 @@ beforeAll(async () => {
 
 afterEach(async () => {
   setFakeHandler(() => ({ text: '{}' }))
+  engineer.failing = []
+  engineer.calls.length = 0
+  engineer.started.length = 0
   if (nightIds.length) {
     const [{ at }] = await sql`select min(started_at) as at from nights where id = any(${nightIds}::uuid[])`
     await db().from('nights').delete().in('id', nightIds)
@@ -212,14 +245,95 @@ describe('proposals: made by code, from your words only', () => {
     expect((await hireCards())[0].state).toBe('open')
   })
 
-  it('the AI Engineer\'s card has no Approve, and Approve on it is refused', async () => {
+  it('7b-1: the AI Engineer\'s card lists the five checks and shows Approve only when every one passes; the click checks again on the server', async () => {
     const id = await proposeFromAsk('we need an AI engineer to write code', false)
     expect(id).toBeTruthy()
+    engineer.failing = ['walls', 'repo']
     const item = (await inboxItems()).find(i => i.decisionId === id)!
     expect(item.kind).toBe('hire')
-    expect(item.planned).toBe(true)
-    await expect(answer(id!, 'approve')).rejects.toBeInstanceOf(DecisionError)
+    expect(item.planned).toBe(false)
+    expect(item.checks).toHaveLength(5)
+    expect(item.checks!.filter(c => !c.ok).map(c => c.reason)).toEqual(['TEST: walls is missing.', 'TEST: repo is missing.'])
+    // The click: checked fresh, refused with the failing lines, and nothing joins.
+    engineer.calls.length = 0
+    const refused = await answer(id!, 'approve').then(() => null, (err: unknown) => err)
+    expect(refused).toBeInstanceOf(DecisionError)
+    expect(String((refused as Error).message)).toMatch(/TEST: walls is missing\. TEST: repo is missing\./)
+    expect(engineer.calls).toEqual([{ productId: null, fresh: true }])
     expect((await sql`select count(*)::int as n from seats where origin = 'founder'`)[0].n).toBe(0)
+    expect((await hireCards())[0].state).toBe('open')
+    expect(engineer.started).toEqual([])
+    // Every check passes: the card has nothing failing, Approve adds it under Engineering, and its preflight starts.
+    engineer.failing = []
+    expect((await inboxItems()).find(i => i.decisionId === id)!.checks!.every(c => c.ok)).toBe(true)
+    expect((await answer(id!, 'approve')).seat).toBe('ai_engineer')
+    const row = await seatRow('ai_engineer')
+    expect(row).toMatchObject({ origin: 'founder', reports_to: 'cto', capabilities: ['code'], preflight_state: 'running', preflight_ok_at: null })
+    expect(engineer.started).toEqual(['first'])
+    expect(trialLine(row)).toBe('Trial · preflight running')
+  })
+
+  it('7b-1: the rendered card shows Approve only when every check passes, and a stale card can\'t hire: the check fails at click time', async () => {
+    const id = await proposeFromAsk('we need an AI engineer to write code', false)
+    const card = async () => renderToStaticMarkup(createElement(NeedsYou, { items: [(await inboxItems()).find(i => i.decisionId === id)!], count: 1 }))
+    // Rendered: a failing line shows its reason and no Approve button; all passing shows Approve.
+    engineer.failing = ['repo']
+    let html = await card()
+    expect(html).toContain('data-checks')
+    expect(html).toContain('TEST: repo is missing.')
+    expect(html).toContain('Approve appears when every check above passes')
+    expect(html).not.toMatch(/>Approve<\/button>/)
+    engineer.failing = []
+    html = await card()
+    expect(html).toMatch(/>Approve<\/button>/)
+    // A trial card renders as a card with its buttons too (the same fix).
+    expect(readSource(path.join(repo, 'components/today/needs-you.tsx'))).toMatch(/'health', 'hire', 'trial'\]\)/)
+    expect(html).not.toContain('Approve appears when every check above passes')
+    // The card was read with every check passing; the computer changed before the click.
+    engineer.failing = ['claude']
+    await expect(answer(id!, 'approve')).rejects.toThrow(/can’t join yet.*TEST: claude is missing/)
+    expect((await sql`select count(*)::int as n from seats where key = 'ai_engineer'`)[0].n).toBe(0)
+  })
+
+  it('7b-1: a trial AI Engineer with no preflight pass takes no item: not a task seat, createTasks refuses it, and a failure turns it off until Try again', async () => {
+    const { engineerMayTakeItem, engineerReady, finishPreflight, isTaskSeat, PREFLIGHT_NEEDS_TRY_AGAIN } = await import('@/lib/company/seats')
+    const id = await proposeFromAsk('we need an AI engineer to write code', false)
+    await answer(id!, 'approve')
+    expect(await engineerReady()).toBe(false)
+    expect(engineerMayTakeItem((await seatRow('ai_engineer')) as never)).toBe(false)
+    expect(isTaskSeat(await listSeatsNow(), 'ai_engineer')).toBe(false)
+    await expect(createTasks([{ exec: 'ai_engineer', task: 'TEST: write code', product_id: productId }] as never)).rejects.toThrow(/AI Engineer/)
+    // A failure: off, with the reason; Turn on is refused; Try again (the room's button) starts it again.
+    await finishPreflight({ ok: false, reason: 'TEST: it didn’t fix the practice test' }, (await seatRow('ai_engineer')).preflight_run)
+    let row = await seatRow('ai_engineer')
+    expect(row).toMatchObject({ status: 'off', preflight_state: 'failed', preflight_reason: 'TEST: it didn’t fix the practice test', preflight_ok_at: null })
+    expect(trialLine(row)).toBe('Off · preflight failed: TEST: it didn’t fix the practice test')
+    await expect(turnSeatOn('ai_engineer')).rejects.toThrow(PREFLIGHT_NEEDS_TRY_AGAIN)
+    const req = (body: unknown) => new Request('http://localhost/api/team/ai_engineer', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    const params = { params: Promise.resolve({ seat: 'ai_engineer' }) }
+    expect((await seatRoute(req({ action: 'try_again' }) as never, params as never)).status).toBe(200)
+    expect(engineer.started.slice(0, 2)).toEqual(['first', 'retry'])
+    row = await seatRow('ai_engineer')
+    expect(row).toMatchObject({ status: 'active', preflight_state: 'running' })
+    // A second Try again while it runs starts nothing.
+    expect((await seatRoute(req({ action: 'try_again' }) as never, params as never)).status).toBe(409)
+    // B1 (fix round 1): a failing check refuses Try again with its words, and nothing changes.
+    await finishPreflight({ ok: false, reason: 'TEST: again' }, (await seatRow('ai_engineer')).preflight_run)
+    engineer.failing = ['claude']
+    const refused = await seatRoute(req({ action: 'try_again' }) as never, params as never)
+    expect(refused.status).toBe(409)
+    expect((await refused.json()).error).toMatch(/can’t run its practice repo yet\. TEST: claude is missing\./)
+    expect(await seatRow('ai_engineer')).toMatchObject({ status: 'off', preflight_state: 'failed' })
+    engineer.failing = []
+    expect((await seatRoute(req({ action: 'try_again' }) as never, params as never)).status).toBe(200)
+    // Try again is only the AI Engineer's.
+    await approveRole('legal')
+    expect((await seatRoute(new Request('http://localhost/api/team/legal', { method: 'POST', body: JSON.stringify({ action: 'try_again' }) }) as never, { params: Promise.resolve({ seat: 'legal' }) } as never)).status).toBe(400)
+    // A pass: ready, and still not a task seat (its items are code changes, from 7b-2).
+    await finishPreflight({ ok: true }, (await seatRow('ai_engineer')).preflight_run)
+    expect(await engineerReady()).toBe(true)
+    expect(isTaskSeat(await listSeatsNow(), 'ai_engineer')).toBe(false)
+    expect(trialLine(await seatRow('ai_engineer'))).toBe('Trial · 0 of 14 full nights')
   })
 
   it('the card shows the evidence, what it looks at, the words that move and the price, all code text', async () => {
@@ -264,7 +378,7 @@ describe('Approve: the only way a seat joins', () => {
     expect((await addRoleStates()).legal).toBe('on_team')
     const view = rosterFrom({ paused: false, status: {}, failed: {}, callsToday: {}, activeThisWeek: [], needs: {}, seats: await listSeatsNow() })
     expect(view.tiles.find(t => t.seat === 'legal')?.trial).toBe('Trial · 0 of 14 full nights')
-    expect(view.addable).toBe(4)
+    expect(view.addable).toBe(5)
     // Turn off and the limit apply to a hired seat.
     await setSeatLimit('legal', 3)
     expect((await seatRow('legal')).night_calls).toBe(3)
@@ -396,6 +510,27 @@ describe('the trial: full nights, and the day-14 card', () => {
     expect(keys.length).toBeLessThanOrEqual(2)
   }, 120_000)
 
+  it('7b-1: a night with the AI Engineer on the team (preflight passed) gives it no task and no call, finishes, and counts its trial night like any role', async () => {
+    const { finishPreflight } = await import('@/lib/company/seats')
+    const id0 = await proposeFromAsk('we need an AI engineer to write code', false)
+    await answer(id0!, 'approve')
+    await finishPreflight({ ok: true }, (await seatRow('ai_engineer')).preflight_run)
+    await db().from('founder_events').insert({ kind: 'visit', at: new Date(Date.now() - 60_000).toISOString() })
+    setFakeHandler(() => ({ text: '{}' }))
+    const id = await startNight('manual', { onlyProducts: [productId], trials: true })
+    nightIds.push(id)
+    const done = await finishedNight(id)
+    expect(['completed', 'partial']).toContain(done.status)
+    // Other seats' steps may fail on the fake '{}' answer; none of the night's steps is the Engineer's.
+    expect(((done.log ?? []) as Array<{ seat?: string }>).filter(l => l.seat === 'ai_engineer')).toEqual([])
+    expect((await sql`select count(*)::int as n from tasks where exec = 'ai_engineer'`)[0].n).toBe(0)
+    expect((await sql`select count(*)::int as n from agent_runs where seat = 'ai_engineer' and night_id = ${id}`)[0].n).toBe(0)
+    const row = await seatRow('ai_engineer')
+    expect(row.status).toBe('active')
+    expect(row.tripped_at).toBeNull()
+    expect(row.trial_nights).toEqual([nightKey(done.started_at as string)])
+  }, 120_000)
+
   it('night 14 makes one trial card; Extend adds 7 nights once; Keep ends the trial', async () => {
     await approveRole('legal')
     const fill = (n: number) => sql`update seats set trial_nights = ${Array.from({ length: n }, (_, i) => `TEST-n${i}`)} where key = 'legal'`
@@ -520,6 +655,6 @@ describe('the trial: full nights, and the day-14 card', () => {
     expect((await addRoleStates()).designer).toBe('open')
     const view = rosterFrom({ paused: false, status: {}, failed: {}, callsToday: {}, activeThisWeek: [], needs: {}, seats: await listSeatsNow() })
     expect(view.bySeat.designer).toBeUndefined()
-    expect(view.addable).toBe(5)
+    expect(view.addable).toBe(6)
   })
 })

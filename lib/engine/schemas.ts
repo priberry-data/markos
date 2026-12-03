@@ -284,16 +284,25 @@ export const ACTIVE_EXEC_KEYS = ['cmo', 'cfo', 'cpo', 'cto', 'sales', 'cx', 'dat
 export type ActiveExecKey = (typeof ACTIVE_EXEC_KEYS)[number]
 /**
  * The roles you can add (Slice 6a, D61): their seat keys. lib/company/templates.ts holds each one's
- * words and tools; the SQL allowlist in markos_hire_seat names the same five. A hired seat can be
+ * words and tools; the SQL allowlist in markos_hire_seat names the same six. A hired seat can be
  * routed to (the router's seat is a string code checks), and since 7a-1 (D87) it is a hand-off
  * target too (HANDOFF_KEYS); code drops a hand-off to one that isn't on the team.
+ * The AI Engineer joined in 7b-1 (D88), so its rows are its own (ownsItsRuns) and Turn off, the
+ * night limit and the breaker reach it. It never takes an ordinary task (D93): see takesTasks.
  */
-export const HIRE_KEYS = ['designer', 'community', 'recruiter', 'legal', 'security'] as const
+export const HIRE_KEYS = ['designer', 'community', 'recruiter', 'legal', 'security', 'ai_engineer'] as const
 export type HireKey = (typeof HIRE_KEYS)[number]
 /** The seats that take work, for server-side lists only (Turn off, limits, the router's checks, the breaker). */
 export const TEAM_KEYS = [...EXEC_KEYS, ...HIRE_KEYS] as const
 export type TeamKey = (typeof TEAM_KEYS)[number]
 export const isHireKey = (k: string | null | undefined): k is HireKey => !!k && (HIRE_KEYS as readonly string[]).includes(k)
+/**
+ * Whether a seat takes ordinary tasks (the router, hand-offs, a task you move, the night's task
+ * steps): every key in TEAM_KEYS but the AI Engineer (7b-1, D93). Its work comes only from your
+ * words or your click, through its own queue (code_changes), and no gateway call may run in its
+ * scope (lib/company/llm.ts assertNoGatewayCall).
+ */
+export const takesTasks = (k: string | null | undefined): k is TeamKey => !!k && k !== 'ai_engineer' && (TEAM_KEYS as readonly string[]).includes(k)
 /**
  * Who a hand-off may name (7a-1, D87): the seven executives at work, the five roles you can add, and
  * the AI Engineer. The one wire change of Slice 7: code, not the model, decides what happens next
@@ -301,8 +310,9 @@ export const isHireKey = (k: string | null | undefined): k is HireKey => !!k && 
  * line, and a hand-off to the AI Engineer never becomes a task (dropped in 7a; a card in 7b).
  */
 /** The AI Engineer's seat key (Slice 7): dark in 7a, a role you add in 7b. */
-export const ENGINEER_KEY = 'ai_engineer' as const
-export const HANDOFF_KEYS = [...ACTIVE_EXEC_KEYS, ...HIRE_KEYS, ENGINEER_KEY] as const
+export const ENGINEER_KEY = 'ai_engineer' as const satisfies HireKey
+/** Same members and order as 7a-1's list (the AI Engineer is now the last of HIRE_KEYS), so the wire schema is unchanged. */
+export const HANDOFF_KEYS = [...ACTIVE_EXEC_KEYS, ...HIRE_KEYS] as const
 export type HandoffKey = (typeof HANDOFF_KEYS)[number]
 /**
  * Support (Slice 6b-1, D72): a seed seat that runs as `cx` and owns its own runs. It is not in
