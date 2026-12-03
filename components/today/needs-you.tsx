@@ -10,7 +10,9 @@ import { ClarifyActions, DecisionActions, GapActions, HealthActions, HireActions
 // decisions come first (one-way doors, then the oldest: lib/engine/execs/inbox.ts), with the
 // rest under "(n) more waiting", then one row for drafts, then everything else.
 
-const DECISION_KINDS = new Set<InboxItem['kind']>(['decision', 'clarify', 'question', 'gap', 'health'])
+// Hire and trial cards are decisions too (6a-3 gave them actions and labels, but they were left out
+// here, so they showed as a plain link to Team with no Approve).
+const DECISION_KINDS = new Set<InboxItem['kind']>(['decision', 'clarify', 'question', 'gap', 'health', 'hire', 'trial'])
 const DRAFT_KINDS = new Set<InboxItem['kind']>(['posts', 'outreach'])
 
 const linkCls = 'rounded font-medium text-mk-accent-soft underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-mk-accent'

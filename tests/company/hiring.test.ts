@@ -18,6 +18,9 @@ import { clearLeftovers, markLeftovers, type Mark } from '../leftovers'
 import { resetControls } from './controls-helpers'
 import { newProduct } from './work-helpers'
 import path from 'node:path'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { NeedsYou } from '@/components/today/needs-you'
 
 // Add a role (Slice 6a-3, D61–D68): proposals made by code from code text, the founder's Approve
 // as the only way a seat joins, the trial's full nights, and the day-14 card with no default.
@@ -28,6 +31,13 @@ vi.mock('@/lib/company/price', async importOriginal => {
   const real = await importOriginal<typeof import('@/lib/company/price')>()
   return { ...real, priceForTemplate: async (key: string) => { if (price.fail) throw new Error('TEST: the price could not be read'); return real.priceForTemplate(key) } }
 })
+
+// The card renders on the server in the test; its buttons' router is a stand-in (as gap-cards does).
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push: () => {}, refresh: () => {}, replace: () => {}, back: () => {}, prefetch: () => {} }),
+  usePathname: () => '/today',
+  useSearchParams: () => new URLSearchParams(),
+}))
 
 const repo = path.resolve(__dirname, '../..')
 const DAY = 86400_000
@@ -228,6 +238,16 @@ describe('proposals: made by code, from your words only', () => {
 })
 
 describe('Approve: the only way a seat joins', () => {
+  it('the hire card on Today is drawn as a card with its Approve button, not a link to Team (6a-3 left hire and trial out of the decision kinds)', async () => {
+    const id = await proposeTemplate('designer')
+    expect(id).toBeTruthy()
+    const item = (await inboxItems()).find(i => i.decisionId === id)!
+    expect(item.kind).toBe('hire')
+    const html = renderToStaticMarkup(createElement(NeedsYou, { items: [item], count: 1 }))
+    expect(html).toMatch(/>Approve<\/button>/)
+    expect(readSource(path.join(repo, 'components/today/needs-you.tsx'))).toMatch(/'health', 'hire', 'trial'\]\)/)
+  })
+
   it('Approve adds Legal with origin founder, moves no seed word, and starts its trial; Turn off and the limit work on it', async () => {
     const before = await sql`select key, owns from seats where origin = 'seed' order by key`
     const r = await approveRole('legal')
