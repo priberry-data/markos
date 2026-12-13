@@ -10,6 +10,7 @@ import type { ControlsView } from '@/lib/company/controls'
 import { Appearance } from './appearance'
 import { Connections } from './connections'
 import { OutsideConnections } from './outside-connections'
+import { AiEngineerSettings } from './ai-engineer'
 import { HouseRules } from './house-rules'
 import { KeepLocal } from './keep-local'
 import { FullTest } from './full-test'
@@ -61,7 +62,7 @@ export function SettingsScreen({ view, tz }: { view: SettingsView; tz: string })
 
       <nav aria-label="Sections of Settings">
         <ul className="flex flex-wrap gap-x-4 gap-y-2">
-          {SETTINGS_SECTIONS.filter(s => s.id !== 'repeats' || view.repeats?.length).map(s => (
+          {SETTINGS_SECTIONS.filter(s => (s.id !== 'repeats' || view.repeats?.length) && (s.id !== 'ai-engineer' || view.engineer)).map(s => (
             <li key={s.id}><a href={`#${s.id}`} className={cls.link}>{s.label}</a></li>
           ))}
         </ul>
@@ -114,6 +115,12 @@ export function SettingsScreen({ view, tz }: { view: SettingsView; tz: string })
         {view.connections.outside && <OutsideConnections rows={view.connections.outside} productId={view.products.active?.id ?? null} productName={view.products.active?.name ?? null} />}
         <MorningEmail m={view.morningEmail} />
       </Section>
+
+      {view.engineer && (
+        <Section id="ai-engineer" lead="How the AI Engineer’s pull requests read, and its copies of your repos on this computer.">
+          <AiEngineerSettings e={view.engineer} />
+        </Section>
+      )}
 
       <Section id="spend" lead="Caps on what AI work may cost. Billed AI counts only AI keys that bill per call.">
         <SpendCaps runBudgetUsd={view.spend.runBudgetUsd} nightBudgetUsd={view.spend.nightBudgetUsd} billedUsd={view.spend.billedUsd} />

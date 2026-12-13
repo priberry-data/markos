@@ -12,7 +12,8 @@
 import { db } from '@/lib/db'
 import { nowIso, nowMs } from '@/lib/utils/clock'
 
-export type OutboxKind = 'post' | 'email_outreach' | 'email_customer' | 'email_pipeline' | 'email_brief' | 'email_confirm'
+// 7b-3 (D97): `pull_request`, the AI Engineer's pull request, opened only by your click (lib/engineer/open-pr.ts).
+export type OutboxKind = 'post' | 'email_outreach' | 'email_customer' | 'email_pipeline' | 'email_brief' | 'email_confirm' | 'pull_request'
 export type OutboxState = 'claimed' | 'sent' | 'unsure' | 'failed'
 
 /** A row still claimed after this long was cut off between the claim and the answer. */
@@ -37,6 +38,13 @@ export async function outboxClaim(key: string, kind: OutboxKind, itemId: string 
   if (error) console.error('[markos] outbox: could not record a claim:', error.message)
 }
 
+/** 7b-3: a claim's state, or null when nothing was ever claimed under this key (a retry looks before sending). */
+export async function outboxState(key: string): Promise<OutboxState | null> {
+  const { data, error } = await db().from('outbox').select('state').eq('key', key).maybeSingle()
+  if (error) throw new Error(`Could not read the outbox: ${error.message}`)
+  return (data?.state as OutboxState | undefined) ?? null
+}
+
 /** Settles a claim: sent, failed or unsure. Only a row still claimed changes. */
 export async function outboxSettle(key: string, state: Exclude<OutboxState, 'claimed'>): Promise<void> {
   const { error } = await db().from('outbox').update({ state, settled_at: nowIso() }).eq('key', key).eq('state', 'claimed')
@@ -52,6 +60,7 @@ export async function outboxSettleItem(kind: OutboxKind, itemId: string, state: 
 const KIND_WORDS: Record<OutboxKind, string> = {
   post: 'A post', email_outreach: 'An outreach email', email_customer: 'An email to a customer',
   email_pipeline: 'An email to a lead', email_brief: 'The morning email', email_confirm: 'A confirm email',
+  pull_request: 'A pull request',
 }
 
 /** One Needs-you item (a warning, Got it) for a send that may have gone out. */
@@ -61,8 +70,10 @@ export async function noteUnsure(kind: OutboxKind, detail: string | null): Promi
   await notify(null, {
     type: SEND_UNSURE,
     title: MAY_HAVE_GONE_OUT,
-    message: `${KIND_WORDS[kind]}${detail ? ` (${safeDetail(detail)})` : ''} was being sent when MarkOS lost track of it. It won’t be sent again by itself.`,
-    actionUrl: hrefFor(kind === 'post' ? 'content' : 'whatHappened'),
+    message: kind === 'pull_request'
+      ? `${KIND_WORDS[kind]}${detail ? ` (${safeDetail(detail)})` : ''} was being opened when MarkOS lost track of it. Open pull request again looks for it on GitHub first, so it never opens two.`
+      : `${KIND_WORDS[kind]}${detail ? ` (${safeDetail(detail)})` : ''} was being sent when MarkOS lost track of it. It won’t be sent again by itself.`,
+    actionUrl: kind === 'pull_request' ? '/team/ai_engineer' : hrefFor(kind === 'post' ? 'content' : 'whatHappened'),
   })
 }
 

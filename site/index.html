@@ -457,6 +457,23 @@ footer .top{font-size:13.5px}
   </div>
 </section>
 
+<section class="sec" id="engineer">
+  <div class="wrap">
+    <div class="head reveal">
+      <h2>An AI Engineer that prepares code changes</h2>
+      <p class="intro">It edits files only in its own copy of one repo you pick, your tests run in a sandbox with networking switched off, and you open each pull request.</p>
+    </div>
+    <ul class="nights">
+      <li class="reveal"><b>Add an AI Engineer.</b> It prepares code changes in its own copy of one repo you pick, and runs your tests on them. You open each pull request and merge on GitHub.</li>
+      <li class="reveal"><b>It has no shell and no web tools.</b> Your tests run in a sandbox with networking switched off.</li>
+      <li class="reveal"><b>Its GitHub token stays with MarkOS’s own code, and a pull request opens only when you click.</b></li>
+      <li class="reveal"><b>It runs on Claude Code only,</b> signed in with your Claude plan.</li>
+      <li class="reveal"><b>Windows:</b> through WSL2. Its process handling is checked automatically; it hasn’t been tried on a real Windows PC yet.</li>
+      <li class="reveal"><b>Not tried against a live repo yet:</b> pull requests were checked against a stand-in GitHub with hand-written responses.</li>
+    </ul>
+  </div>
+</section>
+
 <section class="sec" id="support">
   <div class="wrap">
     <div class="head reveal">
@@ -483,7 +500,7 @@ footer .top{font-size:13.5px}
     </div>
     <ul class="nights">
       <li class="reveal"><b>Add a role when the work needs one.</b> Myra suggests it with what it would cost, and nothing joins the team until you click Approve.</li>
-      <li class="reveal"><b>Five roles are ready to add:</b> Designer, Community Manager, Recruiter, Legal &amp; Compliance and Security. An AI Engineer is planned.</li>
+      <li class="reveal"><b>Five roles are ready to add:</b> Designer, Community Manager, Recruiter, Legal &amp; Compliance and Security. An AI Engineer is a sixth, on Claude Code only.</li>
       <li class="reveal"><b>Every new role starts with a trial of 14 full nights.</b> At the end you choose Keep, Extend or Retire.</li>
       <li class="reveal"><b>With a second product, each one gets its own tabs:</b> Overview, Marketing, Users, Code and Goals.</li>
       <li class="reveal"><b>With a product database connected, Analytics suggests up to 5 numbers to watch each week.</b> Once you approve them, they rerun each night the shift runs in full, without an AI call, and any number past its watch-out line shows on the Monday page.</li>
@@ -553,7 +570,8 @@ footer .top{font-size:13.5px}
       <p class="intro">An agent that reads the web can be steered by what it reads. MarkOS is built so that a hostile page can't reach your files, your keys or your accounts. Every line but the last is checked by tests in the repo.</p>
     </div>
     <div class="promises" role="list">
-      <div class="promise" role="listitem"><span class="ck" aria-hidden="true">✓</span><div class="claim">Agents get only the tools a step needs: web search, or read-only file tools. Never write, edit or shell tools.</div><div class="by"><span>Checked by</span><code>tests/llm/claude-code.test.ts</code></div></div>
+      <div class="promise" role="listitem"><span class="ck" aria-hidden="true">✓</span><div class="claim">Every agent except the AI Engineer gets only the tools a step needs: web search, or read-only file tools. Never write, edit or shell tools.</div><div class="by"><span>Checked by</span><code>tests/llm/claude-code.test.ts</code></div></div>
+      <div class="promise" role="listitem"><span class="ck" aria-hidden="true">✓</span><div class="claim">The AI Engineer (only if you add it) reads and edits files only in MarkOS’s own copy of the one repo you picked: no shell, no web, no MCP. Your tests run in a sandbox with networking switched off, changes to CI, deploy files, hooks, test settings or lockfiles are refused, and a pull request opens only when you click.</div><div class="by"><span>Checked by</span><code>tests/engineer/runner.test.ts</code>, <code>tests/engineer/sandbox.test.ts</code>, <code>tests/engineer/checks.test.ts</code>, <code>tests/engineer/open-pr.test.ts</code></div></div>
       <div class="promise" role="listitem"><span class="ck" aria-hidden="true">✓</span><div class="claim">One call never gets both the web and your files, so a web page can't steer an agent into leaking a file.</div><div class="by"><span>Checked by</span><code>tests/llm/claude-code.test.ts</code></div></div>
       <div class="promise" role="listitem"><span class="ck" aria-hidden="true">✓</span><div class="claim">File-reading calls are denied <code>.env*</code>, <code>*.pem</code>, SSH keys and anything in a <code>.ssh</code> folder. Checked against real Claude Code on a Mac; on Windows the rules use Claude Code's documented path form, not yet checked against real Claude Code there.</div><div class="by"><span>Checked by</span><code>tests/llm/claude-code.test.ts</code></div></div>
       <div class="promise" role="listitem"><span class="ck" aria-hidden="true">✓</span><div class="claim">Any other AI gets no tool that touches your computer: text in, text out (a web search, where the AI does one, runs on the provider's servers). MarkOS reads a digest of your code for it, never <code>.env*</code>, keys, links or anything git ignores.</div><div class="by"><span>Checked by</span><code>tests/engine/repo-digest.test.ts</code>, <code>tests/llm/openai-compat.test.ts</code>, <code>tests/llm/gemini.test.ts</code>, <code>tests/llm/anthropic.test.ts</code></div></div>
@@ -598,7 +616,7 @@ footer .top{font-size:13.5px}
 
     <h3 class="need-h reveal">What you need</h3>
     <div class="need">
-      <div class="card reveal"><h3>A Mac, a PC or a Linux machine</h3><p>A Mac (Apple silicon or Intel), a Windows 10 or 11 PC (x64), or a Linux machine (x64 or arm64). Every change is installed and tested from scratch on Windows, Linux and an Intel Mac by the repo's CI, and on an Apple-silicon Mac by a CI run every week and after each release, when GitHub has an Apple-silicon Mac free (last passing run: 30 Nov 2026).</p></div>
+      <div class="card reveal"><h3>A Mac, a PC or a Linux machine</h3><p>A Mac (Apple silicon or Intel), a Windows 10 or 11 PC (x64), or a Linux machine (x64 or arm64). Every change is installed and tested from scratch on Windows, Linux and an Intel Mac by the repo's CI, and on an Apple-silicon Mac by a CI run every week and after each slice release, when GitHub has an Apple-silicon Mac free (last passing run: 3 Dec 2026).</p></div>
       <div class="card reveal"><h3>Node 22 or newer</h3><p>And an AI, whichever you like: your Claude plan through Claude Code, an API key, or a free model on your own computer. <a href="#ai">See the choices</a>.</p></div>
     </div>
     <p class="install-more">That's all.</p>

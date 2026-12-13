@@ -6,6 +6,7 @@ import { restoreAgentTree, showAt, snapshotAgentTree, treeFiles, type Copy } fro
 import { hideKeys, scanChange } from './checks'
 import { runPlace, runSandboxed } from './sandbox'
 import { parseCounts, type Counts, type Runner } from './test-counts'
+import { toLinux, wslRoute, wslToolchain, wslTools } from './wsl'
 
 // Slice 7a-4 (D94, D96): the tests, run by code. The command is the BASE's `scripts.test` (the
 // agent can't change what runs), inside the sandbox with no network, with the runner's JSON
@@ -40,6 +41,12 @@ export interface TestRun {
   withheld: boolean
   /** Why the tests didn't run at all (the agent wrote outside its tree), in plain words. */
   refused?: string
+  /**
+   * Review 7b-3, B1: the agent's tree these tests ran on, and that the folder was put back to after
+   * them. Code's checks and the local commit use this id, so nothing a test process writes later
+   * reaches either.
+   */
+  tree?: string
 }
 
 /** Which runner a test script uses, when code can tell; null otherwise. */
@@ -97,6 +104,14 @@ export function recordInstall(c: Pick<Copy, 'work' | 'gitDir'>): void {
   fs.writeFileSync(path.join(/*turbopackIgnore: true*/ c.gitDir, INSTALL_RECORD), JSON.stringify({ print: nodeModulesPrint(c.work) }))
 }
 
+/** Whether code's own install finished in this copy and node_modules is still exactly what it left (review 7b-2, B2). */
+export function installRecorded(c: Pick<Copy, 'work' | 'gitDir'>): boolean {
+  try {
+    const recorded = JSON.parse(fs.readFileSync(path.join(/*turbopackIgnore: true*/ c.gitDir, INSTALL_RECORD), 'utf8')) as { print?: string | null }
+    return 'print' in recorded && (recorded.print ?? null) === nodeModulesPrint(c.work)
+  } catch { return false }
+}
+
 /**
  * What sits in the work tree but not in the agent's tree: files at ignored paths (links too), and
  * a node_modules that isn't exactly code's recorded install. Empty means the tree is all there is.
@@ -127,7 +142,7 @@ async function putBack(c: Copy, tree: string): Promise<void> {
   try { await restoreAgentTree(c, tree) } catch (err) { throw new Error(`${RESTORE_FAILED} (${(err as Error).message})`) }
 }
 
-export async function runTests(c: Copy, o: { timeoutMs?: number; root?: string } = {}): Promise<TestRun> {
+export async function runTests(c: Copy, o: { timeoutMs?: number; root?: string; signal?: AbortSignal } = {}): Promise<TestRun> {
   const pkg = await showAt(c, c.base, 'package.json')
   let script = ''
   try { script = String((JSON.parse(pkg ?? '{}') as { scripts?: Record<string, unknown> }).scripts?.test ?? '').trim() } catch { script = '' }
@@ -136,7 +151,11 @@ export async function runTests(c: Copy, o: { timeoutMs?: number; root?: string }
   const place = runPlace(c, o.root ?? c.root, 'test')
   const reportFile = path.join(/*turbopackIgnore: true*/ place.tmp, REPORT)
   fs.rmSync(reportFile, { force: true })
-  const cmd = testCommand(script, reportFile)
+  // 7b-4: inside WSL2 the command names the report file, node's folder and node_modules/.bin by
+  // their Linux paths; MarkOS reads the report on this side.
+  const route = wslRoute()
+  const inside = (p: string) => (route ? toLinux(route.distro, p) : p)
+  const cmd = testCommand(script, inside(reportFile))
   const tree = await snapshotAgentTree(c)
   const extra = await ignoredWrites(c, tree)
   if (extra.length) {
@@ -150,9 +169,9 @@ export async function runTests(c: Copy, o: { timeoutMs?: number; root?: string }
     // The real node first, then the script's own tools (node_modules/.bin), then the rest: a
     // `.bin/node` never stands in for node.
     const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`
-    const nodeDir = path.dirname(fs.realpathSync(process.execPath))
-    const bin = path.join(/*turbopackIgnore: true*/ c.work, 'node_modules', '.bin')
-    run = await runSandboxed(['/bin/sh', '-c', `PATH=${q(nodeDir)}:${q(bin)}:"$PATH"; ${cmd.command}`], { copy: c, phase: 'test', timeoutMs: o.timeoutMs ?? TEST_MS, root: o.root ?? c.root })
+    const nodeDir = route ? path.posix.dirname(wslToolchain(await wslTools(route.distro), []).node) : path.dirname(fs.realpathSync(process.execPath))
+    const bin = inside(path.join(/*turbopackIgnore: true*/ c.work, 'node_modules', '.bin'))
+    run = await runSandboxed(['/bin/sh', '-c', `PATH=${q(nodeDir)}:${q(bin)}:"$PATH"; ${cmd.command}`], { copy: c, phase: 'test', timeoutMs: o.timeoutMs ?? TEST_MS, root: o.root ?? c.root, signal: o.signal })
   } finally {
     await putBack(c, tree)
   }
@@ -163,6 +182,6 @@ export async function runTests(c: Copy, o: { timeoutMs?: number; root?: string }
   const withheld = !scanChange([output], secrets).ok
   return {
     ran: true, runner: cmd.runner, counts: parseCounts(cmd.runner, report), code: run.code, timedOut: run.timedOut,
-    feedback: withheld ? [] : failureLines(output).map(l => hideKeys(l, secrets)), withheld,
+    feedback: withheld ? [] : failureLines(output).map(l => hideKeys(l, secrets)), withheld, tree,
   }
 }

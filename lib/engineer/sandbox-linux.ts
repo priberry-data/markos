@@ -11,7 +11,16 @@ import type { Phase } from './sandbox-mac'
 //   /run or /media, and never a folder that is (or holds) your home, MarkOS's folder or the
 //   Engineer's (refused before anything starts);
 // - phase test: the copy's node_modules re-bound read-only; phase agent: the copy's `.git` pointer
-//   re-bound read-only (a mount point can't be removed or renamed over either).
+//   re-bound read-only (a mount point can't be removed or renamed over either);
+// - nothing of ~/.claude is bound in any phase (review 7b sign-in, B1; coordinator, 13 Dec 2026: the
+//   7b fix round's read-only bind of ~/.claude/.credentials.json is gone, and with it review S6's
+//   home mismatch). Claude Code's sign-in reaches phase agent another way: MarkOS reads only the
+//   short-lived access token outside bubblewrap (./sign-in.ts) and hands it to bubblewrap on a pipe,
+//   `--args <fd>` (NUL-separated arguments read from that descriptor: `--setenv
+//   CLAUDE_CODE_OAUTH_TOKEN <token>`), so it is never in any argv, --clearenv still runs first, and
+//   the one process that ends up with it in its environment is Claude Code (bubblewrap holds it on
+//   the way). Claude Code's temp is the run's (CLAUDE_CODE_TMPDIR, lib/engineer/env.ts), and DNS
+//   works through the system files above (resolv.conf, hosts, nsswitch.conf) and the shared network.
 
 export interface BwrapInput {
   phase: Phase
@@ -27,7 +36,15 @@ export interface BwrapInput {
   /** Whether the copy has a node_modules folder / a .git pointer to re-bind (checked by the caller). */
   hasNodeModules?: boolean
   hasGitPointer?: boolean
+  /**
+   * Phase agent only: the descriptor bubblewrap reads more arguments from (`--args <fd>`, after the
+   * environment is cleared and set): how the round's sign-in token reaches Claude Code, never argv.
+   */
+  argsFd?: number
 }
+
+/** Where Claude Code keeps its sign-in on Linux, under a home folder (read outside the sandbox only, ./sign-in.ts). */
+export const credentialsPath = (home: string) => path.posix.join(home, '.claude', '.credentials.json')
 
 /** System folders bound read-only when present (merged-/usr systems link /bin and /lib into /usr). */
 export const SYSTEM_RO = ['/usr', '/bin', '/sbin', '/lib', '/lib32', '/lib64', '/libx32',
@@ -61,6 +78,12 @@ export function bwrapArgs(i: BwrapInput): string[] {
   if (i.phase === 'test' && i.hasNodeModules) { const nm = path.posix.join(i.copy, 'node_modules'); args.push('--ro-bind', nm, nm) }
   if (i.phase === 'agent' && i.hasGitPointer) { const g = path.posix.join(i.copy, '.git'); args.push('--ro-bind', g, g) }
   for (const [k, v] of Object.entries(i.env)) args.push('--setenv', k, v)
+  if (i.argsFd !== undefined) {
+    // Only the round's Claude Code gets more arguments this way, and only from a plain descriptor.
+    if (i.phase !== 'agent') throw new Error('Only the agent phase takes arguments from a pipe.')
+    if (!Number.isInteger(i.argsFd) || i.argsFd < 3) throw new Error('bubblewrap’s --args takes a descriptor of 3 or more.')
+    args.push('--args', String(i.argsFd))
+  }
   args.push('--chdir', i.copy, '--')
   return args
 }

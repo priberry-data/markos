@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server'
 import { readConnections, watchMetric } from '@/lib/company/connectors/snapshots'
 
 /**
- * GitHub and Stripe (Slice 6b-3): Refresh now and Watch on the scorecard, founder clicks behind the
+ * GitHub and Stripe (Slice 6b-3), and the AI Engineer's pull requests (7b-3, D114): Refresh now and Watch on the scorecard, founder clicks behind the
  * window's nonce (proxy.ts). Refresh reads by code, 0 AI calls, and nothing while Paused. An error
  * is code's own words.
  */
@@ -13,7 +13,10 @@ export async function POST(req: Request) {
   try {
     if (body.action === 'refresh') {
       const snaps = await readConnections(productId)
-      if (!snaps.length) return NextResponse.json({ ok: true, text: 'Nothing was read: nothing is connected, or MarkOS is paused.' })
+      // 7b-3 (D114): the AI Engineer's open pull requests too (GETs only); merged or closed ends them.
+      const { hasOutsideKey } = await import('@/lib/company/outside-keys')
+      const pulls = hasOutsideKey(productId, 'github_write') ? await import('@/lib/engineer/open-pr').then(m => m.readPullStatuses(productId)) : []
+      if (!snaps.length && !pulls.length) return NextResponse.json({ ok: true, text: 'Nothing was read: nothing is connected, or MarkOS is paused.' })
       const bad = snaps.find(s => s.error)
       return NextResponse.json({ ok: true, text: bad ? bad.error : 'Read just now.' })
     }

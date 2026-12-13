@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { db } from '@/lib/db'
 import { setFakeHandler } from '@/lib/llm/providers/fake'
 import type { ProviderRequest } from '@/lib/llm/types'
@@ -256,5 +256,77 @@ describe('a hired seat does a task as itself', () => {
     const view = rosterFrom({ ...base, seats } as never)
     expect(view.bySeat[KEY as never]).toMatchObject({ seat: KEY, name: 'Designer' })
     expect(rosterFrom({ ...base, seats: [{ ...seats[0], status: 'retired' }] } as never).bySeat[KEY as never]).toBeUndefined()
+  })
+})
+
+// Slice 7b-1 (D88): the AI Engineer runs as `cto`, Engineering's AI key, so two seats share it. In
+// HIRE_KEYS, the one rule above makes a call in its run its own; a cto call anywhere else stays
+// Engineering's, and Turn off follows the seat both ways.
+describe('the AI Engineer and Engineering share the cto key (7b-1)', () => {
+  const ENG = 'ai_engineer'
+  let engRun = ''
+  const inEngineer = <T>(fn: () => Promise<T>) => withItem({ taskId: null, seat: ENG, runId: engRun }, fn)
+
+  beforeAll(async () => {
+    await db().from('seats').delete().eq('key', ENG)
+    const { error } = await db().from('seats').insert({
+      key: ENG, name: 'AI Engineer', title: 'AI Engineer', runs_as: 'cto', reports_to: 'cto', owns: [],
+      capabilities: ['code'], level: 'L2', status: 'active', origin: 'founder', created_at: new Date().toISOString(),
+    })
+    if (error) throw error
+    forgetSeatStates(ENG)
+    engRun = await openSeatRun({ seat: ENG })
+    runs.push(engRun)
+  })
+
+  afterAll(async () => {
+    for (const k of [ENG, 'cto']) { try { await turnSeatOn(k) } catch { /* already on */ } }
+    await db().from('run_events').delete().eq('run_id', engRun)
+    await db().from('agent_runs').delete().eq('seat', ENG)
+    await db().from('seats').delete().eq('key', ENG)
+    forgetSeatStates(ENG)
+  })
+
+  it('a cto call outside any item is Engineering’s; inside the AI Engineer’s run it is the AI Engineer’s; a row in its run is its own', async () => {
+    expect(seatOfCall('cto')).toBe('cto')
+    await inEngineer(async () => {
+      expect(seatOfCall('cto')).toBe(ENG)
+      expect(seatOfCall('director')).toBe('gate')
+    })
+    await withItem({ taskId: null, seat: 'cto', runId }, async () => { expect(seatOfCall('cto')).toBe('cto') })
+    expect(seatOfRow('cto', ENG)).toBe(ENG)
+    expect(seatOfRow('cto', null)).toBe('cto')
+    expect(seatOfRow('cto', 'cto')).toBe('cto')
+    expect(callsBySeat([{ seat: ENG, agent: 'cto', n: 3 }, { seat: null, agent: 'cto', n: 2 }])).toEqual({ [ENG]: 3, cto: 2 })
+  })
+
+  it('Turn off follows the seat both ways: the AI Engineer off stops its cto calls, not Engineering’s; Engineering off stops Engineering’s, not its', async () => {
+    await turnSeatOff(ENG)
+    try {
+      await expect(inEngineer(() => refuseIfSeatOff('cto'))).rejects.toSatisfy(isSeatOff)
+      await expect(refuseIfSeatOff('cto')).resolves.toBeUndefined()
+    } finally { await turnSeatOn(ENG) }
+    await turnSeatOff('cto')
+    try {
+      await expect(refuseIfSeatOff('cto')).rejects.toSatisfy(isSeatOff)
+      await expect(inEngineer(() => refuseIfSeatOff('cto'))).resolves.toBeUndefined()
+    } finally { await turnSeatOn('cto') }
+  })
+
+  it('what fails without it in HIRE_KEYS: the same rows count as Engineering’s', async () => {
+    vi.resetModules()
+    vi.doMock('@/lib/engine/schemas', async importOriginal => {
+      const real = await importOriginal<typeof import('@/lib/engine/schemas')>()
+      const hire = real.HIRE_KEYS.filter(k => k !== ENG) as readonly string[]
+      return { ...real, HIRE_KEYS: hire, isHireKey: (k: string | null | undefined) => !!k && hire.includes(k), ownsItsRuns: (k: string | null | undefined) => (!!k && hire.includes(k)) || k === real.SUPPORT_KEY }
+    })
+    try {
+      const without = await import('@/lib/company/seat-of')
+      expect(without.seatOfRow('cto', ENG)).toBe('cto')
+      expect(without.seatOfRow('creative', KEY)).toBe(KEY)
+    } finally {
+      vi.doUnmock('@/lib/engine/schemas')
+      vi.resetModules()
+    }
   })
 })

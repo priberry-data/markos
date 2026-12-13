@@ -4,8 +4,9 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { commitInCopy, diffOf, makeCopy, removeCopy, restoreAgentTree, snapshotAgentTree, type Copy } from '@/lib/engineer/copy'
+import { commitInCopy, diffOf, makeCopy, removeCopy, restoreAgentTree, snapshotAgentTree, writePointer, type Copy } from '@/lib/engineer/copy'
 import { ENGINEER_PLACE_REFUSED, engineerRoot } from '@/lib/engineer/paths'
+import { setWslForTests } from '@/lib/engineer/wsl'
 import { readSource } from '../source'
 
 // Slice 7a-2 (D91): the Engineer's copy, made by code's own git from a founder fixture repo. Mac and
@@ -146,19 +147,19 @@ describe.skipIf(!!reason)(`the Engineer’s copy${reason ? ` (skipped: ${reason}
     expect(commit).toMatch(/^[0-9a-f]{40}$/)
   })
 
-  it('your repo’s .git is byte-identical after the copy, the diff, the commit and the removal, and its hook never ran', () => {
-    removeCopy(c)
+  it('your repo’s .git is byte-identical after the copy, the diff, the commit and the removal, and its hook never ran', async () => {
+    await removeCopy(c)
     expect(fs.existsSync(c.work)).toBe(false)
     expect(fs.existsSync(c.gitDir)).toBe(false)
     expect(hashTree(path.join(founder, '.git'))).toBe(before)
     expect(fs.existsSync(path.join(tmp, 'HOOK-RAN'))).toBe(false)
   })
 
-  it('removeCopy refuses engineerRoot()/.., the root itself, and anything not one of its copies', () => {
-    expect(() => removeCopy({ work: path.join(root, '..'), gitDir: path.join(root, 'git', 'x') })).toThrow(/isn’t one of the Engineer’s copies/)
-    expect(() => removeCopy({ work: root, gitDir: path.join(root, 'git', 'x') })).toThrow()
-    expect(() => removeCopy({ work: path.join(root, 'work'), gitDir: path.join(root, 'git', 'x') })).toThrow()
-    expect(() => removeCopy({ work: path.join(root, 'work', 'a', 'b'), gitDir: path.join(root, 'git', 'x') })).toThrow()
+  it('removeCopy refuses engineerRoot()/.., the root itself, and anything not one of its copies', async () => {
+    await expect(removeCopy({ work: path.join(root, '..'), gitDir: path.join(root, 'git', 'x') })).rejects.toThrow(/isn’t one of the Engineer’s copies/)
+    await expect(removeCopy({ work: root, gitDir: path.join(root, 'git', 'x') })).rejects.toThrow()
+    await expect(removeCopy({ work: path.join(root, 'work'), gitDir: path.join(root, 'git', 'x') })).rejects.toThrow()
+    await expect(removeCopy({ work: path.join(root, 'work', 'a', 'b'), gitDir: path.join(root, 'git', 'x') })).rejects.toThrow()
     expect(fs.existsSync(tmp)).toBe(true)
   })
 
@@ -176,5 +177,36 @@ describe.skipIf(!!reason)(`the Engineer’s copy${reason ? ` (skipped: ${reason}
       process.env.MARKOS_HOME = savedHome
     }
     expect(fs.existsSync(path.join(realSupport, 'engineer'))).toBe(false)
+  })
+})
+
+// Review 7b sign-in, item 8 (b): windows-latest, run 49112624729, got EPERM opening a path in the
+// stand-in distro's work folder. Inferred cause: Git for Windows marks the `.git` file it writes
+// (clone --separate-git-dir) hidden, and Windows refuses to open a hidden file for overwriting
+// (CREATE_ALWAYS: ERROR_ACCESS_DENIED, which Node reports as EPERM). writePointer removes it first.
+describe('the .git pointer (writePointer)', () => {
+  it('replaces a .git that is there, a hidden or read-only one on Windows too, and a folder', () => {
+    const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'markos-pointer-')))
+    try {
+      // On Windows the pointer names the git folder by its WSL path, so a distro must be picked:
+      // the test seam stands in for the one in Settings (no WSL needed to write a file).
+      if (process.platform === 'win32') setWslForTests({ distro: 'Ubuntu', home: '/home/tester' })
+      const c = { work: path.join(dir, 'work'), gitDir: path.join(dir, 'git') }
+      fs.mkdirSync(c.work)
+      const p = path.join(c.work, '.git')
+      fs.writeFileSync(p, 'gitdir: /somewhere/else\n')
+      if (process.platform === 'win32') expect(spawnSync('attrib', ['+h', '+r', p]).status).toBe(0)
+      else fs.chmodSync(p, 0o444)
+      writePointer(c)
+      expect(readSource(p)).toMatch(/^gitdir: .*git\n$/)
+      expect(readSource(p)).not.toContain('somewhere')
+      fs.rmSync(p)
+      fs.mkdirSync(path.join(p, 'objects'), { recursive: true })
+      writePointer(c)
+      expect(fs.lstatSync(p).isFile()).toBe(true)
+    } finally {
+      if (process.platform === 'win32') setWslForTests(null)
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

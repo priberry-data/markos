@@ -326,10 +326,11 @@ describe('the AI Engineer’s write-token slot (7a-4, D105)', () => {
     expect(githubWriteTokenProblem(GITHUB)).toBeNull()
   })
 
-  it('Settings can’t connect it yet: the route takes only imap, github and stripe, and Settings lists only those', () => {
-    expect([...CONNECT_SERVICES]).toEqual(['imap', 'github', 'stripe'])
-    expect(isConnectService('github_write')).toBe(false)
+  it('7b-3 connects it in Settings (D105): the route takes github_write too, and Settings lists it as its own row, never the value', () => {
+    expect([...CONNECT_SERVICES]).toEqual(['imap', 'github', 'stripe', 'github_write'])
+    expect(isConnectService('github_write')).toBe(true)
     expect(readSource(path.join(repo, 'app/api/settings/connections/[service]/route.ts'))).toContain('if (!isConnectService(service))')
-    expect(connectionsView(productId, {}).map(v => v.service)).toEqual(['imap', 'github', 'stripe'])
+    expect(connectionsView(productId, {}).map(v => v.service)).toEqual(['imap', 'github', 'stripe', 'github_write'])
+    expect(connectionsView(productId, { MARKOS_GITHUB_WRITE_TOKEN: GITHUB }).find(v => v.service === 'github_write')).toMatchObject({ connected: false, fromEnv: false, envProblem: null })
   })
 })

@@ -11,7 +11,15 @@ export const BANNED: Array<{ re: RegExp; unless?: RegExp }> = [
   { re: /\btaint(ed)?\b/i },
   { re: /\bDRI\b/ },
   { re: /\bL[0-4]\b/ },
+  // Slice 7b-2: the AI Engineer's plumbing. "the change", never "diff".
+  { re: /\bworktree\b/i },
+  { re: /\bbwrap\b/i },
+  { re: /\brefspec\b/i },
+  { re: /\bdiff\b/i },
 ]
+
+/** Slice 7b-2: "token" is said only in Settings' help lines (where you make one), never elsewhere. */
+export const TOKEN_WORD = /\btokens?\b/i
 
 /** The banned patterns a piece of text uses. */
 export function problems(text: string): string[] {

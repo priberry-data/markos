@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest'
 import { join } from 'node:path'
 import { repo } from './pages'
 import { read, rel, sourceFiles } from './source'
-import { problems } from './plain-words'
+import { problems, TOKEN_WORD } from './plain-words'
 import { RENDERED_ELSEWHERE } from './pages'
 import { AGENTS, AGENT_KEYS } from '@/lib/llm/models'
 import { plainRole } from '@/lib/ui/seats'
@@ -94,6 +94,13 @@ describe('plain words', () => {
     // Every screen is in scope (3b-7).
     for (const f of ['app/(dashboard)/team/[seat]/pr/page.tsx', 'components/engine/product-form.tsx', 'lib/company/gaps.ts', 'components/review/checked-panel.tsx', 'components/review/keys.tsx', 'lib/ui/review-keys.ts']) expect(files.map(rel), f).toContain(f)
     const found = files.flatMap(f => shownText(f, read(f)).flatMap(t => problems(t).map(p => `${rel(f)}: "${t}" (${p})`)))
+    expect(found).toEqual([])
+  })
+
+  it('the AI Engineer’s screens are in scope, and "token" shows only on Settings’ screens (7b-2)', () => {
+    for (const f of ['components/engineer/change-card.tsx', 'app/(dashboard)/team/ai_engineer/change/[id]/page.tsx', 'lib/ui/code-change.ts']) expect(files.map(rel), f).toContain(f)
+    // faults.ts says how long an AI's context is ("tokens long"): a length, not a key.
+    const found = files.filter(f => !/settings/.test(rel(f)) && rel(f) !== 'lib/company/faults.ts').flatMap(f => shownText(f, read(f)).filter(t => TOKEN_WORD.test(t)).map(t => `${rel(f)}: "${t}"`))
     expect(found).toEqual([])
   })
 

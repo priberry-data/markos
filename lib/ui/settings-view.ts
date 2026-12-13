@@ -34,6 +34,7 @@ import { plainRole } from './seats'
 const SECURITY_TITLE = 'reads your code for risky patterns'
 import { nightShiftWords, type NightShiftWords } from './settings'
 import { minutesPerDay } from '@/lib/company/attention'
+import { windowsEngineerLabel } from '@/lib/ui/windows-label'
 
 export interface BackupPlace {
   folder: string
@@ -123,6 +124,8 @@ export interface SettingsView {
   fallback?: FallbackView
   /** Your repeats; absent until one exists (week-one rule). */
   repeats?: RepeatView[]
+  /** Slice 7b-3: Settings → AI Engineer, while it is on the team; absent otherwise. */
+  engineer?: EngineerSettingsView
   products: { count: number; active: ProductSummary | null }
   advanced: {
     seats: SeatModel[]
@@ -131,6 +134,17 @@ export interface SettingsView {
     rules: HouseRule[]
     you: { name: string; role: string; company: string; replyTo: string }
   }
+}
+
+/** Settings → AI Engineer (7b-3): the attribution opt-in (D98) and its copies with their size (D116). */
+export interface EngineerSettingsView {
+  saysAi: boolean
+  copies: Array<{ folder: string; size: string; state: string | null; words: string | null }>
+  /**
+   * 7b-4 (D100), Windows only: the WSL2 distro it runs in. `label` is the one Windows line
+   * (lib/ui/windows-label.ts); `distros` each with whether it can be picked (WSL2 only).
+   */
+  wsl?: { label: string; picked: string | null; distros: Array<{ name: string; label: string; usable: boolean }>; problem: string | null; rootUser?: string | null }
 }
 
 const SOCIAL = [
@@ -201,6 +215,7 @@ export async function settingsView(): Promise<SettingsView> {
     tests: modelTests(),
     fallback: await fallbackView(),
     repeats: await repeatsView(),
+    ...(seatRows.some(s => s.key === 'ai_engineer' && s.status !== 'retired') ? { engineer: await engineerView(profile?.engineer_says_ai === true) } : {}),
     products: {
       count: count ?? 0,
       active: product ? { id: product.id, name: product.name, url: String(product.url ?? ''), intakeStatus: String(product.intake_status ?? 'none') } : null,
@@ -213,6 +228,31 @@ export async function settingsView(): Promise<SettingsView> {
       rules: (rules ?? []) as HouseRule[],
       you: { name: profile?.name ?? '', role: profile?.role ?? '', company: profile?.company ?? '', replyTo: profile?.sender_email ?? '' },
     },
+  }
+}
+
+/** Settings → AI Engineer (7b-3). The copies are read from disk; a folder that can't be read lists none. */
+async function engineerView(saysAi: boolean, platform: string = process.platform): Promise<EngineerSettingsView> {
+  const { listCopies, sizeWords } = await import('@/lib/engineer/copies')
+  const copies = await listCopies().catch(() => [])
+  const view: EngineerSettingsView = { saysAi, copies: copies.map(c => ({ folder: c.folder, size: sizeWords(c.bytes), state: c.state, words: c.words })) }
+  const label = windowsEngineerLabel(platform)
+  if (label) view.wsl = await wslView(label)
+  return view
+}
+
+/** Settings → AI Engineer on Windows (7b-4): the WSL2 distros, the one picked, or why none can be. */
+export async function wslView(label: string): Promise<NonNullable<EngineerSettingsView['wsl']>> {
+  const w = await import('@/lib/engineer/wsl')
+  const list = await w.listDistros().catch(() => ({ distros: [], problem: w.WSL_MISSING }))
+  const picked = w.readWslChoice()
+  return {
+    label,
+    picked: picked?.distro ?? null,
+    // Review 7b-4, N3: a distro whose default user is root.
+    rootUser: picked?.home === '/root' ? `${picked.distro}’s default user is root. Make a normal user its default, so the AI Engineer doesn’t work as root there.` : null,
+    distros: list.distros.map(d => ({ name: d.name, label: w.distroLabel(d), usable: d.version === 2 })),
+    problem: list.problem,
   }
 }
 

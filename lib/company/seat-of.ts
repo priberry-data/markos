@@ -10,7 +10,7 @@ import type { SeatKey } from '@/lib/engine/execs/team-status'
 import { AGENT_KEYS, parseRef } from '@/lib/llm/models'
 import type { ModelRef } from '@/lib/llm/types'
 import { isSeat, seatName } from '@/lib/ui/seats'
-import { ENGINEER_KEY, RETIRED_SEAT_TEXT, ownsItsRuns } from '@/lib/engine/schemas'
+import { RETIRED_SEAT_TEXT, ownsItsRuns } from '@/lib/engine/schemas'
 import { currentItem } from './item-scope'
 
 /**
@@ -63,9 +63,8 @@ export function seatOfCall(agent: string): SeatKey | null {
  * run is that seat's, the Checker's and Myra's excepted; any other call is seatForAgent(agent).
  */
 export function seatOfRow(agent: string, runSeat: string | null | undefined): SeatKey | null {
-  // The AI Engineer runs as `cto` (D88): a call in its run is its own (7a-3). It joins ownsItsRuns
-  // with HIRE_KEYS in 7b-1; until then it is named here, and nothing makes such a run but its runner.
-  if (runSeat === ENGINEER_KEY) return ENGINEER_KEY as unknown as SeatKey
+  // The AI Engineer runs as `cto` (D88): a call in its run is its own, because it is in HIRE_KEYS
+  // (7b-1), so ownsItsRuns holds for it. Engineering's calls elsewhere stay Engineering's.
   const own = seatForAgent(agent)
   if (!ownsItsRuns(runSeat) || own === 'gate' || own === 'chief_of_staff') return own
   return runSeat

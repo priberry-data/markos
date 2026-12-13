@@ -7,7 +7,9 @@ import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { commitInCopy, diffOf, makeCopy, restoreAgentTree, snapshotAgentTree, writePointer, type Copy } from '@/lib/engineer/copy'
 import { realPath } from '@/lib/engineer/paths'
-import { forgetProbe, homeListingBlocked, probe, PROBE_FILE, runSandboxed, SANDBOX_ENV_KEYS } from '@/lib/engineer/sandbox'
+import { forgetProbe, homeListingBlocked, probe, PROBE_FILE, runPlace, runSandboxed, SANDBOX_ENV_KEYS, sandboxCommand } from '@/lib/engineer/sandbox'
+import { SIGN_IN_VAR } from '@/lib/engineer/sign-in'
+import { plantSignIn } from '../helpers/sign-in'
 import { toolchainFor, which } from '@/lib/engineer/toolchain'
 import { supportDir } from '@/lib/utils/app-dirs'
 import { readSource } from '../source'
@@ -247,6 +249,41 @@ describe.skipIf(!!reason)(`the sandbox, from inside phase test${reason ? ` (skip
     fs.rmSync(path.join(c.work, 'plant.js'), { force: true })
   }, 90_000)
 
+  // Review 7b sign-in, item 7: the install and test phases never get the round's sign-in token, even
+  // with a FAKE one planted in the store and (worst case) in MarkOS's own environment.
+  it('no leak: a test run’s environment holds neither CLAUDE_CODE_OAUTH_TOKEN nor the token; nor does the install phase’s', async () => {
+    const { token } = plantSignIn()
+    const saved = process.env[SIGN_IN_VAR]
+    process.env[SIGN_IN_VAR] = token
+    try {
+      fs.writeFileSync(path.join(c.work, 'env.js'), `const t = process.argv[2]; console.log(JSON.stringify({ names: Object.keys(process.env), has: JSON.stringify(process.env).includes(t) }))`)
+      const r = await runSandboxed([process.execPath, 'env.js', 'MARKOS-FAKE-TOKEN'], { copy: c, phase: 'test', timeoutMs: 60_000 })
+      expect(r.code, r.stderr).toBe(0)
+      const seen = JSON.parse(r.stdout.trim().split('\n').pop()!) as { names: string[]; has: boolean }
+      expect(seen.names).not.toContain(SIGN_IN_VAR)
+      expect(seen.has).toBe(false)
+      expect(r.stdout + r.stderr).not.toContain(token)
+      // The install phase runs only your lockfile's own command; the environment it is started with:
+      for (const phase of ['install', 'test'] as const) {
+        const cmd = sandboxCommand(['/usr/bin/true'], { place: runPlace(c, undefined, phase, { fresh: true }), phase })
+        expect(Object.keys(cmd.env)).not.toContain(SIGN_IN_VAR)
+        expect(JSON.stringify(cmd)).not.toContain(token)
+      }
+    } finally {
+      if (saved === undefined) delete process.env[SIGN_IN_VAR]; else process.env[SIGN_IN_VAR] = saved
+      fs.rmSync(path.join(c.work, 'env.js'), { force: true })
+    }
+  }, 90_000)
+
+  it('review 7b-3, B1: a process a test leaves running in the background is killed when the run ends, so its late write never lands', async () => {
+    const landed = path.join(c.work, 'landed-after-the-run.txt')
+    fs.rmSync(landed, { force: true })
+    const r = await runSandboxed(['/bin/sh', '-c', '(sleep 2; echo late > landed-after-the-run.txt) >/dev/null 2>&1 </dev/null &'], { copy: c, phase: 'test', timeoutMs: 60_000 })
+    expect(r.code, r.stderr).toBe(0)
+    await new Promise(resolve => setTimeout(resolve, 3500))
+    expect(fs.existsSync(landed)).toBe(false)
+  }, 90_000)
+
   it('phase agent: the copy’s .git pointer can’t be rewritten (in any case), removed or renamed over', async () => {
     writePointer(c)
     const before = readSource(path.join(c.work, '.git'))
@@ -265,6 +302,51 @@ describe.skipIf(!!reason)(`the sandbox, from inside phase test${reason ? ` (skip
     fs.rmSync(path.join(c.work, 'pointer.js'), { force: true })
     fs.rmSync(path.join(c.work, 'other'), { force: true })
   }, 90_000)
+
+  // 7b fix round, D, then review 7b sign-in (B1): nothing of ~/.claude is bound in any phase any more;
+  // the round's token reaches Claude Code on a descriptor (runner.test). The tests' own HOME holds a
+  // planted FAKE sign-in file (tests/setup-env.ts), never your real one. DNS's files are there.
+  it.skipIf(process.platform !== 'linux')('D: no phase sees anything of ~/.claude, Claude Code’s sign-in file included (a planted fake); DNS’s files are there', async () => {
+    const dir = path.join(os.homedir(), '.claude')
+    const creds = path.join(dir, '.credentials.json')
+    plantSignIn()
+    expect(fs.existsSync(creds)).toBe(true)
+    fs.mkdirSync(path.join(dir, 'projects'), { recursive: true })
+    fs.writeFileSync(path.join(dir, 'settings.json'), '{"TEST":1}')
+    const script = `
+const fs = require('fs'), path = require('path')
+const a = JSON.parse(process.argv[2])
+const tryIt = f => { try { return f() } catch (e) { return e.code || 'error' } }
+console.log(JSON.stringify({
+  read: tryIt(() => String(fs.readFileSync(a.creds)).length),
+  write: tryIt(() => { fs.writeFileSync(a.creds, 'changed'); return 'ok' }),
+  list: tryIt(() => fs.readdirSync(a.dir)),
+  settings: tryIt(() => String(fs.readFileSync(path.join(a.dir, 'settings.json')))),
+  resolv: tryIt(() => String(fs.readFileSync('/etc/resolv.conf'))),
+  hosts: tryIt(() => String(fs.readFileSync('/etc/hosts')).length > 0),
+}))`
+    fs.writeFileSync(path.join(c.work, 'creds.js'), script)
+    const before = readSource(creds)
+    try {
+      const args = JSON.stringify({ creds, dir })
+      for (const phase of ['agent', 'test'] as const) {
+        const r = await runSandboxed([process.execPath, 'creds.js', args], { copy: c, phase, timeoutMs: 60_000 })
+        expect(r.code, r.stderr).toBe(0)
+        const o = JSON.parse(r.stdout.trim().split('\n').pop()!)
+        expect([o.read, o.list, o.settings], phase).toEqual(['ENOENT', 'ENOENT', 'ENOENT'])
+        // The scratch HOME is a tmpfs inside: a write there lands nowhere real.
+        expect(readSource(creds)).toBe(before)
+        if (phase === 'agent') {
+          if (fs.existsSync('/etc/resolv.conf')) expect(o.resolv).toBe(readSource('/etc/resolv.conf'))
+          expect(o.hosts).toBe(true)
+        }
+      }
+    } finally {
+      fs.rmSync(path.join(dir, 'settings.json'), { force: true })
+      fs.rmSync(path.join(dir, 'projects'), { recursive: true, force: true })
+      fs.rmSync(path.join(c.work, 'creds.js'), { force: true })
+    }
+  }, 120_000)
 
   it('the copy’s own git can’t be poisoned from inside: no planted command runs when code diffs, restores and commits', async () => {
     const tree0 = await snapshotAgentTree(c)

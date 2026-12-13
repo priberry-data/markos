@@ -11,6 +11,11 @@ import { IMAP_PROVIDERS, type ImapProvider } from '@/lib/company/connections-tex
 
 // Settings → Connections: the Support inbox, GitHub and Stripe (Slice 6b-0). A key typed here goes
 // to MarkOS's folder on this computer and is never shown again: each row reads "Connected" only.
+// 7b-3 (D105): "AI Engineer: write access", one per product and repo, used only when you click
+// Open pull request on a change. Its help line says exactly what to make.
+
+/** The write access's help line (D105): exactly what to make on GitHub. */
+const WRITE_HELP = 'Make a fine-grained token on GitHub: Only select repositories → this one. Repository permissions: Contents: Read and write; Pull requests: Read and write.'
 
 export function OutsideConnections({ rows, productId, productName }: { rows: ConnectionView[]; productId: string | null; productName: string | null }) {
   const router = useRouter()
@@ -37,8 +42,8 @@ export function OutsideConnections({ rows, productId, productName }: { rows: Con
 
   return (
     <div className="space-y-1">
-      <h3 className="font-medium text-mk-text">Inbox, GitHub and Stripe{productName ? <span className="text-sm text-mk-muted"> · {productName}</span> : null}</h3>
-      <p className={cls.note}>MarkOS’s own code reads these, read-only. Keys stay on this computer, are never shown again and are never shown to the AI.</p>
+      <h3 className="font-medium text-mk-text">Inbox, GitHub, Stripe and write access{productName ? <span className="text-sm text-mk-muted"> · {productName}</span> : null}</h3>
+      <p className={cls.note}>MarkOS’s own code reads these, read-only, except the AI Engineer’s write access, which is used only when you click Open pull request. Keys stay on this computer, are never shown again and are never shown to the AI.</p>
       <ul className={cls.list}>
         {rows.map(r => (
           <li key={r.service} className="py-3">
@@ -64,6 +69,7 @@ export function OutsideConnections({ rows, productId, productName }: { rows: Con
                 if (r.service === 'imap') void act('imap', 'connect', { provider, address: field(f, 'address'), host: field(f, 'host'), password: field(f, 'password') })
                 if (r.service === 'github') void act('github', 'connect', { repo: field(f, 'repo'), token: field(f, 'token') })
                 if (r.service === 'stripe') void act('stripe', 'connect', { key: field(f, 'key') })
+                if (r.service === 'github_write') void act('github_write', 'connect', { repo: field(f, 'repo'), token: field(f, 'token') })
               }}>
                 {r.service === 'imap' && (
                   <>
@@ -83,6 +89,14 @@ export function OutsideConnections({ rows, productId, productName }: { rows: Con
                     <label className={cls.label}>Repo (owner/name)<input name="repo" className={cls.input} placeholder="Read from your product folder when empty" /></label>
                     <label className={cls.label}>Fine-grained token (optional for a public repo)<input name="token" type="password" className={cls.input} /></label>
                     <p className={cls.note}>Only fine-grained tokens with read access are accepted. Classic tokens can change your code, so they are refused.</p>
+                  </>
+                )}
+                {r.service === 'github_write' && (
+                  <>
+                    <label className={cls.label}>Repo (owner/name)<input name="repo" className={cls.input} placeholder="Read from your product folder when empty" /></label>
+                    <label className={cls.label}>Token (starts with github_pat_)<input name="token" type="password" className={cls.input} required /></label>
+                    <p className={cls.note}>{WRITE_HELP}</p>
+                    <p className={cls.note}>MarkOS uses it only when you click Open pull request on a change: it makes a proposed branch and a draft pull request, and never changes or merges another branch. Where your GitHub plan allows, protect your main branch too.</p>
                   </>
                 )}
                 {r.service === 'stripe' && (

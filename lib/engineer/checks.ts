@@ -8,6 +8,13 @@ import { HIDDEN_KEY, hideSecrets, holdsSecret, liveSecrets } from '@/lib/company
 
 export const MAX_FILES = 10
 export const MAX_BINARY_BYTES = 1024 * 1024
+/** Review 7b-3, S6: text files too (a few MB times 10 files doesn't fit GitHub's upload in time). */
+export const MAX_TEXT_BYTES = 1024 * 1024
+/** Review 7b-3, S3: control, line-break and text-direction characters a file name may not hold. */
+export const ODD_NAME = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/
+export const ODD_NAME_REFUSED = 'A changed file’s name holds a control, line-break or text-direction character, so the Engineer doesn’t keep it.'
+/** A path as code shows it: every control or direction character written as \u{…}, so none acts. */
+export const safeName = (p: string) => p.replace(new RegExp(ODD_NAME.source, 'g'), ch => `\\u{${ch.codePointAt(0)!.toString(16)}}`)
 export const KEY_WITHHELD = 'The change held something shaped like a key, so MarkOS didn’t keep it.'
 
 /** Lockfiles, at any depth: changing one is refused (the install runs your committed lockfile only). */
@@ -56,6 +63,8 @@ export interface ChangeInput {
   manifests?: Manifest[]
   /** Sizes of the changed binary files, from the git directory. */
   binarySizes?: Record<string, number>
+  /** Review 7b-3, S6: the size of every added or changed file. */
+  sizes?: Record<string, number>
 }
 export interface ChangeVerdict { ok: boolean; refused?: string; flags: string[]; redBanner: boolean; files: string[] }
 
@@ -110,7 +119,8 @@ function runningFieldsChanged(m: Manifest): string[] {
 export function checkChange(diff: ChangeInput, o: { productPackageName?: string | null } = {}): ChangeVerdict {
   const entries = parseRaw(diff.raw)
   const files = [...new Set(entries.flatMap(e => [e.path, ...(e.oldPath ? [e.oldPath] : [])]))]
-  const verdict = (refused?: string): ChangeVerdict => ({ ok: !refused, ...(refused ? { refused } : {}), flags: refused ? [] : flags(), redBanner: redBanner(), files })
+  // Review 7b-3, S3: the names stored and shown never carry a control or direction character.
+  const verdict = (refused?: string): ChangeVerdict => ({ ok: !refused, ...(refused ? { refused } : {}), flags: refused ? [] : flags(), redBanner: redBanner(), files: files.map(safeName) })
   const flags = () => {
     const added = addedLinesByFile(diff.patch)
     const out: string[] = []
@@ -124,8 +134,9 @@ export function checkChange(diff: ChangeInput, o: { productPackageName?: string 
   const redBanner = () => o.productPackageName === 'markos' && files.some(f => MARKOS_CORE.some(d => f.startsWith(d)))
 
   if (!entries.length) return verdict('There’s no change to keep.')
+  if (files.some(f => ODD_NAME.test(f))) return verdict(ODD_NAME_REFUSED)
   if (entries.length > MAX_FILES) return verdict(`It changes ${entries.length} files; the Engineer keeps changes to ${MAX_FILES} files or fewer.`)
-  for (const p of files) { const why = protectedReason(p); if (why) return verdict(`It changes ${why}.`) }
+  for (const p of files) { const why = protectedReason(p); if (why) return verdict(`${why}.`) }
   for (const e of entries) {
     if (e.oldMode === '120000' || e.newMode === '120000') return verdict(`${e.path} is a symbolic link; the Engineer doesn’t add or change links.`)
     if (e.oldMode === '160000' || e.newMode === '160000') return verdict(`${e.path} is a submodule; the Engineer doesn’t add or change submodules.`)
@@ -138,11 +149,38 @@ export function checkChange(diff: ChangeInput, o: { productPackageName?: string 
     const m = line.match(/^-\t-\t(.+)$/)
     if (m && (diff.binarySizes?.[m[1]] ?? Infinity) > MAX_BINARY_BYTES) return verdict(`${m[1]} is a binary file over 1 MB.`)
   }
+  for (const e of entries) {
+    if ((diff.sizes?.[e.path] ?? 0) > MAX_TEXT_BYTES) return verdict(`${e.path} is over 1 MB; the Engineer keeps files of 1 MB or less.`)
+  }
   for (const m of diff.manifests ?? []) {
     const changed = runningFieldsChanged(m)
     if (changed.length) return verdict(`It changes what ${m.path} runs (${changed.join(', ')}).`)
   }
   return verdict()
+}
+
+/**
+ * Review 7b-3, S2 (D104): which triggers a GitHub Actions workflow file names, read by code with no
+ * YAML parser, so it over-matches rather than misses: `pull_request` and `push` are looked for in
+ * the top-level `on:` (the whole file when there is none), `pull_request_target` anywhere outside a
+ * comment. Only the base's own files are read (the change can't touch .github/).
+ */
+export function workflowTriggers(text: string): { pr: boolean; push: boolean; target: boolean } {
+  const lines = text.replace(/\r\n?/g, '\n').split('\n').map(l => l.replace(/(^|\s)#.*$/, '$1'))
+  const start = lines.findIndex(l => /^(on|"on"|'on')\s*:/.test(l))
+  let on = lines
+  if (start >= 0) {
+    const end = lines.findIndex((l, i) => i > start && /^[^\s#-]/.test(l))
+    on = lines.slice(start, end < 0 ? undefined : end)
+  }
+  const onText = on.join('\n')
+  return { pr: /\bpull_request\b/.test(onText), push: /\bpush\b/.test(onText), target: /\bpull_request_target\b/.test(lines.join('\n')) }
+}
+
+/** The `name` in a package.json's text, or null (none, or unreadable). */
+export function packageName(pkg: string | null): string | null {
+  if (pkg === null) return null
+  try { return String((JSON.parse(pkg) as { name?: unknown }).name ?? '') || null } catch { return null }
 }
 
 /**

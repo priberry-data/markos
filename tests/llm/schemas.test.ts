@@ -24,6 +24,8 @@ describe('agent schemas', () => {
       'ScorecardDraftSchema',
       // Support's triage (Slice 6b-1).
       'SupportTriageSchema',
+      // Engineering's review of an AI Engineer change (Slice 7b-2).
+      'EngineerReviewSchema',
     ].sort())
   })
 

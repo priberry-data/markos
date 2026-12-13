@@ -5,7 +5,7 @@ import { HIRE_KEYS } from '@/lib/engine/schemas'
 
 // markos_hire_seat, called straight in SQL (Slice 6a-3, D64): the one seat insert re-checks the
 // decision itself, so nothing but an approved, unused `hire` decision the founder clicked, naming
-// one of the five roles, ever adds a seat, however the function is reached.
+// one of the six roles (the AI Engineer since 7b-1), ever adds a seat, however the function is reached.
 
 let sql: ReturnType<typeof postgres>
 let pool: ReturnType<typeof postgres>
@@ -51,7 +51,7 @@ describe('markos_hire_seat refuses anything but your approved hire', () => {
       ['declined', decision('legal', { state: 'declined' })],
       ['not by the founder', decision('legal', { by: null })],
       ['a gap card', decision('legal', { kind: 'gap' })],
-      ['a forged key', decision('ai_engineer')],
+      ['a forged key', decision('cto_plus')],
       ['a seed key', decision('cmo')],
       ['an unknown key', decision('ceo')],
     ]
@@ -131,8 +131,48 @@ describe('markos_hire_seat refuses anything but your approved hire', () => {
   })
 })
 
+describe('the AI Engineer in SQL (7b-1, D88–D90, rule 33)', () => {
+  it('is hired with code, reports to Engineering, starts with no preflight; a re-hire clears a preflight', async () => {
+    expect(await hire(await decision('ai_engineer'))).toBe('ai_engineer')
+    const [row] = await sql`select reports_to, runs_as, capabilities, owns, preflight_ok_at, preflight_state, preflight_reason from seats where key = 'ai_engineer'`
+    expect(row).toMatchObject({ reports_to: 'cto', runs_as: 'cto', capabilities: ['code'], owns: ['code changes', 'pull requests', 'make the code change'], preflight_ok_at: null, preflight_state: null, preflight_reason: null })
+    // Every other hired role still reports to you.
+    await hire(await decision('legal'))
+    expect((await sql`select reports_to from seats where key = 'legal'`)[0].reports_to).toBe('founder')
+    await sql`update seats set preflight_ok_at = now(), preflight_state = 'failed', preflight_reason = 'TEST' where key = 'ai_engineer'`
+    expect((await sql`select markos_retire_hired_seat('ai_engineer', now()) as ok`)[0].ok).toBe(true)
+    await hire(await decision('ai_engineer'))
+    const [again] = await sql`select status, reports_to, preflight_ok_at, preflight_state, preflight_reason from seats where key = 'ai_engineer'`
+    expect(again).toMatchObject({ status: 'active', reports_to: 'cto', preflight_ok_at: null, preflight_state: null, preflight_reason: null })
+  })
+
+  it('only the ai_engineer row may hold code: giving Security code is refused by the CHECK, and so is an Engineer without it', async () => {
+    await hire(await decision('security'))
+    await expect(sql`update seats set capabilities = array['files', 'code'] where key = 'security'`).rejects.toThrow(/seats_code_is_the_engineers/)
+    await expect(sql`update seats set capabilities = array['files', 'code'] where key = 'cto'`).rejects.toThrow(/seats_code_is_the_engineers/)
+    await hire(await decision('ai_engineer'))
+    await expect(sql`update seats set capabilities = '{}' where key = 'ai_engineer'`).rejects.toThrow(/seats_code_is_the_engineers/)
+    expect((await sql`select capabilities from seats where key = 'security'`)[0].capabilities).toEqual(['files'])
+  })
+
+  it('what fails without the CHECK: with it dropped (in a transaction rolled back), Security takes code', async () => {
+    await hire(await decision('security'))
+    // Inside a transaction that is then rolled back, the same update succeeds once the CHECK is gone.
+    const inside = await sql.begin(async tx => {
+      await tx`alter table seats drop constraint seats_code_is_the_engineers`
+      await tx`update seats set capabilities = array['files', 'code'] where key = 'security'`
+      const [r] = await tx`select capabilities from seats where key = 'security'`
+      throw Object.assign(new Error('ROLLBACK'), { caps: r.capabilities })
+    }).catch(err => (err as { caps?: string[] }).caps)
+    expect(inside).toEqual(['files', 'code'])
+    // And after the rollback the CHECK is back.
+    expect((await sql`select count(*)::int as n from pg_constraint where conname = 'seats_code_is_the_engineers'`)[0].n).toBe(1)
+    expect((await sql`select capabilities from seats where key = 'security'`)[0].capabilities).toEqual(['files'])
+  })
+})
+
 describe('the templates and the SQL allowlist agree', () => {
-  it('each of the five has the same name, role line, AI key, tools and words in both; the AI Engineer is in neither', async () => {
+  it('each of the six has the same name, role line, AI key, tools and words in both; the AI Engineer is one of them (7b-1)', async () => {
     for (const t of HIREABLE) {
       const [row] = await sql`select * from markos_hire_template(${t.key})`
       expect(row, t.key).toBeTruthy()
@@ -140,8 +180,10 @@ describe('the templates and the SQL allowlist agree', () => {
         .toEqual({ name: t.name, title: t.role, runs_as: t.runsAs, capabilities: t.capabilities, words: t.words })
     }
     expect(HIREABLE.map(t => t.key).sort()).toEqual([...HIRE_KEYS].sort())
-    expect(await sql`select * from markos_hire_template('ai_engineer')`).toHaveLength(0)
-    expect(TEMPLATES.find(t => t.key === 'ai_engineer')?.planned).toBe(true)
+    expect(HIREABLE).toHaveLength(6)
+    expect(await sql`select * from markos_hire_template('ai_engineer')`).toHaveLength(1)
+    expect(TEMPLATES.find(t => t.key === 'ai_engineer')?.planned).toBeFalsy()
+    expect(await sql`select * from markos_hire_template('cto_plus')`).toHaveLength(0)
   })
 
   it('each template\'s wordsFrom names the seed seat that owns that word today, and every other word is nobody\'s', async () => {

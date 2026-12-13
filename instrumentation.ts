@@ -18,6 +18,9 @@ export async function register() {
   const { existsSync } = await import('node:fs')
   const restored = existsSync(restoredMarkerPath())
   const swept = await recoverInterruptedWork()
+  // The AI Engineer's preflight (7b-1): one marked running when MarkOS stopped has failed.
+  const { failInterruptedPreflight } = await import('@/lib/company/seats')
+  await failInterruptedPreflight().catch(err => console.error('[markos] could not close the AI Engineer’s practice run:', (err as Error).message))
   const { pickUpInterruptedNight } = await import('@/lib/engine/execs/night')
   const { noteSkippedNights, startLeaseSweep, wakeAtBoot } = await import('@/lib/company/leases')
   const pickUp = async (r: { interrupted: Array<{ id: string; trigger: string | null; started_at: string | null }> }) => {

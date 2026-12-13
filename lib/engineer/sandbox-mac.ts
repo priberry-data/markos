@@ -3,19 +3,32 @@ import path from 'node:path'
 // function: tests/engineer/sandbox-builders.test.ts checks it on every OS.
 // - network*: denied in phase test. Phases install and agent may only reach remote hosts: never
 //   this computer (localhost), never a unix socket (Docker's, MarkOS's database), never a listener;
+//   phase agent alone may also reach the system's DNS socket (mDNSResponder), see below;
 // - file-write*: denied except the copy, the run's temp, the scratch home and /dev/null; in phase
 //   test the copy's node_modules is read-only, and in phase agent the copy's `.git` pointer (any
-//   case) can't be written, removed or replaced;
+//   case) can’t be written, removed or replaced; no phase may write (or read) your Keychain folder;
 // - file-read*: denied under your home folder (the account's real one, whatever HOME says), the
 //   Engineer's own folder, the shared temp and volume folders (/private/var/folders, /private/tmp,
 //   /Users/Shared, /Volumes), MarkOS's code folder and backup folder, except the copy, the run's
 //   temp, the scratch home and the toolchain's exact folders; MarkOS's support folder and the
 //   Engineer's git directories are never readable, even inside an allowed folder;
-// - mach-lookup: denied by default; the allowlist (A51) is empty because Node 22+, npm and
+// - mach-lookup: denied by default. Phases install and test allow none (A51: Node 22+, npm and
 //   `node --test` were proven to run without any service, so LaunchServices, AppleEvents, the
-//   pasteboard and securityd are all out, and DNS (mDNSResponder) with them;
+//   pasteboard, securityd and DNS are all out for code from your repo);
 // - signal: only to processes inside the sandbox, never to another process of yours;
-// - process-exec of open, osascript, security, pbcopy (and afplay, the probe's harmless canary): denied.
+// - process-exec of open, osascript, pbcopy (and afplay, the probe's harmless canary) denied in every
+//   phase, and of security in every phase (the Keychain's command line).
+// Phase agent is Claude Code itself (D95, A53). It reaches its provider by name, so phase agent
+// alone, and nothing else, also allows the mach service com.apple.dnssd.service and the DNS socket
+// /private/var/run/mDNSResponder (7b fix round, 13 Dec 2026: each shown needed with the real binary,
+// one at a time). The same service also lets a process in the phase browse and advertise Bonjour
+// services on your network (review 7b sign-in, N3); the phase already reaches any remote address, so
+// that adds reconnaissance of the LAN, never a new way out. Phase agent opens NOTHING of the
+// Keychain (review 7b sign-in, B1; coordinator, 13 Dec 2026): /usr/bin/security stays denied,
+// ~/Library/Keychains stays unreadable, com.apple.SecurityServer stays out, in every phase. Claude
+// Code's sign-in reaches it another way: MarkOS's server reads only the short-lived access token
+// outside the sandbox and hands it to that one process through its environment (./sign-in.ts,
+// ./runner.ts). Its temp folder is the run's (CLAUDE_CODE_TMPDIR, ./env.ts).
 // Later rules win in a Seatbelt profile, so each allow comes after the deny it narrows.
 
 export type Phase = 'install' | 'test' | 'agent'
@@ -44,6 +57,13 @@ export const MACH_ALLOW: string[] = []
 export const MAC_EXEC_CANARY = '/usr/bin/afplay'
 /** Programs a test may never start on a Mac: each is a way out without the network. */
 export const MAC_EXEC_DENY = ['/usr/bin/open', '/usr/bin/osascript', '/usr/bin/security', '/usr/bin/pbcopy', MAC_EXEC_CANARY]
+
+/** The Keychain's command line: never startable, in any phase. */
+export const MAC_SECURITY = '/usr/bin/security'
+/** Phase agent only: the mach service Claude Code needs for DNS (never the Keychain's securityd). */
+export const MAC_AGENT_MACH = ['com.apple.dnssd.service']
+/** Phase agent only: the system's DNS socket (without it, Claude Code's lookups fail with ENOTFOUND). */
+export const MAC_DNS_SOCKET = '/private/var/run/mDNSResponder'
 
 /** Shared folders outside your home that hold other programs' files: never readable inside. */
 export const MAC_SHARED_DENY = ['/private/var/folders', '/private/tmp', '/Users/Shared', '/Volumes']
@@ -78,6 +98,7 @@ export function ancestors(paths: string[]): string[] {
 export function profileFor(i: MacProfileInput): string {
   const sub = (p: string) => `(subpath ${sbplString(p)})`
   const writable = [i.copy, i.tmp, i.home]
+  const agent = i.phase === 'agent'
   const lines = [
     '(version 1)',
     '(allow default)',
@@ -92,9 +113,14 @@ export function profileFor(i: MacProfileInput): string {
       '(deny network-outbound (remote ip "localhost:*"))',
     )
   }
+  // Phase agent: the DNS socket, for Claude Code's own lookups (no other unix socket).
+  if (agent) lines.push(`(allow network-outbound (literal ${sbplString(MAC_DNS_SOCKET)}))`)
   lines.push(
     '(deny file-write*)',
     `(allow file-write* ${writable.map(sub).join(' ')} (literal "/dev/null"))`,
+    // Review 7b-2, B1: `subpath` includes the folder itself, so without this a test could remove
+    // the copy (or its temp or scratch home) and put a link in its place. What is inside stays writable.
+    `(deny file-write* ${writable.map(p => `(literal ${sbplString(p)})`).join(' ')})`,
   )
   // Phase test: what the install put in node_modules stays as it was (a test can't plant a shim there).
   if (i.phase === 'test') lines.push(`(deny file-write* ${anyCaseUnder(i.copy, 'node_modules', { below: true })})`)
@@ -112,7 +138,7 @@ export function profileFor(i: MacProfileInput): string {
   // filter list: `(deny file-read*)` alone would deny every read.)
   if (i.hidden.length) lines.push(`(deny file-read* file-write* ${i.hidden.map(sub).join(' ')})`)
   lines.push('(deny mach-lookup)')
-  const allow = i.machAllow ?? MACH_ALLOW
+  const allow = [...(i.machAllow ?? MACH_ALLOW), ...(agent ? MAC_AGENT_MACH : [])]
   if (allow.length) lines.push(`(allow mach-lookup ${allow.map(n => `(global-name ${sbplString(n)})`).join(' ')})`)
   lines.push('(deny signal (target others))')
   lines.push(`(deny process-exec ${MAC_EXEC_DENY.map(p => `(literal ${sbplString(p)})`).join(' ')})`)

@@ -4,6 +4,7 @@ import type { InboxItem } from '@/lib/engine/execs/inbox'
 import { hrefFor } from '@/lib/ui/route-map'
 import { seatLabel } from '@/lib/ui/what-happened'
 import { Countdown } from './countdown'
+import { ChangeActions, EngineerGapButton, EngineeringQuote } from '@/components/engineer/change-card'
 import { ClarifyActions, DecisionActions, GapActions, HealthActions, HireActions, QuestionActions, ScorecardActions, SetupActions, TodoActions, TrialActions, WarningActions } from './actions'
 
 // Needs you: one ranked list with one count (the same number as the nav badge). Up to three
@@ -11,8 +12,8 @@ import { ClarifyActions, DecisionActions, GapActions, HealthActions, HireActions
 // rest under "(n) more waiting", then one row for drafts, then everything else.
 
 // Hire and trial cards are decisions too (6a-3 gave them actions and labels, but they were left out
-// here, so they showed as a plain link to Team with no Approve).
-const DECISION_KINDS = new Set<InboxItem['kind']>(['decision', 'clarify', 'question', 'gap', 'health', 'hire', 'trial'])
+// here, so they showed as a plain link to Team with no Approve; found and fixed in 7b-1).
+const DECISION_KINDS = new Set<InboxItem['kind']>(['decision', 'clarify', 'question', 'gap', 'health', 'hire', 'trial', 'code_change'])
 const DRAFT_KINDS = new Set<InboxItem['kind']>(['posts', 'outreach'])
 
 const linkCls = 'rounded font-medium text-mk-accent-soft underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-mk-accent'
@@ -74,17 +75,19 @@ export function reviewHref(drafts: Pick<InboxItem, 'kind' | 'count'>[]): string 
   return posts === 0 && drafts.some(d => d.kind === 'outreach') ? hrefFor('drafts', { tab: 'outreach' }) : hrefFor('drafts')
 }
 
-const DECISION_LABEL: Partial<Record<InboxItem['kind'], string>> = { decision: 'Decision', clarify: 'One question first', question: 'Left open', gap: 'Only you can do this', health: 'Team health', hire: 'Add a role', trial: 'Trial' }
+const DECISION_LABEL: Partial<Record<InboxItem['kind'], string>> = { decision: 'Decision', clarify: 'One question first', question: 'Left open', gap: 'Only you can do this', health: 'Team health', hire: 'Add a role', trial: 'Trial', code_change: 'AI Engineer' }
 
 function DecisionCard({ d }: { d: InboxItem }) {
   const who = seatLabel(d.exec)
   const tainted = d.tainted === true
-  const actions = d.kind === 'clarify' && d.directiveId
+  const actions = d.kind === 'code_change' && d.change
+    ? <ChangeActions changeId={d.change.id} source={d.change.source} buttons={d.change.buttons} title={d.title} link={d.change.link} note={d.change.note} points={d.change.points} readIt={d.change.readIt} products={d.change.products} productId={d.change.productId} />
+    : d.kind === 'clarify' && d.directiveId
     ? <ClarifyActions itemKey={d.key} directiveId={d.directiveId} title={d.title} options={d.options} tainted={tainted} />
     : d.kind === 'gap'
       ? <GapActions itemKey={d.key} title={d.title} options={d.options} optionKeys={d.optionKeys} fix={d.fix} directiveId={d.directiveId ?? null} tainted={tainted} />
     : d.kind === 'hire'
-      ? <HireActions itemKey={d.key} title={d.title} planned={d.planned === true} start={d.start === true} />
+      ? <HireActions itemKey={d.key} title={d.title} planned={d.planned === true} start={d.start === true} blocked={!!d.checks && d.checks.some(c => !c.ok)} />
     : d.kind === 'trial'
       ? <TrialActions itemKey={d.key} title={d.title} extended={(d.lines ?? []).some(l => l.startsWith('It was extended'))} />
     : d.kind === 'health'
@@ -98,8 +101,20 @@ function DecisionCard({ d }: { d: InboxItem }) {
       <h3 className="font-medium leading-snug text-mk-text">{d.title}</h3>
       {d.source && <p className="text-sm text-mk-muted">From: <Link href={d.source.href} className={linkCls}>{d.source.label}</Link></p>}
       {(d.kind === 'gap' || d.kind === 'health') && d.detail && <p className="text-sm text-mk-body">{d.detail}</p>}
-      {(d.kind === 'hire' || d.kind === 'trial') && !!d.lines?.length && (
+      {d.kind === 'hire' && !!d.checks?.length && (
+        // The AI Engineer's five checks (7b-1, D89): each passed, or its reason in plain words.
+        <ul data-checks aria-label="Checks before it can join" className="space-y-1 text-sm text-mk-body">
+          {d.checks.map(c => <li key={c.label} data-ok={c.ok ? 'yes' : 'no'}>{c.ok ? '✓' : '✗'} {c.label}{c.ok ? '' : `: ${c.reason}`}</li>)}
+        </ul>
+      )}
+      {d.kind === 'code_change' && d.change?.quote && <EngineeringQuote text={d.change.quote} />}
+      {d.engineerGap && <EngineerGapButton gapId={d.engineerGap} />}
+      {(d.kind === 'hire' || d.kind === 'trial' || d.kind === 'code_change') && !!d.lines?.length && (
         <ul className="space-y-1 text-sm text-mk-body">{d.lines.map((l, i) => <li key={i}>{l}</li>)}</ul>
+      )}
+      {d.kind === 'code_change' && !!d.change?.red?.length && (
+        // Review 7b-3 (D96, D104): MarkOS's own core, and workflows on pull_request_target, in red.
+        <ul role="alert" className="space-y-1 text-sm font-medium text-mk-bad">{d.change.red.map((l, i) => <li key={i}>{l}</li>)}</ul>
       )}
       {d.countdown && d.decisionId && <Countdown itemKey={d.key} decisionId={d.decisionId} label={d.countdown.label} kept={d.countdown.kept} />}
       {d.recommendation && (

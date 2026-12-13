@@ -4,7 +4,7 @@ import { connectService, disconnectService, testService } from '@/lib/company/co
 
 /**
  * Settings → Connections (Slice 6b-0): Connect, Test and Disconnect for the Support inbox, GitHub
- * and Stripe. Founder clicks: like every change, they need the MarkOS window's nonce (proxy.ts),
+ * and Stripe, and (7b-3) the AI Engineer's write access. Founder clicks: like every change, they need the MarkOS window's nonce (proxy.ts),
  * so no other website or script can connect a service. There is no GET: no answer from here ever
  * carries a key, and an error is code's own words, never the service's or the request's.
  */
@@ -12,7 +12,7 @@ const KNOWN = new Set([KEYS_FILE_REFUSED, KEYS_FILE_UNREADABLE])
 
 export async function POST(req: Request, { params }: { params: Promise<{ service: string }> }) {
   const { service } = await params
-  // The Engineer's write slot (github_write) isn't connected here until 7b-3.
+  // 7b-3: the AI Engineer's write access (github_write) is connected here too (D105).
   if (!isConnectService(service)) return NextResponse.json({ error: 'There is no such connection.' }, { status: 404 })
   const body = (await req.json().catch(() => ({}))) as Record<string, unknown>
   const productId = typeof body.productId === 'string' ? body.productId : ''

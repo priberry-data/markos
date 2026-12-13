@@ -18,9 +18,11 @@ import type { ExecReport, TaskResult } from '@/lib/engine/schemas'
 import { hrefFor } from '@/lib/ui/route-map'
 import { SEAT_NAMES, askExecFor, isSeat, plainRole, retiredSeatPage } from '@/lib/ui/seats'
 import { teamView, todayCallsLabel } from '@/lib/ui/team'
-import { listSeats } from '@/lib/company/seats'
+import { windowsEngineerLabel } from '@/lib/ui/windows-label'
+import { listSeats, preflightLive } from '@/lib/company/seats'
 import { CALLS_UNIT, LIMIT_HELP, limitFor, liveRun, seatWeek, switchFor } from '@/lib/ui/seat-room'
 import { LiveRun } from '@/components/team/live-run'
+import { changeCard } from '@/lib/ui/code-change'
 import { SeatSwitch } from '@/components/team/seat-switch'
 import { SeatLimit } from '@/components/team/seat-limit'
 import { asOfDay, scorecardStatus } from '@/lib/company/scorecard'
@@ -75,8 +77,14 @@ export default async function DeskPage({ params }: { params: Promise<{ seat: str
   const row = seats.find(r => r.key === seat)
   const boss = row?.reports_to ?? 'founder'
   const under = boss === 'founder' ? 'works for you' : `under ${isSeat(boss) ? SEAT_NAMES[boss].name : boss}`
-  const sw = switchFor(seat, row)
+  const sw = switchFor(seat, row, { preflightLive: preflightLive() })
+  // The AI Engineer's changes (7b-2): the run's stage while it works, and each change's card.
+  const changes = seat === 'ai_engineer'
+    ? await import('@/lib/engineer/changes').then(m => m.changesIn(['queued', 'running', 'ready', 'refused', 'failed'])).catch(() => [])
+    : []
   const limit = limitFor(seat, row)
+  // 7b-4 (D100), review 7b-4 S11: every AI Engineer screen on Windows says how it runs there.
+  const windowsLabel = seat === 'ai_engineer' ? windowsEngineerLabel() : null
   // Its team: the seats that report to it (seats.reports_to), and for Marketing its specialists.
   const underIt = new Set(seats.filter(r => r.status !== 'retired' && r.reports_to === seat).map(r => r.key))
   const team = ROLES.filter(r => (r.group === 'teams' && underIt.has(r.key)) || (seat === 'cmo' && r.group === 'marketing'))
@@ -93,16 +101,25 @@ export default async function DeskPage({ params }: { params: Promise<{ seat: str
             <span className="text-sm text-mk-muted">{todayCallsLabel(tile.callsToday)}</span>
             {tile.trial && <span data-trial className="text-sm text-mk-body">{tile.trial} · Keep, Extend or Retire on the last night</span>}
           </p>
+          {windowsLabel && <p data-windows-label className="text-sm text-mk-muted">{windowsLabel}</p>}
         </div>
-        <FillAskBar exec={askExecFor(seat)}
-          className="inline-flex items-center rounded-lg bg-mk-accent px-4 py-2 font-medium text-white hover:bg-mk-accent-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-mk-accent">
-          Ask {names.short}
-        </FillAskBar>
+        {/* Not for the AI Engineer (7b-1, D93): your words to it become a card in 7b-2, never a task. */}
+        {seat !== 'ai_engineer' && (
+          <FillAskBar exec={askExecFor(seat)}
+            className="inline-flex items-center rounded-lg bg-mk-accent px-4 py-2 font-medium text-white hover:bg-mk-accent-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-mk-accent">
+            Ask {names.short}
+          </FillAskBar>
+        )}
       </header>
 
       <section aria-labelledby="now-heading" className="space-y-3">
         <h2 id="now-heading" className="text-lg font-semibold text-mk-text">Now</h2>
         <LiveRun seat={seat} name={names.short} initial={live} />
+        {changes.map(c => (
+          <p key={c.id} data-change={c.state} className="text-sm text-mk-body">
+            <Link href={`/team/ai_engineer/change/${c.id}`} className={linkCls}>{changeCard(c).title}</Link>
+          </p>
+        ))}
       </section>
 
       {panels.length > 0 && (
@@ -199,7 +216,7 @@ export default async function DeskPage({ params }: { params: Promise<{ seat: str
         <h2 id="switch-heading" className="text-lg font-semibold text-mk-text">Turn off</h2>
         <div className={`${card} flex flex-wrap items-center justify-between gap-3`}>
           <p className="text-mk-body">{sw.line}{sw.href && <> <Link href={sw.href} className={linkCls}>Settings</Link></>}</p>
-          {sw.button && <SeatSwitch seat={seat} name={names.short} on={sw.button === 'off'} />}
+          {sw.button && <SeatSwitch seat={seat} name={names.short} on={sw.button === 'off'} tryAgain={sw.button === 'try_again'} />}
         </div>
         {limit && (
           <div className={`${card} space-y-2`} data-seat-limit>

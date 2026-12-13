@@ -3,10 +3,12 @@
 // the window's nonce like every change, proxy.ts). Keys go to ./outside-keys.ts only. No answer
 // from here ever carries a key: the screens show "Connected" and the plain settings (the address,
 // the repo), never the value.
+// 7b-3 (D105): `github_write`, the AI Engineer's write access, one per product and repo, separate
+// from the read-only GitHub row. No env override. Test reads with GETs only (lib/engineer/open-pr.ts).
 import { db } from '@/lib/db'
 import { nowIso } from '@/lib/utils/clock'
 import { deleteOutsideKey, envKeyProblem, hasOutsideKey, readOutsideKey, writeOutsideKey, type ConnectService } from './outside-keys'
-import { githubTokenProblem, isTestKey, stripeKeyProblem } from './key-shapes'
+import { githubTokenProblem, githubWriteTokenProblem, isTestKey, stripeKeyProblem } from './key-shapes'
 
 export interface ConnectionView {
   service: ConnectService
@@ -20,21 +22,24 @@ export interface ConnectionView {
   envProblem: string | null
 }
 
-export const SERVICE_NAMES: Record<ConnectService, string> = { imap: 'Support inbox', github: 'GitHub', stripe: 'Stripe' }
+export const SERVICE_NAMES: Record<ConnectService, string> = { imap: 'Support inbox', github: 'GitHub', stripe: 'Stripe', github_write: 'AI Engineer: write access' }
 
-const ENV_NAMES: Record<ConnectService, string> = { imap: 'MARKOS_IMAP_PASSWORD', github: 'MARKOS_GITHUB_TOKEN', stripe: 'MARKOS_STRIPE_KEY' }
+/** The env overrides; github_write has none (D105). */
+const ENV_NAMES: Partial<Record<ConnectService, string>> = { imap: 'MARKOS_IMAP_PASSWORD', github: 'MARKOS_GITHUB_TOKEN', stripe: 'MARKOS_STRIPE_KEY' }
 
 /** What Settings shows for one product: one row per service. */
 export function connectionsView(productId: string | null, env: Record<string, string | undefined> = process.env): ConnectionView[] {
-  return (['imap', 'github', 'stripe'] as const).map(service => {
+  return (['imap', 'github', 'stripe', 'github_write'] as const).map(service => {
     const k = productId ? readOutsideKey(productId, service, env) : null
     const envProblem = envKeyProblem(service, env)
-    const fromEnv = !!(env[ENV_NAMES[service]] ?? '').trim() && !envProblem
+    const envName = ENV_NAMES[service]
+    const fromEnv = !!envName && !!(env[envName] ?? '').trim() && !envProblem
     const c = k?.config ?? {}
     const detail = service === 'imap' ? (c.address ?? null)
       : service === 'github' ? (c.repo ? `github.com/${c.repo}${k?.secret ? '' : ' · no token (public repo)'}` : null)
+      : service === 'github_write' ? (c.repo ? `github.com/${c.repo}` : null)
       : (k?.secret ? (isTestKey(k.secret) ? 'test data' : 'live data') : null)
-    return { service, name: SERVICE_NAMES[service], connected: !!k && (service === 'github' ? !!c.repo || !!k.secret : !!k.secret), detail, fromEnv, envProblem: envProblem ? `${ENV_NAMES[service]} isn’t used: ${envProblem}` : null }
+    return { service, name: SERVICE_NAMES[service], connected: !!k && (service === 'github' ? !!c.repo || !!k.secret : !!k.secret), detail, fromEnv, envProblem: envProblem ? `${envName} isn’t used: ${envProblem}` : null }
   })
 }
 
@@ -93,6 +98,23 @@ export async function connectService(productId: string, service: ConnectService,
     writeOutsideKey(productId, 'stripe', { secret: key, config: {} }, nowIso())
     return { ok: true, text: `Connected${isTestKey(key) ? ' (test data)' : ''}. MarkOS reads it tonight, or when you press Refresh now.` }
   }
+  if (service === 'github_write') {
+    // 7b-3 (D105): fine-grained only, for this product's one repo (typed, or read from its folder).
+    const token = str(body.token)
+    const problem = githubWriteTokenProblem(token)
+    if (problem) return { ok: false, error: problem }
+    const typed = str(body.repo)
+    let repo = typed ? parseRepo(typed) : null
+    if (typed && !repo) return { ok: false, error: 'Type the repo as owner/name, for example you/app.' }
+    if (!repo) {
+      const { repoFromProductFolder } = await import('./connectors/repo-origin')
+      const found = await repoFromProductFolder(productId)
+      if (!found.repo) return { ok: false, error: found.why }
+      repo = found.repo
+    }
+    writeOutsideKey(productId, 'github_write', { secret: token, config: { repo } }, nowIso())
+    return { ok: true, text: `Connected for ${repo}. Press Test: MarkOS checks it can see the repo and its main branch. Nothing is written until you click Open pull request on a change.` }
+  }
   if (service === 'github') {
     const token = str(body.token)
     const problem = githubTokenProblem(token)
@@ -145,7 +167,7 @@ export async function connectService(productId: string, service: ConnectService,
 /** Disconnect: removes the key from this computer. A key from the environment stays (it isn't MarkOS's to remove). */
 export async function disconnectService(productId: string, service: ConnectService): Promise<ConnectResult> {
   const had = deleteOutsideKey(productId, service)
-  if (!had && hasOutsideKey(productId, service)) return { ok: false, error: `${SERVICE_NAMES[service]} is set by ${ENV_NAMES[service]} in .env.local. Remove it there.` }
+  if (!had && hasOutsideKey(productId, service)) return { ok: false, error: `${SERVICE_NAMES[service]} is set by ${ENV_NAMES[service] ?? 'an environment variable'} in .env.local. Remove it there.` }
   // Disconnect inbox (6b-2): with no inbox left on any product, Support goes back to waiting, off.
   if (service === 'imap' && had) {
     // The inbox's place and health go with the key (review 6b): no trouble alarm for an inbox you removed.
@@ -156,6 +178,7 @@ export async function disconnectService(productId: string, service: ConnectServi
       await disconnectSupport()
     }
   }
+  if (service === 'github_write' && had) return { ok: true, text: 'Disconnected. The write access was removed from this computer, and no change can open a pull request until you connect it again.' }
   return { ok: true, text: had ? 'Disconnected. The key was removed from this computer.' : 'It wasn’t connected.' }
 }
 
@@ -177,6 +200,11 @@ export async function testService(productId: string, service: ConnectService): P
     } catch (err) {
       return { ok: false, error: err instanceof InboxError ? err.message : 'MarkOS couldn’t read the inbox.' }
     }
+  }
+  // The AI Engineer's write access (7b-3, D105): GETs only, by lib/engineer/open-pr.ts.
+  if (service === 'github_write') {
+    const { checkWriteAccess } = await import('@/lib/engineer/open-pr')
+    return checkWriteAccess(productId)
   }
   // GitHub and Stripe (6b-3): one read now, kept as the latest snapshot.
   const { readConnection, githubLine, stripeLine } = await import('./connectors/snapshots')

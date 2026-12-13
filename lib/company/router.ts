@@ -10,7 +10,7 @@
 import { routedTier } from './tiers'
 import { db } from '@/lib/db'
 import { CHARTER } from '@/lib/engine/charter'
-import { TEAM_KEYS, RETIRED_SEAT_KEYS, RecordAnswerSchema, RouterSchema, type TeamKey, type RouterOutput } from '@/lib/engine/schemas'
+import { RETIRED_SEAT_KEYS, RecordAnswerSchema, RouterSchema, takesTasks, type TeamKey, type RouterOutput } from '@/lib/engine/schemas'
 import { wake } from './wakes'
 import { randomUUID } from 'node:crypto'
 import { LEASE, LeaseLost, leaseUntil } from './work'
@@ -42,6 +42,8 @@ export const MAX_CHECKS = 5
 export const TAINTED_RECORDS = 'Rewrite it in your words to ask about your records.'
 export const WHO_SHOULD = 'Who should take this?'
 export const YES_NO = ['Yes, go ahead', 'No']
+/** An ask whose writing-code part became the AI Engineer's card (7b-2). */
+export const ENGINEER_CAN_TRY = 'The AI Engineer can try this: Start it in Needs you.'
 /** At most this many words of an earlier result go into the thread the router reads. */
 export const THREAD_SUMMARY_WORDS = 150
 
@@ -117,6 +119,11 @@ export async function submitAsk(input: {
    * answer to a clarify question carries Myra's model-written question, which never counts.
    */
   roleWords?: string
+  /**
+   * The words of the ask that are yours alone, stored as directives.own_words, when code wrote the
+   * rest (review 7b-2, S8): the AI Engineer takes only these as your instruction.
+   */
+  ownWords?: string
 }): Promise<string> {
   if (!ASK_ORIGINS.includes(input.origin)) throw new Error('An ask needs an origin: who asked for it.')
   // Refused before the row is written: a Paused ask never sits at "routing".
@@ -133,6 +140,7 @@ export async function submitAsk(input: {
   const tainted = input.tainted === true || pasted.length > 0 || await repeatsMarkedText([text])
   const { data, error } = await db().from('directives').insert({
     text, target_exec: exec, status: 'routing', tainted, origin: input.origin, thread_id: threadId, pasted, decision_id: input.decisionId ?? null,
+    own_words: input.ownWords?.trim() || null,
     price: input.price ? { calls: input.price.calls, label: input.price.label, ...(input.price.usd ? { usd: input.price.usd } : {}) } : null,
   }).select('id').single()
   if (error) throw new Error(`Could not save the instruction: ${error.message}`)
@@ -300,7 +308,10 @@ export function decide(out: RouterOutput, ctx: { tainted: boolean; reg: Registry
   const owners = (needs: string[]) => ctx.taskSeatKeys.filter(k => needs.every(n => ctx.reg.find(r => r.seat === k)?.capabilities.includes(n)))
   for (const p0 of parts0) {
     // 1. A part needing what nobody on the team can do is cut off; the owned parts still run.
-    const missing = p0.needs.filter(n => whoCan(ctx.reg, n).length === 0)
+    //    Code written and run is never an ordinary task (7b-1, D93): with the AI Engineer on the
+    //    team (whoCan answers it once its preflight passed) the part still becomes the write_code
+    //    gap here, until 7b-2 turns it into the AI Engineer's own card (Start · No).
+    const missing = p0.needs.filter(n => n === 'write_code' || whoCan(ctx.reg, n).length === 0)
     if (missing.length) { gaps.push({ capability: missing[0], why: p0.task }); continue }
     // 2. Records go to the records answer; other work for the Chief of Staff is a question.
     if (isRecord(p0)) { records = true; continue }
@@ -407,7 +418,8 @@ export async function routeAsk(id: string, signal?: AbortSignal): Promise<Routed
     const reg = toRegistry(seats)
     const taskSeatKeys = seats.filter(s => isTaskSeat(seats, s.key)).map(s => s.key)
     // Off or tripped (5a-5): still named, so their work becomes a card Myra can draft, never lost.
-    const offSeats = seats.filter(s => (TEAM_KEYS as readonly string[]).includes(s.key) && s.status !== 'retired' && !RETIRED_SEAT_KEYS.includes(s.key) && !isWorking(s)).map(s => s.key)
+    // Never the AI Engineer (7b-1, D93): it takes no task, off or on.
+    const offSeats = seats.filter(s => takesTasks(s.key) && s.status !== 'retired' && !RETIRED_SEAT_KEYS.includes(s.key) && !isWorking(s)).map(s => s.key)
     const asks = await threadAsks(d)
     const tasks = await tasksOf(asks.map(a => a.id))
     const follow = d.target_exec ? undefined : lastSeats(asks, tasks).filter(s => taskSeatKeys.includes(s))
@@ -472,9 +484,19 @@ async function settleRouted(d: DirectiveRow & { pasted: PastedRange[] }, routed:
     await recordClarify(d.id, { question: routed.clarify!.question, options: routed.clarify!.options, seat: d.target_exec, tainted: d.tainted })
     return
   }
-  for (const g of routed.gaps) await recordGap({ directiveId: d.id, capability: g.capability, why: g.why, tainted: d.tainted })
+  // Slice 7b-2 (D93): writing code, asked in words you typed with nothing pasted or marked, while
+  // the AI Engineer is ready, becomes its card ("The AI Engineer can try this", Start · No) instead
+  // of a gap. Nothing starts until you click Start. A marked ask stays a gap, with no Engineer option.
+  let engineerCard = false
+  for (const g of routed.gaps) {
+    if (g.capability === 'write_code' && d.origin === 'founder' && !d.tainted) {
+      const card = await import('@/lib/engineer/proposals').then(m => m.proposeFromAsk({ directiveId: d.id, text: d.text, origin: d.origin ?? '', tainted: d.tainted, productId: null })).catch(() => null)
+      if (card) { engineerCard = true; continue }
+    }
+    await recordGap({ directiveId: d.id, capability: g.capability, why: g.why, tainted: d.tainted })
+  }
   if (routed.kind === 'unowned') {
-    await directive({ status: 'unowned', routing, error_message: routed.reason })
+    await directive({ status: 'unowned', routing, error_message: engineerCard ? ENGINEER_CAN_TRY : routed.reason })
     return
   }
   const byName = new Map(products.map(p => [p.name.toLowerCase(), p.id]))

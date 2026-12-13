@@ -48,6 +48,19 @@ describe('local guard', () => {
     expect(checkLocalRequest(req({ origin: 'http://localhost:3001', token: TOKEN, path: '/api/outreach/1/send' }), TOKEN, NONCE).ok).toBe(false)
   })
 
+  it('Open pull request (7b-3, D97) is a founder click: without this boot’s nonce it is refused, and the local token doesn’t open it', () => {
+    const openPr = req({ origin: 'http://localhost:3001', secFetchSite: 'same-origin', path: '/api/engineer/00000000-0000-4000-8000-000000000001' })
+    expect(checkLocalRequest(openPr, TOKEN, NONCE).ok).toBe(false)
+    expect(checkLocalRequest({ ...openPr, nonce: 'c'.repeat(64) }, TOKEN, NONCE).ok).toBe(false)
+    expect(checkLocalRequest(req({ token: TOKEN, path: '/api/engineer/00000000-0000-4000-8000-000000000001' }), TOKEN, NONCE).ok).toBe(false)
+    expect(checkLocalRequest({ ...openPr, nonce: NONCE }, TOKEN, NONCE).ok).toBe(true)
+    // Settings → Connections (write access) and Settings → AI Engineer likewise.
+    for (const p of ['/api/settings/connections/github_write', '/api/settings/engineer']) {
+      expect(checkLocalRequest(req({ origin: 'http://localhost:3001', secFetchSite: 'same-origin', path: p }), TOKEN, NONCE).ok, p).toBe(false)
+      expect(checkLocalRequest(req({ token: TOKEN, path: p }), TOKEN, NONCE).ok, p).toBe(false)
+    }
+  })
+
   it('refuses changes posted from another website', () => {
     expect(checkLocalRequest(req({ origin: 'https://evil.example' }), TOKEN).ok).toBe(false)
     // A page served by another program on this computer is another website too: same name, other port.

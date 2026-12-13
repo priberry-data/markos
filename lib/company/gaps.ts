@@ -93,6 +93,15 @@ export function gapOptions(capability: string, hasFix: boolean): GapOption[] {
   return [{ action: 'own', label: OWN_IT }, { action: 'draft', label: AS_DRAFT }]
 }
 
+/** On an unmarked write_code gap card, while the AI Engineer is ready: "Have the AI Engineer try it" (7b-2, D93). */
+export const ENGINEER_TRY = 'Have the AI Engineer try it'
+
+/** Whether a gap card offers the AI Engineer (pure). Never on marked work. */
+export function engineerCanTry(g: Pick<GapRow, 'capability' | 'state'>, o: { marked: boolean; engineerReady: boolean; started?: boolean }): boolean {
+  // `started`: a change for this gap is already live (review 7b-2, S13), so Start would make a second.
+  return g.capability === 'write_code' && g.state === 'open' && !o.marked && o.engineerReady && !o.started
+}
+
 // ── the ledger ─────────────────────────────────────────────────────────────────────────────────
 
 /** Records a gap and gives it its card in Needs you. */

@@ -16,8 +16,8 @@ function walk(node: unknown, visit: (n: Record<string, unknown>) => void) {
 }
 
 describe('every schema sent to an AI', () => {
-  it('covers the 25 shapes (6a-5: the scorecard draft; 6b-1: Support\'s triage) and the 3 small ones', () => {
-    expect(all.length).toBe(28)
+  it('covers the 26 shapes (6a-5: the scorecard draft; 6b-1: Support\'s triage; 7b-2: Engineering\'s review) and the 3 small ones', () => {
+    expect(all.length).toBe(29)
     for (const n of ['TaskResultSmallSchema', 'ExecReportSmallSchema', 'MorningBriefSmallSchema']) expect(all.map(([k]) => k)).toContain(n)
   })
 

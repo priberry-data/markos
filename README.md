@@ -17,6 +17,15 @@ an API key from Gemini, OpenAI, OpenRouter, Groq, DeepSeek, Mistral and others, 
 on your own computer with Ollama or LM Studio. See [Choosing your AI](#choosing-your-ai), and
 [Privacy](#privacy-what-leaves-your-computer) for everything that does leave your computer.
 
+**An AI Engineer that prepares code changes:**
+
+- **Add an AI Engineer.** It prepares code changes in its own copy of one repo you pick, and runs your tests on them. You open each pull request and merge on GitHub.
+- **It has no shell and no web tools.** Your tests run in a sandbox with networking switched off.
+- **Its GitHub token stays with MarkOS’s own code, and a pull request opens only when you click.**
+- **It runs on Claude Code only,** signed in with your Claude plan.
+- **Windows:** through WSL2. Its process handling is checked automatically; it hasn’t been tried on a real Windows PC yet.
+- **Not tried against a live repo yet:** pull requests were checked against a stand-in GitHub with hand-written responses.
+
 **Support, a read-only inbox, GitHub and Stripe numbers, and your notes:**
 
 - **Support sorts customer emails and drafts replies.** It stays off until you paste an email or connect an inbox. You send each reply from your own mail app: MarkOS never sends one.
@@ -30,7 +39,7 @@ on your own computer with Ollama or LM Studio. See [Choosing your AI](#choosing-
 **Add a role, tabs for each product, and numbers to watch:**
 
 - **Add a role when the work needs one.** Myra suggests it with what it would cost, and nothing joins the team until you click Approve.
-- **Five roles are ready to add:** Designer, Community Manager, Recruiter, Legal & Compliance and Security. An AI Engineer is planned.
+- **Five roles are ready to add:** Designer, Community Manager, Recruiter, Legal & Compliance and Security. An AI Engineer is a sixth, on Claude Code only.
 - **The executives can pass work to roles you've added.** A hand-off to a role that isn't on the team isn't passed on, and it never adds one.
 - **Every new role starts with a trial of 14 full nights.** At the end you choose Keep, Extend or Retire.
 - **With a second product, each one gets its own tabs:** Overview, Marketing, Users, Code and Goals.
@@ -79,8 +88,9 @@ on your own computer with Ollama or LM Studio. See [Choosing your AI](#choosing-
 ## What it is
 
 An open-source AI executive team for founders. MarkOS's agents can search the web and read
-the folders you point them at, and nothing else. They never write files or run commands, and
-nothing is posted or sent without your click.
+the folders you point them at. They never run commands. The AI Engineer, only if you add it,
+edits files in its own copy of one repo you pick. Nothing is posted, sent or pushed without
+your click.
 
 ## Requirements
 
@@ -90,9 +100,9 @@ too, starts the server, checks its pages, backs up, runs a night shift and the f
 Its newest steps schedule the night shift the way install does (launchd on the Mac, a systemd
 timer or cron on Linux, Task Scheduler on Windows), check the job before removing it, then
 uninstall and check the app and shortcut are gone and the data is still there (the CI runs show
-where each step has passed). Apple-silicon Macs get the same run every week and after each release, when GitHub has an
+where each step has passed). Apple-silicon Macs get the same run every week and after each slice release, when GitHub has an
 Apple-silicon Mac free (its arm64 Macs are often at capacity); the last passing run was on
-30 Nov 2026. MarkOS has been used day to day on a Mac.
+3 Dec 2026. MarkOS has been used day to day on a Mac.
 
 CI also runs MarkOS against a real model on the CI machine (Ollama with a small model), through
 both its Ollama connection and its OpenAI-compatible one.
@@ -254,7 +264,7 @@ any single agent apart. Keys you enter there are saved in MarkOS's own folder on
 
 | AI | Cost | Web search | Your code |
 |---|---|---|---|
-| **Claude Code** (default) | your Claude plan, no per-call bill | yes | opens files itself, read-only |
+| **Claude Code** (default) | your Claude plan, no per-call bill | yes | opens files itself, read-only (the AI Engineer, if you add it, also edits its own copy of one repo) |
 | **Gemini** | free tier, then per call | yes, with billing on (5,000 searches a month free) | a digest MarkOS reads |
 | **Anthropic API** | per call | yes (Sonnet 5, Opus 5) | a digest MarkOS reads |
 | **OpenRouter** | per call; some models free | yes | a digest MarkOS reads |
@@ -274,7 +284,8 @@ listing what needs checking instead of citing pages (a task whose web search cou
 in its summary).
 
 **Your code, without Claude Code.** Only Claude Code is trusted to open files, and only with
-read-only tools. Every other AI gets text in and text out, never a tool that touches your
+read-only tools, except the AI Engineer, if you add it, which also edits files in its own copy of
+one repo. Every other AI gets text in and text out, never a tool that touches your
 computer (Gemini, the Anthropic API and OpenRouter run web searches on their own servers):
 MarkOS itself reads the list of files git shows (the ones it tracks, plus new ones it doesn't
 ignore), the README and the project files (`package.json` and the like), skips `.env*`, keys,
@@ -314,13 +325,19 @@ they forward to the new place.
 
 ## How MarkOS protects your machine
 
-Each line is checked by a test you can run. For the agent rows, the tests check what MarkOS asks
-Claude Code for (which tools, which deny rules) on every call; Claude Code's permission system
-enforces them.
+Each line is checked by a test you can run. For the agent rows, the AI Engineer's included, the
+tests check what MarkOS asks Claude Code for (which tools, which deny rules, which environment) on
+every call; Claude Code's permission system enforces them. The AI Engineer's Claude Code also runs
+inside the OS sandbox below, with networking on so it can reach Claude.
 
 | Promise | Test |
 |---|---|
-| Agents get only the tools a step needs: web search, or read-only file tools. Never write, edit or shell tools. | `tests/llm/claude-code.test.ts` "gives each call only the tools it needs" |
+| Every agent except the AI Engineer gets only the tools a step needs: web search, or read-only file tools. Never write, edit or shell tools. | `tests/llm/claude-code.test.ts` "gives each call only the tools it needs" |
+| The AI Engineer (only if you add it) reads and edits files only in MarkOS's own copy of the one repo you picked: no shell, no web, no MCP. | `tests/engineer/runner.test.ts` "asks Claude Code for exactly five file tools, inside the copy"; `tests/engineer/preflight.test.ts` |
+| Its environment holds no keys: not your AI keys, database keys, GitHub token or anything named like a key. The one exception: the Claude Code process it runs gets a short-lived Claude sign-in token (it lasts hours; never your refresh token or any other service's token) so it can talk to Claude; nothing else it runs gets it, and it is never on a command line. | `tests/engineer/runner.test.ts` "the environment is an allowlist", "CLAUDE_CODE_OAUTH_TOKEN is never in the allowlist", "no leak: the token is in no argv…"; `tests/engineer/sandbox.test.ts` "no leak: a test run’s environment…"; `tests/engineer/sign-in.test.ts` |
+| Your packages install from your own lockfile with install scripts off, before the AI starts. Your tests then run in a sandbox with networking switched off and your home folder hidden (Mac: sandbox-exec; Linux: bubblewrap; Windows: through WSL2). If the sandbox check fails, nothing runs. | `tests/engineer/sandbox.test.ts`, `tests/engineer/sandbox-builders.test.ts` |
+| Changes to CI, deploy files, hooks, test settings or lockfiles, or to more than 10 files, are refused, and so is anything shaped like a key. | `tests/engineer/checks.test.ts` |
+| A pull request opens only when you click, from a branch MarkOS made, and MarkOS has no merge button. The GitHub token is held by MarkOS's code and never reaches the AI. | `tests/engineer/open-pr.test.ts`, `tests/engineer/github-write.test.ts` |
 | One call never gets both the web and your files, so a web page can't steer an agent into leaking a file. | `tests/llm/claude-code.test.ts` "never gives one call both the web and files" |
 | File-reading calls are denied `.env*`, `*.pem`, SSH keys and anything in a `.ssh` folder, in every folder they may read and everywhere else. Checked against real Claude Code on a Mac; on Windows the rules use Claude Code's documented path form (`/c/...`), not yet checked against real Claude Code there. | `tests/llm/claude-code.test.ts` "denies reading secret files" |
 | An `ANTHROPIC_API_KEY` in your environment never quietly moves billing off your plan. | `tests/llm/claude-code.test.ts` "never lets an API key switch billing" |
@@ -335,6 +352,18 @@ enforces them.
 | A restore (`markos.mjs restore`) is all or nothing: if it fails, your data is as it was. (A Docker install's `restore-data.sh` rebuilds the empty schema first, then loads the backup all or nothing.) Posts that were approved in the backup come back as drafts to approve again, so an old approval never posts by itself. | `tests/engine/restore.test.ts` |
 | Text you paste or drop into the Ask bar is marked, and so is a customer conversation you paste on the Customer team's page. Work built from either runs without your files, web search or private numbers. | `tests/company/threads.test.ts` "a pasted ask", `tests/ui/ask-paste.test.ts`, `tests/company/taint.test.ts` |
 | Every agent prompt carries the chain of command. | `tests/engine/team.test.ts` "no agent prompt in the engine is written without it" |
+
+Windows: through WSL2. Its process handling is checked automatically; it hasn’t been tried on a real Windows PC yet.
+
+Linux: the AI Engineer's sandbox is bubblewrap (`sudo apt install bubblewrap`, or your
+distribution's bubblewrap package), which needs unprivileged user namespaces. Some systems
+restrict them (Ubuntu 24.04 does, through AppArmor). Then MarkOS's checks say so, and the AI
+Engineer doesn't run: it never runs without its sandbox. Use your distribution's own documented
+way to let bubblewrap create user namespaces. Checked in containers and CI so far, not yet on a
+Linux desktop.
+
+The AI Engineer hasn't been tried against a live repo yet: pull requests were checked against a
+stand-in GitHub with hand-written responses.
 
 ## Your data
 
@@ -352,7 +381,11 @@ LinkedIn connections are never in git or the backups: keep the secrets in your p
 manager, and reconnect the accounts after a restore. The same goes for the keys of outside
 services (the Support inbox, GitHub and Stripe, in `outside-keys.json` in the data folder): they
 stay out of the backups, so connect them again after a restore. Backups never hold a customer
-email's text either.
+email's text either. The AI Engineer's copies of your repo live in
+`~/Library/Application Support/MarkOS-engineer` on a Mac, `~/.local/share/markos-engineer` on
+Linux, and that same Linux folder inside your WSL2 distro on Windows (`MARKOS_ENGINEER_HOME` picks
+another), not in backups. A copy is removed once its pull request is merged or closed, when you
+say No to the change, or after 30 days with no open pull request.
 
 The server listens only on 127.0.0.1. Changes through its API need a click in the MarkOS window
 (a same-origin request carrying this start-up's nonce). The local token (`local-token` in the data
@@ -412,6 +445,11 @@ on your computer. These are the things that do go out, and how to change each:
 - **Support's alarm lines in the morning email**, if the email is on: "Support inbox: MarkOS
   couldn’t read it since …" and "A customer has waited more than a day". Code's words only: never
   a customer's name, address, subject or text.
+- **The AI Engineer sends your code to Claude, as every Claude Code call does,** if you add it:
+  your words for the change, the evidence it started from (a customer's email or a GitHub issue
+  included), the files it reads in its copy of your repo, and your tests' failure lines.
+  Engineering's review then sends the change's diff to the AI Engineering runs on. A change goes
+  to GitHub only when you click Open pull request.
 - **Installing and building.** `npm install` downloads packages from npm (the database too). The
   installer downloads PostgREST from its GitHub release and checks it against a pinned sha256
   before using it. The build needs no network: MarkOS uses the computer’s own typeface (SF on a

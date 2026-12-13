@@ -5,6 +5,8 @@ import { Card, PageHeader, Pill, SectionTitle, tone } from '@/components/engine/
 import { IssueStatus } from '@/components/execs/customers-client'
 import type { ActiveProduct } from '@/lib/products/active'
 import { issueFrom } from '@/lib/ui/seats'
+import { engineerReady } from '@/lib/company/seats'
+import { AskEngineerForm } from '@/components/engineer/change-card'
 
 const SEV = { critical: 'red', high: 'red', medium: 'amber', low: 'default' } as const
 
@@ -20,6 +22,9 @@ export async function QualityView({ product }: { product: ActiveProduct }) {
   const order = { critical: 0, high: 1, medium: 2, low: 3 } as const
   const open = (issues ?? []).filter(i => i.status === 'open').sort((a, b) => order[a.severity as keyof typeof order] - order[b.severity as keyof typeof order])
   const closed = (issues ?? []).filter(i => i.status !== 'open')
+  // "Ask the AI Engineer" (7b-2, D93): only while it is ready, and only with your own sentence.
+  const engineer = await engineerReady().catch(() => false)
+  const pages = [...latest.keys()]
   return (
     <div className="p-8 max-w-4xl space-y-6">
       <PageHeader icon={Bug} title="Live pages" subtitle={`${product.name} · The Checker looks at the live product every night and files what's broken for Engineering.`} />
@@ -50,6 +55,7 @@ export async function QualityView({ product }: { product: ActiveProduct }) {
                   <IssueStatus id={i.id} status={i.status} />
                 </div>
                 {i.evidence && <p className="text-xs text-mk-muted mt-1">{i.evidence}</p>}
+                {engineer && <div className="mt-2"><AskEngineerForm issueId={i.id as string} pages={pages} /></div>}
               </div>
             ))}
           </div>

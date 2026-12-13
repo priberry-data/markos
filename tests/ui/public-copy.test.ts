@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { readSource } from '../source'
+import { WINDOWS_ENGINEER_LABEL, windowsEngineerLabel } from '@/lib/ui/windows-label'
 
 // The README, the site and the changelog say only what the code does (Slice 3b-4/3b-5): the
 // team room, the meeting room and the COO are gone, so the README and the site don't name them,
@@ -238,7 +239,8 @@ describe('the public copy', () => {
   // full), and no card line (6a-6 wasn't built). The changelog also carries 6a-1's fixes.
   const AFTER_6A = [
     /Add a role when the work needs one\. Myra suggests it with what it would cost, and nothing joins the team until you click Approve\./,
-    /Five roles are ready to add: Designer, Community Manager, Recruiter, Legal (&amp;|&) Compliance and Security\. An AI Engineer is planned\./,
+    // 7b-5: the AI Engineer joined in 7b, so "planned" became false; the line now says it is a sixth.
+    /Five roles are ready to add: Designer, Community Manager, Recruiter, Legal (&amp;|&) Compliance and Security\. An AI Engineer is a sixth, on Claude Code only\./,
     /Every new role starts with a trial of 14 full nights\. At the end you choose Keep, Extend or Retire\./,
     /With a second product, each one gets its own tabs: Overview, Marketing, Users, Code and Goals\./,
     /With a product database connected, Analytics suggests up to 5 numbers to watch each week\. Once you approve them, they rerun each night the shift runs in full, without an AI call, and any number past its watch-out line shows on the Monday page\./,
@@ -338,8 +340,10 @@ describe('the public copy', () => {
 
   it('the app’s own 6a words agree with the copy', async () => {
     const { HIREABLE, TEMPLATES } = await import('@/lib/company/templates')
-    expect(HIREABLE.map(t => t.name)).toEqual(['Designer', 'Community Manager', 'Recruiter', 'Legal & Compliance', 'Security'])
-    expect(TEMPLATES.find(t => t.planned)?.name).toBe('AI Engineer')
+    // 7b-1: the AI Engineer is a sixth role you can add. The README and site lines that still say
+    // "planned" are rewritten with the safety table in 7b-5 (departures-7b), not before.
+    expect(HIREABLE.map(t => t.name)).toEqual(['Designer', 'Community Manager', 'Recruiter', 'Legal & Compliance', 'Security', 'AI Engineer'])
+    expect(TEMPLATES.find(t => t.planned)).toBeUndefined()
     const { TRIAL_NIGHTS } = await import('@/lib/company/seats')
     expect(TRIAL_NIGHTS).toBe(14)
     const { TRIAL_OPTIONS } = await import('@/lib/company/decisions')
@@ -454,12 +458,15 @@ describe('the public copy', () => {
   })
 })
 
-describe('the Apple-silicon run (after 4a: the run is dispatched after a release, and often waits for a runner)', () => {
-  it('README and site say "after each release, when GitHub has an Apple-silicon Mac free", with the last passing date', () => {
+describe('the Apple-silicon run (after 4a: the run is dispatched after a slice release, and often waits for a runner)', () => {
+  // 7b-2: "after each slice release", not after every release: GitHub's arm64 Macs are often at
+  // capacity, and a run no Mac ever picks up emails the founder. Last pass: 3 Dec 2026 (run
+  // 47049894405, public main 6ede950).
+  it('README and site say "after each slice release, when GitHub has an Apple-silicon Mac free", with the last passing date', () => {
     for (const f of ['README.md', 'site/index.html']) {
       const text = read(f).replace(/\s+/g, ' ')
-      expect(text, f).toMatch(/every week and after each release, when GitHub has an Apple-silicon Mac free/)
-      expect(text, f).toMatch(/last passing run(:| was on) \d{1,2} [A-Z][a-z]{2} 20\d\d/)
+      expect(text, f).toMatch(/every week and after each slice release, when GitHub has an Apple-silicon Mac free/)
+      expect(text, f).toMatch(/last passing run(:| was on) 3 Dec 2026/)
       expect(text, f).not.toMatch(/before each release|by hand before releases/)
     }
   })
@@ -480,5 +487,193 @@ describe('README privacy list names every 6b door (review 6b)', () => {
     }
     const data = text.slice(text.indexOf('## Your data'), text.indexOf('## Privacy: what leaves your computer'))
     expect(data.replace(/\s+/g, ' ')).toContain('they stay out of the backups, so connect them again after a restore')
+  })
+})
+
+// Slice 7b-4 (D100): wherever the AI Engineer is offered on Windows (its hire card, Settings → AI
+// Engineer), one line says how it runs there, in exactly these words. The README's line comes in 7b-5.
+describe('the AI Engineer on Windows says how it runs there (7b-4)', () => {
+  it('the words, plain, and only on Windows', () => {
+    expect(WINDOWS_ENGINEER_LABEL).toBe('Windows: through WSL2. Its process handling is checked automatically; it hasn’t been tried on a real Windows PC yet.')
+    // F12 (the hand check on a real Windows PC) isn't recorded done, so nothing claims it was.
+    expect(WINDOWS_ENGINEER_LABEL).not.toMatch(/checked by hand|tested on Windows|fully tested/i)
+    expectPlain(WINDOWS_ENGINEER_LABEL, 'the Windows line')
+    expect(windowsEngineerLabel('win32')).toBe(WINDOWS_ENGINEER_LABEL)
+    expect(windowsEngineerLabel('darwin')).toBeNull()
+    expect(windowsEngineerLabel('linux')).toBeNull()
+  })
+
+  it('the hire card carries it, on the AI Engineer’s card only', () => {
+    const inbox = read('lib/engine/execs/inbox.ts')
+    expect(inbox).toMatch(/t\?\.key === 'ai_engineer' \? windowsEngineerLabel\(\) \?\? '' : ''/)
+    expect(inbox).toContain(`import { windowsEngineerLabel } from '@/lib/ui/windows-label'`)
+  })
+
+  it('Settings → AI Engineer carries it on Windows, above the distro picker', () => {
+    const view = read('lib/ui/settings-view.ts')
+    expect(view).toContain('const label = windowsEngineerLabel(platform)')
+    expect(view).toContain('if (label) view.wsl = await wslView(label)')
+    expect(read('components/settings/ai-engineer.tsx')).toContain('<p className={cls.note} data-windows-label>{e.wsl.label}</p>')
+  })
+
+  // Review 7b-4, S11: every AI Engineer screen on Windows, the seat room and the change page too.
+  it('the AI Engineer’s seat room and its change page carry it on Windows', () => {
+    const seat = read('app/(dashboard)/team/[seat]/page.tsx')
+    expect(seat).toContain(`import { windowsEngineerLabel } from '@/lib/ui/windows-label'`)
+    expect(seat).toContain(`const windowsLabel = seat === 'ai_engineer' ? windowsEngineerLabel() : null`)
+    expect(seat).toContain('{windowsLabel && <p data-windows-label className="text-sm text-mk-muted">{windowsLabel}</p>}')
+    const change = read('app/(dashboard)/team/ai_engineer/change/[id]/page.tsx')
+    expect(change).toContain(`import { windowsEngineerLabel } from '@/lib/ui/windows-label'`)
+    expect(change).toContain('const windowsLabel = windowsEngineerLabel()')
+    expect(change).toContain('{windowsLabel && <p data-windows-label className="text-sm text-mk-muted">{windowsLabel}</p>}')
+  })
+
+  it('no line in the app, the README or the site says Windows is checked by automatic tests', () => {
+    const claim = /windows[^.\n]{0,80}\b(?<!not yet by )automatic(ally)?\s+test(s|ed)?\b/i
+    const where = ['README.md', 'lib/ui/windows-label.ts', 'lib/engine/execs/inbox.ts', 'components/settings/ai-engineer.tsx', 'lib/engineer/runtime-check.ts', 'app/(dashboard)/team/[seat]/page.tsx', 'app/(dashboard)/team/ai_engineer/change/[id]/page.tsx']
+    for (const f of where) {
+      const text = read(f).replaceAll(WINDOWS_ENGINEER_LABEL, '')
+      expect(text, f).not.toMatch(claim)
+    }
+  })
+})
+
+// Slice 7b-5: the safety table, the public copy and the "never say" words (SLICE7-PLAN, "What may
+// be said publicly after 7b ships"). The Windows line is the code's own constant, which stays
+// "hasn’t been tried on a real Windows PC yet" until F12 is recorded done (coordinator ruling, 3 Dec
+// 2026); F13 isn't done, so the copy says the pull requests were checked against a stand-in GitHub
+// with hand-written responses (tests/engineer/open-pr.test.ts), never "recorded" ones.
+describe('the AI Engineer’s public copy (7b-5)', () => {
+  const ENGINEER_LINES = [
+    /Add an AI Engineer\. It prepares code changes in its own copy of one repo you pick, and runs your tests on them\. You open each pull request and merge on GitHub\./,
+    /It has no shell and no web tools\. Your tests run in a sandbox with networking switched off\./,
+    /Its GitHub token stays with MarkOS’s own code, and a pull request opens only when you click\./,
+    /It runs on Claude Code only, signed in with your Claude plan\./,
+    /Not tried against a live repo yet: pull requests were checked against a stand-in GitHub with hand-written responses\./,
+  ]
+  /** Never said about the AI Engineer (the plan's list, and what 7b's facts make false). */
+  const NEVER = [/sandboxed so it can/i, /autonomous/i, /ships code for you/i, /writes and deploys/i, /fully tested on Windows/i, /tested on Windows/i,
+    /checked by hand/i, /\bno network\b/i, /any AI/i, /recorded GitHub responses/i, /tested live/i, /\bmerges? (it )?for you/i, /\bdeploys?\b/i, /\bpushes\b/i]
+  const engineerOf = (f: string) => {
+    const text = f === 'CHANGELOG.md' ? unreleased() : read(f)
+    const at = text.search(/An AI Engineer that prepares code changes/)
+    expect(at, f).toBeGreaterThan(-1)
+    const end = text.indexOf(f === 'site/index.html' ? '</section>' : f === 'README.md' ? '\n\n**' : '\n\n## ', at + 50)
+    return text.slice(at, end < 0 ? undefined : end).replace(/<\/?b>|\*\*/g, '')
+  }
+  for (const f of ['README.md', 'site/index.html', 'CHANGELOG.md']) {
+    it(`${f} says what 7b made true, in the plan's words, and nothing more`, () => {
+      const block = engineerOf(f)
+      for (const re of ENGINEER_LINES) expect(block, String(re)).toMatch(re)
+      expect(block).toContain(WINDOWS_ENGINEER_LABEL)
+      for (const re of NEVER) expect(block, String(re)).not.toMatch(re)
+      expectPlain(block, f)
+    })
+  }
+  it('the changelog says how the one Claude Code process gets its sign-in', () => {
+    expect(engineerOf('CHANGELOG.md')).toContain('The one Claude Code process it runs gets a short-lived Claude sign-in token through its environment, never on a command line; nothing else it runs gets it.')
+  })
+
+  it('no public line says the agents never write files any more (the 7b-0 grep)', () => {
+    for (const f of ['README.md', 'site/index.html']) {
+      const text = read(f).replace(/\s+/g, ' ')
+      expect(text, f).not.toMatch(/never write files/i)
+      expect(text, f).not.toMatch(/(^|[|>] ?)Agents get only the tools a step needs/)
+    }
+    expect(unreleased()).not.toMatch(/never write files/i)
+    expect(read('README.md').replace(/\s+/g, ' ')).toContain("MarkOS's agents can search the web and read the folders you point them at. They never run commands. The AI Engineer, only if you add it, edits files in its own copy of one repo you pick. Nothing is posted, sent or pushed without your click.")
+  })
+
+  /** The README's safety table, one string per row. */
+  const tableRows = () => {
+    const text = read('README.md')
+    const at = text.indexOf('## How MarkOS protects your machine')
+    return text.slice(at, text.indexOf('\n## ', at + 10)).split('\n').filter(l => l.startsWith('| ') && !l.startsWith('| Promise'))
+  }
+  const ROWS = [
+    "| Every agent except the AI Engineer gets only the tools a step needs: web search, or read-only file tools. Never write, edit or shell tools. | `tests/llm/claude-code.test.ts` \"gives each call only the tools it needs\" |",
+    "| The AI Engineer (only if you add it) reads and edits files only in MarkOS's own copy of the one repo you picked: no shell, no web, no MCP. | `tests/engineer/runner.test.ts` \"asks Claude Code for exactly five file tools, inside the copy\"; `tests/engineer/preflight.test.ts` |",
+    "| Its environment holds no keys: not your AI keys, database keys, GitHub token or anything named like a key. The one exception: the Claude Code process it runs gets a short-lived Claude sign-in token (it lasts hours; never your refresh token or any other service's token) so it can talk to Claude; nothing else it runs gets it, and it is never on a command line. | `tests/engineer/runner.test.ts` \"the environment is an allowlist\", \"CLAUDE_CODE_OAUTH_TOKEN is never in the allowlist\", \"no leak: the token is in no argv…\"; `tests/engineer/sandbox.test.ts` \"no leak: a test run’s environment…\"; `tests/engineer/sign-in.test.ts` |",
+    "| Your packages install from your own lockfile with install scripts off, before the AI starts. Your tests then run in a sandbox with networking switched off and your home folder hidden (Mac: sandbox-exec; Linux: bubblewrap; Windows: through WSL2). If the sandbox check fails, nothing runs. | `tests/engineer/sandbox.test.ts`, `tests/engineer/sandbox-builders.test.ts` |",
+    '| Changes to CI, deploy files, hooks, test settings or lockfiles, or to more than 10 files, are refused, and so is anything shaped like a key. | `tests/engineer/checks.test.ts` |',
+    "| A pull request opens only when you click, from a branch MarkOS made, and MarkOS has no merge button. The GitHub token is held by MarkOS's code and never reaches the AI. | `tests/engineer/open-pr.test.ts`, `tests/engineer/github-write.test.ts` |",
+  ]
+  it('the README’s table carries the AI Engineer’s rows, in order, right after the tools row', () => {
+    const rows = tableRows()
+    const at = rows.indexOf(ROWS[0])
+    expect(at, 'the tools row').toBe(0)
+    expect(rows.slice(at, at + ROWS.length)).toEqual(ROWS)
+    for (const r of ROWS) expectPlain(r, 'a table row')
+    for (const r of ROWS.slice(1)) for (const re of [/sandboxed so it can/i, /autonomous/i, /\bno network\b/i, /any AI/i]) expect(r, String(re)).not.toMatch(re)
+  })
+
+  // Every test a row of the table cites is real: each file exists, and each quoted name starts a
+  // describe or it title in the file named before it ("…" marks a name cut short).
+  it('every test the table cites exists, by file and by name', () => {
+    for (const row of tableRows()) {
+      const cell = row.slice(row.lastIndexOf(' | ', row.length - 3) + 3)
+      let file = ''
+      for (const m of cell.matchAll(/`([^`]+)`|"([^"]+)"/g)) {
+        if (m[1]) {
+          if (!m[1].startsWith('tests/')) continue
+          file = m[1]
+          expect(() => read(file), file).not.toThrow()
+          continue
+        }
+        const name = m[2].replace(/…$/, '')
+        expect(file, `"${name}" names no file`).not.toBe('')
+        const src = read(file)
+        expect([`'${name}`, `"${name}`, `\`${name}`].some(q => src.includes(q)), `${file}: "${name}"`).toBe(true)
+      }
+    }
+  })
+
+  it('under the table: the Windows line is the code’s own, the Linux line the probe points to, and the live-repo line', () => {
+    const text = read('README.md')
+    const at = text.indexOf('## How MarkOS protects your machine')
+    const below = text.slice(text.indexOf('\n\n', text.lastIndexOf('\n| ', text.indexOf('\n## ', at + 10))), text.indexOf('\n## ', at + 10))
+    const flat = below.replace(/\s+/g, ' ')
+    expect(below).toContain(`\n${WINDOWS_ENGINEER_LABEL}\n`)
+    // The probe's FIX_USERNS and FIX_WSL say "see the README’s Linux line": this is it.
+    expect(flat).toContain("Linux: the AI Engineer's sandbox is bubblewrap (`sudo apt install bubblewrap`, or your distribution's bubblewrap package), which needs unprivileged user namespaces.")
+    expect(flat).toContain('it never runs without its sandbox.')
+    // MarkOS's runtime check refuses before any practice run starts, so the line says the checks say so.
+    expect(flat).toContain("Then MarkOS's checks say so, and the AI Engineer doesn't run")
+    expect(flat).toContain('Checked in containers and CI so far, not yet on a Linux desktop.')
+    expect(flat).not.toMatch(/turn off AppArmor|apparmor_restrict_unprivileged_userns=0/i)
+    expect(flat).toContain("The AI Engineer hasn't been tried against a live repo yet: pull requests were checked against a stand-in GitHub with hand-written responses.")
+    // A53 holds on every OS recorded so far (SLICE7-PLAN's assumptions), so no OS gets the
+    // "only limit" line; one is added here when A53 is recorded as failed on an OS.
+    expect(text).not.toMatch(/permission rules are the only limit/)
+    for (const line of [flat]) for (const re of [/sandboxed so it can/i, /\bno network\b/i, /fully tested/i, /checked by hand/i]) expect(line, String(re)).not.toMatch(re)
+    expectPlain(below, 'under the table')
+  })
+
+  it('the table’s intro covers the AI Engineer’s rows', () => {
+    expect(read('README.md').replace(/\s+/g, ' ')).toContain("For the agent rows, the AI Engineer's included, the tests check what MarkOS asks Claude Code for (which tools, which deny rules, which environment) on every call; Claude Code's permission system enforces them. The AI Engineer's Claude Code also runs inside the OS sandbox below, with networking on so it can reach Claude.")
+  })
+
+  it('Your data says where its copies live and when they go; the privacy list says its code goes to Claude', () => {
+    const text = read('README.md')
+    const data = text.slice(text.indexOf('## Your data'), text.indexOf('## Privacy: what leaves your computer')).replace(/\s+/g, ' ')
+    expect(data).toContain("The AI Engineer's copies of your repo live in `~/Library/Application Support/MarkOS-engineer` on a Mac, `~/.local/share/markos-engineer` on Linux, and that same Linux folder inside your WSL2 distro on Windows (`MARKOS_ENGINEER_HOME` picks another), not in backups. A copy is removed once its pull request is merged or closed, when you say No to the change, or after 30 days with no open pull request.")
+    const privacy = text.slice(text.indexOf('## Privacy: what leaves your computer'), text.indexOf('## The executive team')).replace(/\s+/g, ' ')
+    // lib/engineer/prompt.ts: your words, the marked evidence (a customer's email, a GitHub issue),
+    // the files it reads and the failure lines; Engineering's review sends the diff to its own AI.
+    expect(privacy).toContain("**The AI Engineer sends your code to Claude, as every Claude Code call does,** if you add it: your words for the change, the evidence it started from (a customer's email or a GitHub issue included), the files it reads in its copy of your repo, and your tests' failure lines. Engineering's review then sends the change's diff to the AI Engineering runs on. A change goes to GitHub only when you click Open pull request.")
+    // Choosing your AI: the AI Engineer is the one Claude Code use that edits files.
+    const flat = text.replace(/\s+/g, ' ')
+    expect(flat).toContain('| yes | opens files itself, read-only (the AI Engineer, if you add it, also edits its own copy of one repo) |')
+    expect(flat).toContain('Only Claude Code is trusted to open files, and only with read-only tools, except the AI Engineer, if you add it, which also edits files in its own copy of one repo.')
+  })
+
+  it('the site’s promise cards: the tools card names the exception, and a second card carries the AI Engineer', () => {
+    const site = read('site/index.html')
+    expect(site).toContain('<div class="claim">Every agent except the AI Engineer gets only the tools a step needs: web search, or read-only file tools. Never write, edit or shell tools.</div>')
+    const card = site.slice(site.indexOf('<div class="claim">The AI Engineer (only if you add it)'), site.indexOf('</div></div>', site.indexOf('<div class="claim">The AI Engineer (only if you add it)')))
+    expect(card).toContain('reads and edits files only in MarkOS’s own copy of the one repo you picked: no shell, no web, no MCP. Your tests run in a sandbox with networking switched off, changes to CI, deploy files, hooks, test settings or lockfiles are refused, and a pull request opens only when you click.')
+    for (const f of ['runner', 'sandbox', 'checks', 'open-pr']) { expect(card).toContain(`<code>tests/engineer/${f}.test.ts</code>`); expect(() => read(`tests/engineer/${f}.test.ts`)).not.toThrow() }
+    expectPlain(card, 'the site’s AI Engineer card')
+    for (const re of [/sandboxed so it can/i, /\bno network\b/i, /autonomous/i]) expect(card, String(re)).not.toMatch(re)
   })
 })

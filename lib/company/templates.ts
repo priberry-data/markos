@@ -1,6 +1,7 @@
-// The roles you can add (Slice 6a, D61): six fixed templates, as data. Five can be added through
-// "+ Add a role" (a hire proposal you Approve); the AI Engineer is shown as planned, with no
-// Approve, because the seats table refuses `write_code` and the runner is a later release.
+// The roles you can add (Slice 6a, D61): six fixed templates, as data. Each is added through
+// "+ Add a role" (a hire proposal you Approve). Since 7b-1 (D88) that includes the AI Engineer,
+// whose card also needs every line of its check to pass (lib/engineer/runtime-check.ts), checked
+// again on the server when you click, and whose first item waits for its preflight (D90).
 //
 // Code text only: no model writes or changes a template, its words or its tools. Every key here
 // is also in markos_hire_seat's SQL allowlist (supabase/migrations/20261231100000_hire.sql), and
@@ -10,7 +11,7 @@ import type { AgentKey } from '@/lib/llm/models'
 import type { ExecKey, HireKey } from '@/lib/engine/schemas'
 
 export interface Template {
-  key: HireKey | 'ai_engineer'
+  key: HireKey
   /** The plain name on the tile. */
   name: string
   /** The role line beside it ("Designer · keeps the brand's look consistent"). */
@@ -20,7 +21,7 @@ export interface Template {
   /** The AI key it runs as: its calls belong to it inside its own runs (lib/company/seat-of.ts seatOfCall). */
   runsAs: AgentKey
   /** What it can use, from the seats table's allowed list. */
-  capabilities: Array<'web' | 'files'>
+  capabilities: Array<'web' | 'files' | 'code'>
   /** The words it owns once it joins. Each moves from its current owner, or is new (unowned). */
   words: string[]
   /** Who owns each moving word today (A39: the latest markos_ensure_seats). Absent: an unowned word. */
@@ -94,18 +95,20 @@ export const TEMPLATES: readonly Template[] = [
     prompt: 'You are Security. You read one product\'s code (read only) for risky patterns: secrets in code, unsafe input handling, risky dependencies. You write each fix as text for the founder to apply; you never change code.',
   },
   {
-    key: 'ai_engineer', name: 'AI Engineer', role: 'would write code changes for you to review', short: 'AI Engineer',
+    key: 'ai_engineer', name: 'AI Engineer', role: 'prepares code changes in its own copy of one repo you pick', short: 'AI Engineer',
     // Runs as `cto` for display (7a-1, D88): `platform` is Security's, and `ai_engineer` can't be an
-    // AI key (the closed list in lib/llm/models.ts). Its runner records its own calls (7a-3).
-    runsAs: 'cto', capabilities: [], words: [], wordsFrom: {},
-    looksAt: 'Planned.',
-    never: 'Planned · in a later release.',
-    firstWeek: 'Until then, Engineering writes fixes as text for you to apply.',
-    planned: true, web: false, repo: true, owns: '', prompt: '',
+    // AI key (the closed list in lib/llm/models.ts). Its runner records its own calls (7a-3), and
+    // it makes no gateway call at all (lib/company/llm.ts assertNoGatewayCall), so it has no prompt
+    // here: its instructions are the runner's (lib/engineer/instructions.ts).
+    runsAs: 'cto', capabilities: ['code'], words: ['code changes', 'pull requests', 'make the code change'], wordsFrom: {},
+    looksAt: 'Its own copy of the one repo you pick. MarkOS asks Claude Code to keep it out of your secrets and MarkOS’s own folder.',
+    never: 'It has no shell and no web tools. It never pushes, merges, deploys or edits CI. You open each pull request.',
+    firstWeek: 'Before its first change it fixes a failing test in a small practice repo MarkOS ships, to check it stays inside its copy on this computer. You open each pull request and merge on GitHub.',
+    web: false, repo: true, owns: 'code changes, pull requests, make the code change', prompt: '',
   },
 ]
 
-/** The five you can add. */
+/** The six you can add (7b-1: the AI Engineer too). */
 export const HIREABLE: readonly Template[] = TEMPLATES.filter(t => !t.planned)
 
 export function templateFor(key: string | null | undefined): Template | null {

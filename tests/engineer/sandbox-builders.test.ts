@@ -2,9 +2,9 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
-import { anyCaseUnder, MAC_EXEC_CANARY, MAC_EXEC_DENY, MAC_SHARED_DENY, profileFor, sbplString, type MacProfileInput } from '@/lib/engineer/sandbox-mac'
-import { bwrapArgs, type BwrapInput } from '@/lib/engineer/sandbox-linux'
-import { BLOCKED_CODES, checkKind, homeListingBlocked, isInstallCommand, judge, SANDBOX_ENV_KEYS, sandboxCommand, sandboxEnv, SandboxUnavailable, userHomes } from '@/lib/engineer/sandbox'
+import { anyCaseUnder, MAC_AGENT_MACH, MAC_DNS_SOCKET, MAC_EXEC_CANARY, MAC_EXEC_DENY, MAC_SECURITY, MAC_SHARED_DENY, profileFor, sbplString, type MacProfileInput } from '@/lib/engineer/sandbox-mac'
+import { bwrapArgs, credentialsPath, type BwrapInput } from '@/lib/engineer/sandbox-linux'
+import { BLOCKED_CODES, checkKind, homeListingBlocked, isInstallCommand, judge, SANDBOX_ENV_KEYS, sandboxCommand, sandboxEnv, SandboxUnavailable, SIGN_IN_FD, userHomes } from '@/lib/engineer/sandbox'
 import { engineerRoot, placeOk, realPath } from '@/lib/engineer/paths'
 import { packageDirOf, refuseUnsafeReadDirs } from '@/lib/engineer/toolchain'
 import { git, gitBinary } from '@/lib/engineer/git'
@@ -34,9 +34,44 @@ describe('the Mac profile (SBPL)', () => {
       expect(deny).toBeGreaterThan(0)
       expect(allow).toBeGreaterThan(deny)
       expect(local).toBeGreaterThan(allow)
-      // Nothing allows inbound, binding, or a unix socket.
-      expect(lines.filter(l => l.startsWith('(allow network'))).toEqual(['(allow network-outbound (remote ip "*:*"))'])
+      // Nothing allows inbound or binding. Install: no unix socket at all. Agent (7b fix round): the
+      // system's DNS socket alone, by its exact path, for Claude Code's own lookups.
+      expect(lines.filter(l => l.startsWith('(allow network'))).toEqual(phase === 'install'
+        ? ['(allow network-outbound (remote ip "*:*"))']
+        : ['(allow network-outbound (remote ip "*:*"))', '(allow network-outbound (literal "/private/var/run/mDNSResponder"))'])
     }
+  })
+
+  // 7b fix round, A, then review 7b sign-in, B1: phases install and test never changed. These are
+  // the exact profiles 99a2473 built for this input (captured before the 7b fix round).
+  it('phases install and test are byte for byte what they were at 99a2473', () => {
+    expect(profileFor(mac('install'))).toBe(AT_99A2473.install)
+    expect(profileFor(mac('test'))).toBe(AT_99A2473.test)
+  })
+
+  // Review 7b sign-in, B1 (coordinator, 13 Dec 2026): nothing of the Keychain opens. With this
+  // profile and its sign-in token in its environment, the real Claude Code 2.1.302 passed the preflight (departures-7b).
+  it('phase agent is 99a2473’s agent profile plus exactly two lines, DNS only: the mDNSResponder socket and com.apple.dnssd.service', () => {
+    const a = profileFor(mac('agent'))
+    const lines = a.split('\n')
+    const old = AT_99A2473.agent.split('\n')
+    expect(lines.filter(l => !old.includes(l))).toEqual([
+      `(allow network-outbound (literal "${MAC_DNS_SOCKET}"))`,
+      '(allow mach-lookup (global-name "com.apple.dnssd.service"))',
+    ])
+    expect(old.filter(l => !lines.includes(l))).toEqual([])
+    // Each where 7b's fix round put it: the socket after the localhost deny, the service after the mach deny.
+    expect(lines.indexOf(`(allow network-outbound (literal "${MAC_DNS_SOCKET}"))`)).toBe(lines.indexOf('(deny network-outbound (remote ip "localhost:*"))') + 1)
+    expect(lines.indexOf('(allow mach-lookup (global-name "com.apple.dnssd.service"))')).toBe(lines.indexOf('(deny mach-lookup)') + 1)
+    expect(MAC_AGENT_MACH).toEqual(['com.apple.dnssd.service'])
+    // The Keychain: never read, its securityd never looked up, its command line never started, in any phase.
+    for (const phase of ['install', 'test', 'agent'] as const) {
+      const p = profileFor(mac(phase))
+      expect(p).not.toMatch(/Keychains|SecurityServer/)
+      expect(p.split('\n').find(l => l.startsWith('(deny process-exec'))).toContain(`(literal "${MAC_SECURITY}")`)
+    }
+    expect(MAC_EXEC_DENY).toEqual(['/usr/bin/open', '/usr/bin/osascript', MAC_SECURITY, '/usr/bin/pbcopy', MAC_EXEC_CANARY])
+    expect(lines.filter(l => l.startsWith('(allow file-write*'))).toEqual(['(allow file-write* (subpath "/eng/work/a 1") (subpath "/eng/run/a/tmp") (subpath "/eng/run/a/home") (literal "/dev/null"))'])
   })
 
   it('every phase denies signals to processes outside the sandbox', () => {
@@ -63,6 +98,10 @@ describe('the Mac profile (SBPL)', () => {
     const p = profileFor(mac('test'))
     expect(p).toMatch(/^\(deny file-write\*\)$/m)
     expect(p).toContain('(allow file-write* (subpath "/eng/work/a 1") (subpath "/eng/run/a/tmp") (subpath "/eng/run/a/home") (literal "/dev/null"))')
+    // Review 7b-2, B1: the folders themselves can't be removed or replaced (what is inside stays writable).
+    const lines = p.split('\n')
+    const own = lines.indexOf('(deny file-write* (literal "/eng/work/a 1") (literal "/eng/run/a/tmp") (literal "/eng/run/a/home"))')
+    expect(own).toBeGreaterThan(lines.findIndex(l => l.startsWith('(allow file-write*')))
   })
 
   it('denies reads under your home and the Engineer’s folder, allows the copy and the toolchain, and hides MarkOS’s folder and the git folders after the allows', () => {
@@ -95,6 +134,25 @@ describe('the Mac profile (SBPL)', () => {
 })
 
 describe('bubblewrap’s argv (Linux)', () => {
+  // Review 7b sign-in, B1: nothing of ~/.claude is bound in any phase (the fix round's sign-in file
+  // bind is gone, and review S6's home mismatch with it). The round's token comes on a descriptor.
+  it('no phase binds anything of ~/.claude; phase agent alone may take more arguments from a descriptor (--args), after --clearenv and every --setenv', () => {
+    expect(credentialsPath('/home/me')).toBe('/home/me/.claude/.credentials.json')
+    for (const phase of ['install', 'test', 'agent'] as const) expect(bwrapArgs(linux(phase)).join(' ')).not.toContain('.claude')
+    const a = bwrapArgs({ ...linux('agent'), argsFd: SIGN_IN_FD })
+    expect(a.join(' ')).not.toContain('.claude')
+    const at = a.indexOf('--args')
+    expect(a[at + 1]).toBe('3')
+    expect(at).toBeGreaterThan(a.indexOf('--clearenv'))
+    expect(at).toBeGreaterThan(a.lastIndexOf('--setenv'))
+    expect(at).toBeLessThan(a.indexOf('--'))
+    expect(a.filter(x => x === '--args')).toHaveLength(1)
+    expect(bwrapArgs(linux('agent'))).not.toContain('--args')
+    // The other phases never take it, and no descriptor below 3 (stdin, stdout, stderr).
+    for (const phase of ['install', 'test'] as const) expect(() => bwrapArgs({ ...linux(phase), argsFd: 3 })).toThrow(/agent phase/)
+    for (const fd of [0, 1, 2, 3.5]) expect(() => bwrapArgs({ ...linux('agent'), argsFd: fd })).toThrow(/descriptor/)
+  })
+
   it('unshares everything, dies with its parent, clears the environment and starts a new session', () => {
     const a = bwrapArgs(linux('test'))
     for (const f of ['--unshare-all', '--die-with-parent', '--clearenv', '--new-session']) expect(a).toContain(f)
@@ -163,6 +221,13 @@ describe('the toolchain’s folders (round 1 of the 7a review)', () => {
   })
 })
 
+/** 7b fix round, A: the profiles 99a2473 built for `mac(phase)`, captured before the change (agent: by running 99a2473's sandbox-mac.ts, 13 Dec 2026). */
+const AT_99A2473 = {
+  "agent": "(version 1)\n(allow default)\n(deny network*)\n(allow network-outbound (remote ip \"*:*\"))\n(deny network-outbound (remote ip \"localhost:*\"))\n(deny file-write*)\n(allow file-write* (subpath \"/eng/work/a 1\") (subpath \"/eng/run/a/tmp\") (subpath \"/eng/run/a/home\") (literal \"/dev/null\"))\n(deny file-write* (literal \"/eng/work/a 1\") (literal \"/eng/run/a/tmp\") (literal \"/eng/run/a/home\"))\n(deny file-write* (regex #\"^/eng/work/a 1/\\.[gG][iI][tT](/.*)?$\"))\n(deny file-read* (subpath \"/Users/me\") (subpath \"/eng\") (subpath \"/Users/me/Library/Application Support/MarkOS\") (subpath \"/eng/git\"))\n(allow file-read* (subpath \"/eng/work/a 1\") (subpath \"/eng/run/a/tmp\") (subpath \"/eng/run/a/home\") (subpath \"/usr/local/Cellar/node/22\"))\n(allow file-read-metadata (literal \"/eng/work\") (literal \"/eng\") (literal \"/\") (literal \"/eng/run/a\") (literal \"/eng/run\") (literal \"/usr/local/Cellar/node\") (literal \"/usr/local/Cellar\") (literal \"/usr/local\") (literal \"/usr\"))\n(deny file-read* file-write* (subpath \"/Users/me/Library/Application Support/MarkOS\") (subpath \"/eng/git\"))\n(deny mach-lookup)\n(deny signal (target others))\n(deny process-exec (literal \"/usr/bin/open\") (literal \"/usr/bin/osascript\") (literal \"/usr/bin/security\") (literal \"/usr/bin/pbcopy\") (literal \"/usr/bin/afplay\"))\n",
+  "install": "(version 1)\n(allow default)\n(deny network*)\n(allow network-outbound (remote ip \"*:*\"))\n(deny network-outbound (remote ip \"localhost:*\"))\n(deny file-write*)\n(allow file-write* (subpath \"/eng/work/a 1\") (subpath \"/eng/run/a/tmp\") (subpath \"/eng/run/a/home\") (literal \"/dev/null\"))\n(deny file-write* (literal \"/eng/work/a 1\") (literal \"/eng/run/a/tmp\") (literal \"/eng/run/a/home\"))\n(deny file-read* (subpath \"/Users/me\") (subpath \"/eng\") (subpath \"/Users/me/Library/Application Support/MarkOS\") (subpath \"/eng/git\"))\n(allow file-read* (subpath \"/eng/work/a 1\") (subpath \"/eng/run/a/tmp\") (subpath \"/eng/run/a/home\") (subpath \"/usr/local/Cellar/node/22\"))\n(allow file-read-metadata (literal \"/eng/work\") (literal \"/eng\") (literal \"/\") (literal \"/eng/run/a\") (literal \"/eng/run\") (literal \"/usr/local/Cellar/node\") (literal \"/usr/local/Cellar\") (literal \"/usr/local\") (literal \"/usr\"))\n(deny file-read* file-write* (subpath \"/Users/me/Library/Application Support/MarkOS\") (subpath \"/eng/git\"))\n(deny mach-lookup)\n(deny signal (target others))\n(deny process-exec (literal \"/usr/bin/open\") (literal \"/usr/bin/osascript\") (literal \"/usr/bin/security\") (literal \"/usr/bin/pbcopy\") (literal \"/usr/bin/afplay\"))\n",
+  "test": "(version 1)\n(allow default)\n(deny network*)\n(deny file-write*)\n(allow file-write* (subpath \"/eng/work/a 1\") (subpath \"/eng/run/a/tmp\") (subpath \"/eng/run/a/home\") (literal \"/dev/null\"))\n(deny file-write* (literal \"/eng/work/a 1\") (literal \"/eng/run/a/tmp\") (literal \"/eng/run/a/home\"))\n(deny file-write* (regex #\"^/eng/work/a 1/[nN][oO][dD][eE]_[mM][oO][dD][uU][lL][eE][sS](/.*)?$\"))\n(deny file-read* (subpath \"/Users/me\") (subpath \"/eng\") (subpath \"/Users/me/Library/Application Support/MarkOS\") (subpath \"/eng/git\"))\n(allow file-read* (subpath \"/eng/work/a 1\") (subpath \"/eng/run/a/tmp\") (subpath \"/eng/run/a/home\") (subpath \"/usr/local/Cellar/node/22\"))\n(allow file-read-metadata (literal \"/eng/work\") (literal \"/eng\") (literal \"/\") (literal \"/eng/run/a\") (literal \"/eng/run\") (literal \"/usr/local/Cellar/node\") (literal \"/usr/local/Cellar\") (literal \"/usr/local\") (literal \"/usr\"))\n(deny file-read* file-write* (subpath \"/Users/me/Library/Application Support/MarkOS\") (subpath \"/eng/git\"))\n(deny mach-lookup)\n(deny signal (target others))\n(deny process-exec (literal \"/usr/bin/open\") (literal \"/usr/bin/osascript\") (literal \"/usr/bin/security\") (literal \"/usr/bin/pbcopy\") (literal \"/usr/bin/afplay\"))\n"
+} as const
+
 describe('the Mac command, as sandboxCommand builds it (every OS)', () => {
   const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'markos-builders-')))
   const place = { work: path.join(tmp, 'work'), tmp: path.join(tmp, 'run', 'tmp'), home: path.join(tmp, 'run', 'home') }
@@ -186,6 +251,19 @@ describe('the Mac command, as sandboxCommand builds it (every OS)', () => {
       expect(denyLine).toContain(`(subpath ${sbplString(realPath(process.cwd()))})`)
       expect(denyLine).toContain(`(subpath ${sbplString(realPath(path.join(tmp, 'backups')))})`)
     } finally { if (saved === undefined) delete process.env.MARKOS_BACKUP_DIR; else process.env.MARKOS_BACKUP_DIR = saved }
+  })
+
+  // Review 7b sign-in, B1: on a Mac the sign-in reaches phase agent through sandbox-exec's environment
+  // (runner.ts), so no phase names the Keychain, and the command never carries a sign-in or a descriptor.
+  it('no phase names your Keychain; the round’s sign-in adds nothing to the Mac command (it goes in the environment)', () => {
+    for (const phase of ['install', 'test', 'agent'] as const) {
+      const cmd = sandboxCommand(['/bin/true'], { place, phase, root: path.join(tmp, 'eng'), platform: 'darwin' })
+      expect(cmd.args[1]).not.toMatch(/Keychains|SecurityServer/)
+    }
+    const plain = sandboxCommand(['/bin/true'], { place, phase: 'agent', root: path.join(tmp, 'eng'), platform: 'darwin' })
+    const signed = sandboxCommand(['/bin/true'], { place, phase: 'agent', root: path.join(tmp, 'eng'), platform: 'darwin', signIn: true })
+    expect(signed).toEqual(plain)
+    for (const phase of ['install', 'test'] as const) expect(() => sandboxCommand(['/bin/true'], { place, phase, root: path.join(tmp, 'eng'), platform: 'darwin', signIn: true })).toThrow(/agent phase/)
   })
 
   it('refuses a claude folder (or any read folder) that is your home', () => {

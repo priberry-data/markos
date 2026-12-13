@@ -637,6 +637,34 @@ exports[`every schema sent to an AI > DistributionSchema: no oneOf, no $ref, nul
 }
 `;
 
+exports[`every schema sent to an AI > EngineerReviewSchema: no oneOf, no $ref, nullable with an explicit null, unchanged 1`] = `
+{
+  "additionalProperties": false,
+  "properties": {
+    "points": {
+      "description": "At most 5 short points for the founder: what looks wrong or risky, each in one sentence. Empty when there are no concerns.",
+      "items": {
+        "type": "string",
+      },
+      "type": "array",
+    },
+    "verdict": {
+      "description": "concerns when anything in the change looks wrong, risky or unasked for; no_concerns otherwise",
+      "enum": [
+        "no_concerns",
+        "concerns",
+      ],
+      "type": "string",
+    },
+  },
+  "required": [
+    "verdict",
+    "points",
+  ],
+  "type": "object",
+}
+`;
+
 exports[`every schema sent to an AI > ExecReportSchema: no oneOf, no $ref, nullable with an explicit null, unchanged 1`] = `
 {
   "additionalProperties": false,

@@ -6,7 +6,7 @@ import { assertNotPaused } from '@/lib/company/controls'
 import { shown } from '@/lib/company/marks'
 import { routeAsk, submitAsk, type AskOrigin, type PastedRange } from '@/lib/company/router'
 import { pendingCounts } from '../status'
-import { MorningBriefSchema, MorningBriefSmallSchema, EXEC_KEYS, TEAM_KEYS, type ExecKey, type TeamKey, type MorningBrief } from '../schemas'
+import { MorningBriefSchema, MorningBriefSmallSchema, EXEC_KEYS, takesTasks, type ExecKey, type TeamKey, type MorningBrief } from '../schemas'
 import { answersSimply, fromSmallBrief } from '@/lib/company/ai-test'
 import { applyModelSettings, portfolio, renderPortfolio } from './context'
 import { analyse, renderAnalytics } from './analytics'
@@ -45,11 +45,11 @@ export class NotWaitingError extends Error {}
 export async function answerAsk(parentId: string, text: string, targetExec?: TeamKey | null, pasted: readonly PastedRange[] = []): Promise<string> {
   const answer = text.trim()
   if (!answer) throw new Error('Write your answer first')
-  const { data: parent } = await db().from('directives').select('id, text, clarify, status, tainted, pasted, target_exec').eq('id', parentId).maybeSingle()
+  const { data: parent } = await db().from('directives').select('id, text, clarify, status, tainted, pasted, target_exec, origin, own_words').eq('id', parentId).maybeSingle()
   if (!parent || parent.status !== 'needs_clarity') throw new NotWaitingError('That ask isn’t waiting for your answer any more')
   const first = String(parent.text)
   const short = first.length > 500 ? `${first.slice(0, 497)}…` : first
-  const exec = targetExec ?? ((TEAM_KEYS as readonly string[]).includes(parent.target_exec as string) ? parent.target_exec as TeamKey : null)
+  const exec = targetExec ?? (takesTasks(parent.target_exec as string) ? parent.target_exec as TeamKey : null)
   const lead = `About my earlier ask “${short}” (you asked: “${parent.clarify ?? ''}”): `
   const full = `${lead}${answer}`
   // A pasted answer is marked as pasted: one range over the whole answer (it sits inside
@@ -64,6 +64,9 @@ export async function answerAsk(parentId: string, text: string, targetExec?: Tea
     // Only your answer can name a role for a hire card: the first ask was read when you sent it,
     // and the question is Myra's model-written words (6a review).
     roleWords: answer,
+    // What the AI Engineer may take as your instruction (review 7b-2, S8): your first ask when you
+    // typed it, then your answer; never Myra's question.
+    ownWords: parent.origin === 'founder' && !parent.tainted ? `${String(parent.own_words ?? parent.text)}\n${answer}` : answer,
   })
   // The question is answered: its decision (lib/company/decisions.ts) and the first ask settle.
   const { answer: answerDecision, clarifyFor } = await import('@/lib/company/decisions')

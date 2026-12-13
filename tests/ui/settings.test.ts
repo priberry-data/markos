@@ -56,8 +56,22 @@ const render = (over: Partial<SettingsView> = {}) => renderToStaticMarkup(create
 describe('Settings sections', () => {
   it('are the design’s, in its order', () => {
     expect(SETTINGS_SECTIONS.map(s => s.label)).toEqual([
-      'Your AI', 'Night shift', 'Repeats', 'Connections', 'Spend and caps', 'Away and Pause', 'Backups', 'Privacy', 'Your product', 'Advanced',
+      'Your AI', 'Night shift', 'Repeats', 'Connections', 'AI Engineer', 'Spend and caps', 'Away and Pause', 'Backups', 'Privacy', 'Your product', 'Advanced',
     ])
+  })
+
+  it('AI Engineer shows only while it is on the team (7b-3): the opt-in, off unless ticked, and its copies with their size; no merge button', () => {
+    const none = render()
+    expect(none).not.toContain('<section id="ai-engineer"')
+    expect(none).not.toContain('href="#ai-engineer"')
+    const html = render({ engineer: { saysAi: false, copies: [{ folder: '/tmp/engineer/work/abc-123456', size: '340 MB', state: 'opened', words: 'fix the total' }] } })
+    expect(html).toContain('<section id="ai-engineer"')
+    expect(html).toContain('href="#ai-engineer"')
+    expect(html).toContain('Say in each pull request that an AI prepared it')
+    expect(html).toMatch(/>Off</)
+    expect(html).toContain('340 MB')
+    expect(html).toContain('/tmp/engineer/work/abc-123456')
+    expect(html).not.toMatch(/>\s*Merge/i)
   })
 
   it('Repeats shows only once a repeat exists (week-one rule, Slice 4a-5)', () => {
@@ -77,7 +91,7 @@ describe('Settings sections', () => {
 
   it('render in that order, each with a heading, and the list at the top links to every one', () => {
     const html = render()
-    const shown = SETTINGS_SECTIONS.filter(s => s.id !== 'repeats')
+    const shown = SETTINGS_SECTIONS.filter(s => s.id !== 'repeats' && s.id !== 'ai-engineer')
     const at = shown.map(s => html.indexOf(`<section id="${s.id}"`))
     expect(at.every(i => i > 0)).toBe(true)
     expect([...at].sort((a, b) => a - b)).toEqual(at)

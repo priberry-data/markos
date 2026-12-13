@@ -35,6 +35,7 @@ import { refToString } from '@/lib/llm/models'
 import { LocalOnlyRefused } from '@/lib/company/local'
 import { MOVED_ASIDE, Preempted, priorityOf, withPlace } from '@/lib/company/wakes'
 import { EXECS, profileFor } from './roster'
+import { hiredRunsAs } from '@/lib/company/templates'
 import { hrefFor } from '@/lib/ui/route-map'
 import { sendMorningEmail } from '@/lib/company/brief-email'
 
@@ -347,7 +348,8 @@ async function runNightSteps(nightId: string, signal: AbortSignal, opts: NightOp
   let fallbackAt: Date | null = null
   /** A seat on a paid key while billed AI is at $0: its work is refused, so it isn't started (round 3). */
   // A hired seat (6a-2): its own model, else the model of the AI key it runs as.
-  const seatRef = (seat: TeamKey) => isHireKey(seat) ? (hiredModelOf(seat) ?? seatModel(profileFor(seat)!.agent)) : seatModel(seat)
+  // The AI Engineer has no gateway profile (7b-1): its template's runs_as (cto) names its model.
+  const seatRef = (seat: TeamKey) => isHireKey(seat) ? (hiredModelOf(seat) ?? seatModel(profileFor(seat)?.agent ?? hiredRunsAs(seat) ?? 'cto')) : seatModel(seat)
   /** Support's model (6b-1): its own pick, else the model Customers' AI key runs on. */
   const supportModelRef = () => hiredModelOf(SUPPORT_KEY) ?? seatModel('cx')
   const paidOff = (seat: TeamKey) => !(billedCap > 0) && !fallback && billedRef(seatRef(seat))
@@ -822,14 +824,26 @@ async function runNightSteps(nightId: string, signal: AbortSignal, opts: NightOp
     // reports so their facts are fresh. A broken connection never fails the step: it says what
     // went wrong in code's words, and the seats carry on.
     {
+      // 7b-3 (D114): and each open pull request's state, with the AI Engineer's write access (GETs
+      // only); merged or closed removes its copy. Code's own lines, never GitHub's words.
       const { hasOutsideKey } = await import('@/lib/company/outside-keys')
-      const withConnections = products.filter(p => hasOutsideKey(p.id, 'github') || hasOutsideKey(p.id, 'stripe'))
+      const withConnections = products.filter(p => hasOutsideKey(p.id, 'github') || hasOutsideKey(p.id, 'stripe') || hasOutsideKey(p.id, 'github_write'))
       for (const p of withConnections) {
         await step(`Read connections · ${p.name}`, async () => {
           const { readConnections } = await import('@/lib/company/connectors/snapshots')
           const snaps = await readConnections(p.id)
-          return snaps.map(s => `${s.source === 'github' ? 'GitHub' : 'Stripe'}: ${s.error ? `couldn’t read · ${s.error}` : 'read'}`).join(' · ') || 'Nothing to read'
+          const pulls = hasOutsideKey(p.id, 'github_write') ? await import('@/lib/engineer/open-pr').then(m => m.readPullStatuses(p.id)) : []
+          return [...snaps.map(s => `${s.source === 'github' ? 'GitHub' : 'Stripe'}: ${s.error ? `couldn’t read · ${s.error}` : 'read'}`), ...pulls].join(' · ') || 'Nothing to read'
         })
+      }
+      // 7b-4 (D116): after the pull requests' states, the AI Engineer's copies with no open pull
+      // request that are over 30 days old go, whether or not a product has a connection. A step
+      // only on a night that has one to remove. Code's own line. Review 7b-4, S1: when the changes
+      // can't be read in full the step still runs, and its line says no copy was removed tonight.
+      if (!scoped) {
+        const copies = await import('@/lib/engineer/copies')
+        const old = await copies.oldCopies().catch(() => null)
+        if (old === null || old.length) await step('Read connections · old copies', () => copies.removeOldCopies())
       }
     }
 
@@ -858,6 +872,15 @@ async function runNightSteps(nightId: string, signal: AbortSignal, opts: NightOp
 
     // 6. Work the execs handed each other, and moves they decided to make.
     await runQueuedTasks(nightId, step, signal, runBudget, scoped ? opts.onlyProducts : undefined, paidOff, log, async () => { await save() }, refusedTonight)
+
+    // 7. The AI Engineer (7b-2, D99): last, so the plan's usage window goes to every other seat
+    // first. It takes only a change you started (queued by your click): never one of its own.
+    // Skipped on Away and Pause nights (they end above), when it is off, and at its limit.
+    if (!scoped && await import('@/lib/engineer/changes').then(async m => (await m.changesIn(['queued'], 1)).length > 0)) {
+      // The log line is code's own words from the outcome (review 7b-2, B3): the night's log goes
+      // into the brief's prompt, and a run's reasons can hold what the agent chose. They stay on the card.
+      await step('AI Engineer', async stepSignal => (await import('@/lib/engineer/run')).runNextForNight({ nightId, signal: stepSignal }), 'ai_engineer')
+    }
   } catch (err) {
     if (!(err instanceof ShortNight)) {
       stopped = err instanceof StopNight ? err.message : describeFailure(err).message

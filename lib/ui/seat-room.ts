@@ -97,7 +97,7 @@ export async function seatWeek(seat: SeatKey): Promise<string> {
 }
 
 /** What the seat room's switch says and offers. Pure. */
-export function switchFor(seat: string, row: { status: string; tripped_at?: string | null; waiting_for?: string | null } | null | undefined): { line: string; button: 'off' | 'on' | null; href?: string } {
+export function switchFor(seat: string, row: { status: string; tripped_at?: string | null; waiting_for?: string | null; preflight_state?: string | null; preflight_reason?: string | null; preflight_ok_at?: string | null } | null | undefined, o: { preflightLive?: boolean } = {}): { line: string; button: 'off' | 'on' | 'try_again' | null; href?: string } {
   if (seat === 'chief_of_staff') return { line: 'Myra passes every ask on, so she can’t be turned off. Use Pause to stop everything.', button: null }
   if (!row || row.status === 'retired') return { line: 'This seat is retired.', button: null }
   if (row.tripped_at) return { line: 'The seat breaker turned it off after 3 failed nights. Turn it back on in Settings runs the Test first.', button: null, href: hrefFor('settings') }
@@ -106,6 +106,12 @@ export function switchFor(seat: string, row: { status: string; tripped_at?: stri
     if (row.status === 'off') return { line: CHECKER_OFF_LINE, button: 'on' }
     return { line: 'Turn off stops the check it is reading now. New drafts then show “Not checked yet” and stay out of Approve all until you turn it back on.', button: 'off' }
   }
+  // The AI Engineer's preflight (7b-1, D90): a failure turns it off, and only Try again brings it back.
+  if (seat === 'ai_engineer' && row.preflight_state === 'failed') return { line: `Off · preflight failed: ${row.preflight_reason ?? 'no reason was saved'}. Try again runs the practice repo once more.`, button: 'try_again' }
+  if (seat === 'ai_engineer' && row.status !== 'retired' && !row.preflight_state && !row.preflight_ok_at) return { line: 'Waiting · its practice run hasn’t run yet. Try again runs it: a failing test in a small practice repo, before its first change.', button: 'try_again' }
+  // "Running" with no run in this process behind it (its verdict couldn't be saved): Try again (fix round 1).
+  if (seat === 'ai_engineer' && row.preflight_state === 'running' && o.preflightLive === false) return { line: 'Off · its practice run stopped without an answer. Try again runs it once more.', button: 'try_again' }
+  if (seat === 'ai_engineer' && row.preflight_state === 'running') return { line: 'Trial · preflight running: it is fixing a failing test in a small practice repo before its first change. Turn off stops it.', button: 'off' }
   // Support waiting for its first click (6b-1, D72): only Connect inbox or Paste an email turns it on.
   if (seat === SUPPORT_KEY && row.status === 'off' && row.waiting_for) return { line: SUPPORT_WAITING_LINE, button: null }
   if (row.status === 'off') return { line: 'Off: it makes no AI calls, and its work goes to Myra as a draft card, until you turn it back on.', button: 'on' }

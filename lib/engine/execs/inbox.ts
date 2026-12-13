@@ -3,11 +3,14 @@ import { templateFor } from '@/lib/company/templates'
 import { readSourceRef, sourceHref } from '@/lib/company/brief-sources'
 import { NO_SEARCH_DETAIL } from '../agents/research'
 import { chipDue, openDecisions, rankDecisions, withdrawLabel, type DecisionRow } from '@/lib/company/decisions'
-import { gapFix, gapIdOf, gapOptions, gapsByIds, type GapRow } from '@/lib/company/gaps'
+import { engineerCanTry, gapFix, gapIdOf, gapOptions, gapsByIds, type GapRow } from '@/lib/company/gaps'
+import { engineerReady } from '@/lib/company/seats'
+import { changeCard } from '@/lib/ui/code-change'
 import { settingsHref } from '@/lib/ui/settings'
 import { askHref, hrefFor, nightHref } from '@/lib/ui/route-map'
 import { hideSecrets } from '@/lib/company/secret-scan'
 import { nowMs } from '@/lib/utils/clock'
+import { windowsEngineerLabel } from '@/lib/ui/windows-label'
 
 // Everything waiting for the founder, across every product, in one list —
 // ordered by what unblocks the most. Each item says what it is, why it
@@ -15,7 +18,7 @@ import { nowMs } from '@/lib/utils/clock'
 
 export interface InboxItem {
   key: string
-  kind: 'goals' | 'decision' | 'clarify' | 'question' | 'gap' | 'health' | 'hire' | 'trial' | 'scorecard' | 'warning' | 'profile' | 'strategy' | 'posts' | 'outreach' | 'pitches' | 'customer_emails' | 'todo' | 'bug' | 'setup'
+  kind: 'goals' | 'decision' | 'code_change' | 'clarify' | 'question' | 'gap' | 'health' | 'hire' | 'trial' | 'scorecard' | 'warning' | 'profile' | 'strategy' | 'posts' | 'outreach' | 'pitches' | 'customer_emails' | 'todo' | 'bug' | 'setup'
   title: string
   detail: string
   product: { id: string; name: string } | null
@@ -39,8 +42,13 @@ export interface InboxItem {
   fix?: string
   /** A hire or trial card (6a-3): its lines, all code text (evidence, the words that move, the price; a trial's counts). */
   lines?: string[]
-  /** A hire card for a planned role (the AI Engineer): no Approve. */
+  /** A hire card for a planned role: no Approve. (None is planned since 7b-1.) */
   planned?: boolean
+  /**
+   * The AI Engineer's hire card (7b-1, D89): its five checks, each passed or with its plain reason.
+   * Approve shows only when every one passed; the click checks them again on the server.
+   */
+  checks?: Array<{ label: string; ok: boolean; reason: string | null }>
   /** A hire card that waits for a trial place (D67): its button says Start. */
   start?: boolean
   /** One of the (at most) 3 decisions shown at the top; the rest wait under "(n) more waiting". */
@@ -51,6 +59,25 @@ export interface InboxItem {
   countdown?: { label: string; kept: boolean }
   /** A brief decision (5a-3): the input it follows from, as "From: <label>" linking to it. */
   source?: { label: string; href: string }
+  /** An AI Engineer change's card (7b-2, D104): built from its code_changes row, with code's buttons. */
+  change?: {
+    id: string; buttons: Array<'start' | 'run_now' | 'stop' | 'see' | 'open_pr' | 'no' | 'start_again'>; source: string; quote: string | null
+    /** 7b-3: the pull request's address on GitHub (built by code), when one is open. */
+    link?: string | null
+    /** 7b-3 (D98): the AI Engineer's note, shown marked when you tick "Include its note". */
+    note?: string | null
+    /** Review 7b-3, S4: Engineering's points, shown and sent with the note only when ticked. */
+    points?: string[]
+    /** Review 7b-3 (D96, D104): lines shown in red. */
+    red?: string[]
+    /** Review 7b-3, S1: Open pull request needs "I read it" typed first. */
+    readIt?: boolean
+    /** 7b-3: on a waiting card, the products with a code folder to pick from at Start (two or more). */
+    products?: Array<{ id: string; name: string }>
+    productId?: string | null
+  }
+  /** An unmarked write_code gap while the AI Engineer is ready (7b-2, D93): "Have the AI Engineer try it". */
+  engineerGap?: string
 }
 
 /** Decisions shown at the top of Needs you; the rest wait under "(n) more waiting". */
@@ -81,7 +108,7 @@ function localHref(url: unknown): string | null {
 export async function inboxItems(): Promise<InboxItem[]> {
   const supabase = db()
   const [{ data: products }, decisions, { data: brains }, { data: drafts }, { data: outreach }, { data: pitches }, { data: custs }, { data: todos }, { data: bugs }] = await Promise.all([
-    supabase.from('products').select('id, name, intake_status').eq('status', 'active').order('created_at'),
+    supabase.from('products').select('id, name, intake_status, repo_paths').eq('status', 'active').order('created_at'),
     openDecisions(),
     supabase.from('product_brains').select('product_id, strategy_status, unconfirmed:research->unconfirmed'),
     // A draft snoozed with S on Review (5a-4) leaves the count until its morning, as it leaves Review.
@@ -138,10 +165,16 @@ export async function inboxItems(): Promise<InboxItem[]> {
       const marked = d.tainted || g.tainted
       const fix = marked ? null : await gapFix(g)
       const opts = marked ? [] : gapOptions(g.capability, fix !== null)
+      const tryable = g.capability === 'write_code' && !marked
+      const engineerGap = engineerCanTry(g, {
+        marked,
+        engineerReady: tryable ? await engineerReady().catch(() => false) : false,
+        started: tryable ? await import('@/lib/engineer/changes').then(m => m.liveChangeFor('gap', g.id)).catch(() => false) : false,
+      })
       items.push({
         ...common, kind: 'gap', title: d.question, tainted: marked, href: ask, directiveId: d.directive_id ?? undefined,
         detail: marked ? 'Say how you want to handle it in your own words, or say No' : g.why,
-        options: opts.map(o => o.label), optionKeys: opts.map(o => o.action), ...(fix ? { fix } : {}),
+        options: opts.map(o => o.label), optionKeys: opts.map(o => o.action), ...(fix ? { fix } : {}), ...(engineerGap ? { engineerGap: g.id } : {}),
       })
     } else if (d.kind === 'hire') {
       // A hire proposal (6a-3, D62): code text only, with fixed buttons (Approve · Not now · No).
@@ -158,8 +191,15 @@ export async function inboxItems(): Promise<InboxItem[]> {
         s.price?.line ?? '', s.price?.measured ?? '', s.price?.runtime ?? '',
         s.after ? `Two roles are on trial${freesOn ? `; a place frees about ${freesOn}` : ''}.` : '',
         hireable ? 'Every new role starts with a trial of 14 full nights. Custom roles are planned.' : '',
+        // 7b-4 (D100): how it runs on Windows, in the same words everywhere it is offered.
+        t?.key === 'ai_engineer' ? windowsEngineerLabel() ?? '' : '',
       ].filter(Boolean)
-      items.push({ ...common, kind: 'hire', title: d.question, detail: lines[0] ?? '', lines, href: hrefFor('team'), planned: !hireable, start: !!s.after })
+      // The AI Engineer's card carries its five checks (cached for a few minutes; never throws here).
+      const checks = t?.key === 'ai_engineer'
+        ? await import('@/lib/engineer/runtime-check').then(r => r.runtimeCheck()).then(c => c.lines.map(l => ({ label: l.label, ok: l.ok, reason: l.reason })))
+          .catch(err => [{ label: 'The checks before it can join', ok: false, reason: `MarkOS couldn’t run them: ${(err as Error).message}` }])
+        : undefined
+      items.push({ ...common, kind: 'hire', title: d.question, detail: lines[0] ?? '', lines, href: hrefFor('team'), planned: !hireable, start: !!s.after, ...(checks ? { checks } : {}) })
     } else if (d.kind === 'trial') {
       // The day-14 card (6a-3, D66): Keep, Extend or Retire, with code's counts. No default.
       const s = (d.source ?? {}) as { counts?: { done: number; couldnt: number; approved: number; rejected: number; calls: number; usd: number }; extended?: boolean }
@@ -181,6 +221,26 @@ export async function inboxItems(): Promise<InboxItem[]> {
         href: seat ? settingsHref('advanced') : settingsHref('your-ai'),
       })
     }
+  }
+  // The AI Engineer's changes (7b-2, D104): a card per change still waiting on you or running,
+  // built from code_changes rows (no new decision kind). Code text only; the diff is never here.
+  // 7b-3: a ready change offers Open pull request only while its product has write access, and an
+  // opened one stays until GitHub says it was merged or closed (D114).
+  const changes = await import('@/lib/engineer/changes').then(m => m.changesIn(['waiting', 'queued', 'running', 'ready', 'opening', 'opened', 'refused', 'failed', 'stale'])).catch(() => [])
+  const { hasOutsideKey } = await import('@/lib/company/outside-keys')
+  // 7b-3: a waiting card picks its product at Start when more than one has a code folder.
+  const withCode = ps.filter(p => ((p.repo_paths ?? []) as string[]).length > 0).map(p => ({ id: p.id as string, name: p.name as string }))
+  for (const c of changes) {
+    const card = changeCard(c, { canOpen: !!c.product_id && hasOutsideKey(c.product_id, 'github_write') })
+    items.push({
+      key: `change:${c.id}`, kind: 'code_change', title: card.title, detail: card.lines[0] ?? '', lines: card.lines,
+      product: c.product_id ? byId.get(c.product_id) ?? null : null, count: 1, href: `/team/ai_engineer/change/${c.id}`,
+      change: {
+        id: c.id, buttons: card.buttons, source: c.source, quote: card.quote, link: card.link, note: card.buttons.includes('open_pr') ? c.note : null,
+        points: card.buttons.includes('open_pr') ? c.review?.points ?? [] : [], red: card.red, readIt: card.readIt,
+        ...(c.state === 'waiting' && withCode.length > 1 ? { products: withCode, productId: c.product_id } : {}),
+      },
+    })
   }
   // Warnings that used to sit in the bell: a post that couldn't go out (or may have), approved
   // posts that expired, a run that failed. They stay until Got it.
@@ -256,6 +316,6 @@ export async function inboxItems(): Promise<InboxItem[]> {
 
   const order: InboxItem['kind'][] = ['goals', 'decision', 'warning', 'strategy', 'scorecard', 'todo', 'profile', 'bug', 'setup', 'pitches', 'customer_emails', 'posts', 'outreach']
   // Every decision kind shares one place, so their own ranking (rankDecisions) stands.
-  const rank = (k: InboxItem['kind']) => order.indexOf(k === 'clarify' || k === 'question' || k === 'gap' || k === 'health' || k === 'hire' || k === 'trial' ? 'decision' : k)
+  const rank = (k: InboxItem['kind']) => order.indexOf(k === 'clarify' || k === 'question' || k === 'gap' || k === 'health' || k === 'hire' || k === 'trial' || k === 'code_change' ? 'decision' : k)
   return items.sort((a, b) => rank(a.kind) - rank(b.kind))
 }

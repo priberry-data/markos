@@ -143,7 +143,7 @@ describe('week one', () => {
     for (const gone of [/open roles/i, /Scoreboard/i, /notification/i]) expect(html).not.toMatch(gone)
     // 6a-3: the tile line and "+ Add a role", and no proposal: nothing seeds a hire card, and only
     // gaps, a typed ask naming a role, or your own click on "+ Add a role" make one.
-    expect(html).toContain('5 roles you can add')
+    expect(html).toContain('6 roles you can add')
     expect(html).toContain('+ Add a role')
     expect(readSource(join(process.cwd(), 'supabase/migrations/20261231100000_hire.sql'))).not.toMatch(/insert into decisions/i)
     for (const f of ['lib/company/onboarding.ts', 'lib/engine/execs/night.ts']) expect(readSource(join(process.cwd(), f)), f).not.toMatch(/\bpropose(Template|FromAsk)?\(|maybePropose\(/)

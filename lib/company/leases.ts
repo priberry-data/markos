@@ -131,6 +131,9 @@ export async function sweepLeases(at: number = nowMs()): Promise<SweepReport> {
   const back = await recoverItems(at).catch(err => { console.error('[markos] lease sweep (tasks):', (err as Error).message); return [] })
   report.requeued = back.map(t => t.id)
 
+  // 1b. The AI Engineer's running change whose lease ran out (7b-2): back in the queue, its copy kept.
+  await import('@/lib/engineer/changes').then(m => m.requeueExpiredChanges(at)).catch(err => { console.error('[markos] lease sweep (code changes):', (err as Error).message) })
+
   // 2. Waiting tasks whose resume time passed: back in the queue.
   const { data: due } = await supabase.from('tasks').select('id, night_id').eq('status', 'waiting').not('resume_after', 'is', null).lte('resume_after', iso)
   const resumed: Array<{ id: string; night_id: string | null }> = []

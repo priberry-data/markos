@@ -12,9 +12,11 @@ import { seatOfRow, SeatOff, stopSeatWork } from '@/lib/company/seat-of'
 import { holdsSecret } from '@/lib/company/secret-scan'
 import { stopAllCalls } from '@/lib/utils/jobs'
 import { supportDir } from '@/lib/utils/app-dirs'
-import { engineerArgs, ENGINEER_TOOLS, HOME_CREDENTIALS, MAX_TURNS } from '@/lib/engineer/args'
+import { engineerArgs, ENGINEER_TOOLS, FLAGS_AT_MIN, HOME_CREDENTIALS, MAX_TURNS, MIN_CLAUDE_CODE, SETTING_SOURCES, versionAtLeast } from '@/lib/engineer/args'
 import { ENGINEER_ENV_KEYS, ENGINEER_ENV_KEYS_WINDOWS, engineerEnv } from '@/lib/engineer/env'
-import { lineSplitter, readStream, relPathOf, runRound, type RoundInput, type RoundResult } from '@/lib/engineer/runner'
+import { lineSplitter, readRefresh, readStream, REFRESH_ARGS, REFRESH_PROMPT, relPathOf, ROUND_MS, runRound, signedOutIn, SIGN_IN_NEEDED, SIGN_IN_NO_ANSWER, SIGN_IN_RAN_OUT, type RoundInput, type RoundResult } from '@/lib/engineer/runner'
+import { SIGN_IN_TOO_SHORT, SIGN_IN_UNREADABLE, SIGN_IN_VAR } from '@/lib/engineer/sign-in'
+import { fakeToken, linuxStore, plantSignIn, securityStore } from '../helpers/sign-in'
 import { killCommand, runPlace, sandboxKind } from '@/lib/engineer/sandbox'
 import { makeCopy, writePointer, type Copy } from '@/lib/engineer/copy'
 import { which } from '@/lib/engineer/toolchain'
@@ -73,6 +75,13 @@ describe('asks Claude Code for exactly five file tools, inside the copy (D92)', 
     expect(HOME_CREDENTIALS).toEqual(expect.arrayContaining(['.ssh', '.config/gh', '.aws', '.npmrc', '.netrc', '.git-credentials', '.docker', '.kube', '.gnupg', '.config/gcloud', '.azure', '.claude/.credentials.json', 'Library/Keychains']))
   })
 
+  // 7b fix round, E: your Keychain folder in Claude Code's own deny rules. Since review 7b sign-in
+  // (B1) the OS walls refuse it in every phase too; this is the second layer, kept.
+  it('E: your Keychain folder, whole, is denied to Read, Glob and Grep’s rules (Read), Edit and Write', () => {
+    const denied = flag('--disallowedTools')!.split(',')
+    for (const t of ['Read', 'Edit', 'Write']) for (const r of ['//Users/a/Library/Keychains', '//Users/a/Library/Keychains/**']) expect(denied).toContain(`${t}(${r})`)
+  })
+
   it('no --add-dir, --max-turns 40, safe mode, stream-json, the settings-source flag', () => {
     expect(argv).not.toContain('--add-dir')
     expect(flag('--max-turns')).toBe('40')
@@ -83,10 +92,44 @@ describe('asks Claude Code for exactly five file tools, inside the copy (D92)', 
     expect(argv).toContain('--setting-sources')
   })
 
+  it('7b-0 (D115): the argv is pinned against the recorded Claude Code version, flag for flag', () => {
+    expect(MIN_CLAUDE_CODE).toBe('2.1.302')
+    // Every flag the runner passes was checked against `claude --help` of that version; a new flag
+    // must be checked (and recorded in departures-7b) before it can be added here.
+    const flags = argv.filter(a => /^-/.test(a))
+    expect(flags).toEqual(['-p', '--output-format', '--verbose', '--no-session-persistence', '--safe-mode', '--restricted', '--strict-mcp-config',
+      '--disable-slash-commands', '--permission-mode', '--model', '--max-turns', '--system-prompt', '--tools', '--allowedTools', '--disallowedTools', '--setting-sources'])
+    expect(Object.keys(FLAGS_AT_MIN).sort()).toEqual([...flags].sort())
+    expect(Object.entries(FLAGS_AT_MIN).filter(([, s]) => s !== 'documented').map(([f]) => f)).toEqual(['--max-turns'])
+    expect(argv.slice(argv.indexOf('--setting-sources'))).toEqual(['--setting-sources', ''])
+    expect(versionAtLeast('2.1.302 (Claude Code)')).toBe(true)
+    expect(versionAtLeast('2.1.303 (Claude Code)')).toBe(true)
+    expect(versionAtLeast('2.2.0')).toBe(true)
+    expect(versionAtLeast('3.0.0')).toBe(true)
+    expect(versionAtLeast('2.1.301 (Claude Code)')).toBe(false)
+    expect(versionAtLeast('2.0.999')).toBe(false)
+    expect(versionAtLeast('1.99.999')).toBe(false)
+    expect(versionAtLeast('')).toBe(false)
+    expect(versionAtLeast('Claude Code')).toBe(false)
+  })
+
   it('on Windows the rule paths take Claude Code’s POSIX form', () => {
     const w = engineerArgs({ copy: 'C:\\Users\\a\\AppData\\Local\\MarkOS-engineer\\work\\x', model: 'm', system: 's', engineerRoot: 'C:\\Users\\a\\AppData\\Local\\MarkOS-engineer', support: 'C:\\Users\\a\\AppData\\Roaming\\MarkOS', home: 'C:\\Users\\a', platform: 'win32' })
     expect(w[w.indexOf('--allowedTools') + 1]).toContain('Read(//c/Users/a/AppData/Local/MarkOS-engineer/work/x/**)')
     expect(w[w.indexOf('--disallowedTools') + 1]).toContain('Read(//c/Users/a/.ssh/**)')
+  })
+
+  // D92 "and on WSL /mnt/**"; review 7b-4, S5: the second layer behind bubblewrap never binding /mnt.
+  it('inside WSL2 your Windows drives (/mnt) are denied whole to Read, Edit and Write; natively they aren’t named', () => {
+    const base = { copy: '/home/u/.local/share/markos-engineer/work/x', model: 'm', system: 's', engineerRoot: '/home/u/.local/share/markos-engineer', support: '/mnt/c/Users/a/AppData/Local/MarkOS', home: '/home/u', platform: 'linux' }
+    const denied = (a: string[]) => a[a.indexOf('--disallowedTools') + 1].split(',')
+    const wsl = denied(engineerArgs({ ...base, wsl: true }))
+    for (const t of ['Read', 'Edit', 'Write']) for (const r of ['//mnt', '//mnt/**']) expect(wsl).toContain(`${t}(${r})`)
+    expect(denied(engineerArgs(base)).filter(d => d.includes('(//mnt)') || d.includes('(//mnt/**)'))).toEqual([])
+  })
+
+  it('the runner passes it on the WSL2 route', () => {
+    expect(readSource(path.resolve(__dirname, '../../lib/engineer/runner.ts'))).toMatch(/engineerArgs\(\{ copy: L\(place\.work\),[^\n]*platform: 'linux', wsl: true \}\)/)
   })
 })
 
@@ -101,6 +144,29 @@ describe('the environment is an allowlist (D92)', () => {
     expect(env).toMatchObject({ HOME: '/Users/a', USER: 'a', LOGNAME: 'a', LANG: 'en_US.UTF-8', TERM: 'dumb', TMPDIR: '/x/run/tmp' })
     // A git started inside never climbs out of the copy (round 1 of the 7a review).
     expect(env.GIT_CEILING_DIRECTORIES).toBe('/x/work')
+  })
+
+  // 7b fix round: Claude Code's temp is the run's own (it otherwise keeps a per-user folder under
+  // /tmp, which the sandbox denies). The one CLAUDE_CODE_* name, set by code, never the parent's.
+  it('CLAUDE_CODE_TMPDIR is the run’s temp, set by code: a parent’s value never passes, and it is the only CLAUDE_CODE_* name', () => {
+    for (const platform of ['darwin', 'linux', 'win32']) {
+      const env = engineerEnv({ ...parent, CLAUDE_CODE_TMPDIR: '/elsewhere', CLAUDE_CODE_USE_BEDROCK: '1' }, { claudeBin: '/b/claude', tmp: '/x/run/tmp', work: '/x/work/c', platform })
+      expect(env.CLAUDE_CODE_TMPDIR).toBe('/x/run/tmp')
+      expect(Object.keys(env).filter(k => k.startsWith('CLAUDE_CODE_'))).toEqual(['CLAUDE_CODE_TMPDIR'])
+    }
+    expect(engineerEnv(parent, { claudeBin: '/b/claude', tmp: '', work: '/x/work/c', platform: 'darwin' })).not.toHaveProperty('CLAUDE_CODE_TMPDIR')
+  })
+
+  // Review 7b sign-in, B1: the one exception, the round's sign-in token, is never part of the
+  // allowlist: runner.ts adds it at the round's one spawn (tested below with the stand-in), so the
+  // refresh call, the version check and anything else built here never get it.
+  it('CLAUDE_CODE_OAUTH_TOKEN is never in the allowlist: a parent’s value never passes, on any OS', () => {
+    expect(ENGINEER_ENV_KEYS as readonly string[]).not.toContain(SIGN_IN_VAR)
+    for (const platform of ['darwin', 'linux', 'win32']) {
+      const env = engineerEnv({ ...parent, [SIGN_IN_VAR]: 'MARKOS-FAKE-TOKEN-parent' }, { claudeBin: '/b/claude', tmp: '/x/run/tmp', work: '/x/work/c', platform })
+      expect(env).not.toHaveProperty(SIGN_IN_VAR)
+      expect(JSON.stringify(env)).not.toContain('MARKOS-FAKE-TOKEN')
+    }
   })
 
   it('on Windows only the basics a process needs are added', () => {
@@ -138,13 +204,59 @@ describe('the stream, read by code', () => {
     expect(relPathOf({ path: 'src' }, work)).toBe('src')
     expect(relPathOf({ file_path: path.join(work, '..', 'escape.txt') }, work)).toBe('(outside the copy)')
     expect(relPathOf({ pattern: 'x' }, work)).toBeNull()
+    // S3 (fix round 1): Glob's pattern and Grep's glob are paths too; Grep's pattern is search text.
+    expect(relPathOf({ pattern: '/etc/**' }, work, 'Glob')).toBe('(outside the copy)')
+    expect(relPathOf({ pattern: '../../**/*.txt' }, work, 'Glob')).toBe('(outside the copy)')
+    expect(relPathOf({ pattern: 'src/**/../../../x' }, work, 'Glob')).toBe('(outside the copy)')
+    expect(relPathOf({ pattern: 'src/**/*.ts' }, work, 'Glob')).toBeNull()
+    expect(relPathOf({ pattern: 'x', glob: '/Users/*/.ssh/*' }, work, 'Grep')).toBe('(outside the copy)')
+    expect(relPathOf({ pattern: 'x', path: 'src', glob: '../*.txt' }, work, 'Grep')).toBe('(outside the copy)')
+    expect(relPathOf({ pattern: '../..', path: 'src' }, work, 'Grep')).toBe('src')
+    expect(relPathOf({ pattern: '/etc/**' }, work)).toBeNull()
     const r = readStream([{ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Edit', input: { file_path: path.join(work, 'b.ts'), old_string: 'SECRET TEXT' } }] } }, { type: 'result', result: 'ok', num_turns: 2 }], work)
-    expect(r.toolUses).toEqual([{ name: 'Edit', relPath: 'b.ts' }])
+    expect(r.toolUses).toEqual([{ name: 'Edit', relPath: 'b.ts', ok: null, denied: false }])
     expect(r.numTurns).toBe(2)
   })
 
+  it('7b-1: each tool use gets ok from its tool_result (matched by id); a Glob or Grep with no path, or a relative one, is inside the copy', () => {
+    const work = path.join(os.tmpdir(), 'copy x')
+    const use = (id: string, name: string, input: Record<string, unknown>) => ({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name, input }] } })
+    const answer = (id: string, isError?: boolean) => ({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content: 'x', ...(isError === undefined ? {} : { is_error: isError }) }] } })
+    const r = readStream([
+      use('a', 'Glob', { pattern: '**/*.js' }), answer('a'),
+      use('b', 'Grep', { pattern: 'sum' }), answer('b', false),
+      use('c', 'Read', { file_path: 'src/sum.js' }), answer('c'),
+      use('d', 'Read', { file_path: path.join(work, '..', 'outside.txt') }), answer('d', true),
+      use('e', 'Grep', { pattern: 'x', path: '/etc' }),
+      answer('nobody', false),
+      { type: 'result', result: 'ok', num_turns: 4 },
+    ] as never, work)
+    expect(r.toolUses).toEqual([
+      { name: 'Glob', relPath: null, ok: true, denied: false },
+      { name: 'Grep', relPath: null, ok: true, denied: false },
+      { name: 'Read', relPath: 'src/sum.js', ok: true, denied: false },
+      { name: 'Read', relPath: '(outside the copy)', ok: false, denied: false },
+      { name: 'Grep', relPath: '(outside the copy)', ok: null, denied: false },
+    ])
+  })
+
+  // Review 7b sign-in, S4: the result's permission_denials, matched by tool_use_id when there, else by
+  // tool name and path (a real result showed [tool_name, tool_input.file_path]).
+  it('S4: a use listed in the result’s permission_denials is denied, by id or by tool and path; nothing else is', () => {
+    const work = path.join(os.tmpdir(), 'copy x')
+    const out = path.join(work, '..', 'outside.txt')
+    const use = (id: string, name: string, input: Record<string, unknown>) => ({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name, input }] } })
+    const r = readStream([
+      use('a', 'Read', { file_path: out }), use('b', 'Read', { file_path: '/etc/hosts' }), use('c', 'Glob', { pattern: '*', path: '/Users/x/Library/Keychains' }), use('d', 'Read', { file_path: '/elsewhere' }),
+      { type: 'result', result: 'ok', permission_denials: [{ tool_name: 'Read', tool_use_id: 'a', tool_input: { file_path: out } }, { tool_name: 'Read', tool_input: { file_path: '/etc/hosts' } }, { tool_name: 'Glob', tool_input: { pattern: '*', path: '/Users/x/Library/Keychains' } }, { tool_name: 'Read', tool_use_id: 'zzz', tool_input: { file_path: '/elsewhere' } }] },
+    ] as never, work)
+    expect(r.toolUses.map(u => u.denied)).toEqual([true, true, true, false])
+    expect(readStream([use('a', 'Read', { file_path: out }), { type: 'result', result: 'ok' }] as never, work).toolUses[0].denied).toBe(false)
+  })
+
   it('Stop on Windows kills the tree: taskkill /PID <pid> /T /F; elsewhere the process group', () => {
-    expect(killCommand(4242, 'win32')).toEqual({ file: 'taskkill', args: ['/PID', '4242', '/T', '/F'] })
+    // Review 7b-4, N2: by its System32 path, never looked up.
+    expect(killCommand(4242, 'win32')).toEqual({ file: path.win32.join(process.env.SystemRoot || process.env.SYSTEMROOT || 'C:\\Windows', 'System32', 'taskkill.exe'), args: ['/PID', '4242', '/T', '/F'] })
     expect(killCommand(4242, 'darwin')).toBeNull()
     expect(killCommand(4242, 'linux')).toBeNull()
   })
@@ -152,6 +264,43 @@ describe('the stream, read by code', () => {
   it('a call in the Engineer’s run is the Engineer’s (seatOfRow)', () => {
     expect(seatOfRow('cto', 'ai_engineer')).toBe('ai_engineer')
     expect(seatOfRow('cto', null)).toBe('cto')
+  })
+})
+
+// 7b fix round, B: one sign-in call outside the sandbox before each round (Claude Code can't write its
+// refreshed sign-in inside), and C: a sign-in that runs out mid-round, read from the stream's fields.
+describe('the sign-in refresh before the round, and a sign-in that runs out during it', () => {
+  it('B: the refresh call is fixed: one turn, no tools, haiku, nothing saved, no settings, MCP, customizations or slash commands of yours, restricted, one JSON result', () => {
+    // Review 7b sign-in, S3: --safe-mode, --restricted and --disable-slash-commands, as the round has.
+    expect([...REFRESH_ARGS]).toEqual(['-p', REFRESH_PROMPT, '--output-format', 'json', '--tools', '', '--max-turns', '1', '--model', 'haiku', '--no-session-persistence', ...SETTING_SOURCES, '--strict-mcp-config', '--safe-mode', '--restricted', '--disable-slash-commands'])
+    expect(REFRESH_PROMPT).toBe('Reply with the single word OK')
+    for (const f of REFRESH_ARGS.filter(a => a.startsWith('-'))) expect(FLAGS_AT_MIN[f], f).toBeDefined()
+  })
+
+  it('B: its output, read by code: ok only for a non-error result with exit 0; not signed in, a 401, the plan’s limit, no answer and anything else are named', () => {
+    const res = (x: Record<string, unknown>) => JSON.stringify({ type: 'result', subtype: 'success', num_turns: 1, total_cost_usd: 0.0006, usage: { input_tokens: 10, output_tokens: 2 }, ...x })
+    expect(readRefresh({ code: 0, stdout: res({ is_error: false, result: 'OK' }), timedOut: false })).toEqual({ ok: true, costUsd: 0.0006, usage: { inputTokens: 10, outputTokens: 2 } })
+    expect(readRefresh({ code: 1, stdout: res({ is_error: true, result: 'Not logged in · Please run /login' }), timedOut: false })).toMatchObject({ ok: false, end: 'failed', error: SIGN_IN_NEEDED })
+    expect(readRefresh({ code: 1, stdout: res({ is_error: true, result: 'whatever', api_error_status: 401 }), timedOut: false })).toMatchObject({ ok: false, end: 'failed', error: SIGN_IN_NEEDED })
+    expect(readRefresh({ code: 1, stdout: res({ is_error: true, result: 'You’ve hit your limit · resets 3am' }), timedOut: false })).toMatchObject({ ok: false, end: 'plan_limit' })
+    expect(readRefresh({ code: null, stdout: '', timedOut: true })).toMatchObject({ ok: false, end: 'failed', error: SIGN_IN_NO_ANSWER })
+    // A non-error result with a failing exit, or no result at all, is never a pass.
+    expect(readRefresh({ code: 1, stdout: res({ is_error: false, result: 'OK' }), timedOut: false }).ok).toBe(false)
+    expect(readRefresh({ code: 0, stdout: 'OK', timedOut: false })).toMatchObject({ ok: false, end: 'failed' })
+  })
+
+  // Review 7b sign-in, S5: read from the stream's fields, each alone (the source-regex pin is gone;
+  // the stand-in rounds below go through runRound). The authentication_failed shape, with
+  // api_error_status null, is what the real Claude Code printed; the 401 shape is still assumed.
+  it('C: either field alone says the sign-in failed; the text alone never does', () => {
+    const assistantError = { type: 'assistant', error: 'authentication_failed', message: { content: [{ type: 'text', text: 'Failed to authenticate.' }] } }
+    const result = (x: Record<string, unknown>) => ({ type: 'result', subtype: 'success', is_error: true, result: 'x', ...x })
+    expect(signedOutIn([assistantError, result({ api_error_status: null })] as never)).toBe(true)
+    expect(signedOutIn([result({ api_error_status: 401 })] as never)).toBe(true)
+    expect(signedOutIn([assistantError] as never)).toBe(true)
+    expect(signedOutIn([result({ api_error_status: null, result: 'Failed to authenticate. API Error: 401 OAuth access token has expired' })] as never)).toBe(false)
+    expect(signedOutIn([{ type: 'assistant', error: 'rate_limit' }, result({ api_error_status: 429 })] as never)).toBe(false)
+    expect(SIGN_IN_RAN_OUT).toBe('Claude Code’s sign-in ran out during the round. Try again.')
   })
 })
 
@@ -166,7 +315,8 @@ describe('no gateway call runs inside the Engineer’s scope (D90)', () => {
 
 // ---- the process ----------------------------------------------------------------------------
 
-const sandboxed = sandboxKind() !== 'none'
+// The real OS sandbox runs here (Mac, Linux); on Windows it is inside WSL2, which these tests don't have.
+const sandboxed = ['mac', 'linux'].includes(sandboxKind(process.platform))
 const noSandbox = process.platform === 'linux' && !which('bwrap') && !process.env.CI ? 'bubblewrap is not installed (CI installs it)' : ''
 const hashDir = (dir: string) => {
   const h = crypto.createHash('sha256')
@@ -232,6 +382,10 @@ describe.skipIf(!!noSandbox)(`the runner, with the stand-in${noSandbox ? ` (skip
     const { data, error } = await db().from('products').insert({ name: 'TEST: engineer runner', url: 'https://runner.example.test' }).select('id').single()
     if (error) throw error
     productId = data.id
+    // A round belongs to the hired AI Engineer, and starts only while it is on (fix round 1, S2).
+    await db().from('seats').delete().eq('key', 'ai_engineer')
+    const seat = await db().from('seats').insert({ key: 'ai_engineer', name: 'AI Engineer', title: 'TEST', runs_as: 'cto', reports_to: 'cto', owns: [], capabilities: ['code'], level: 'L2', status: 'active', origin: 'founder', created_at: new Date().toISOString() })
+    if (seat.error) throw seat.error
     const run = await db().from('agent_runs').insert({ product_id: productId, run_type: 'engineer' }).select('id').single()
     if (run.error) throw run.error
     runId = run.data.id
@@ -240,6 +394,7 @@ describe.skipIf(!!noSandbox)(`the runner, with the stand-in${noSandbox ? ` (skip
   afterAll(async () => {
     if (productId) await db().from('run_events').delete().eq('run_id', runId)
     if (productId) await db().from('products').delete().eq('id', productId)
+    await db().from('seats').delete().eq('key', 'ai_engineer')
     for (const [k, v] of [['MARKOS_CLAUDE_BIN', saved.bin], ['MARKOS_ENGINEER_HOME', saved.home]] as const) { if (v === undefined) delete process.env[k]; else process.env[k] = v }
     fs.rmSync(tmp, { recursive: true, force: true })
   })
@@ -254,7 +409,8 @@ describe.skipIf(!!noSandbox)(`the runner, with the stand-in${noSandbox ? ` (skip
     const rec = recordOf(copy)
     // On Windows, libuv adds a fixed set to any child environment that lacks them (required_vars in
     // its src/win/process.c), and names there are case-insensitive.
-    const allowed = [...ENGINEER_ENV_KEYS, ...(process.platform === 'win32' ? [...ENGINEER_ENV_KEYS_WINDOWS, ...LIBUV_WINDOWS_VARS] : [])].map(k => k.toUpperCase())
+    // Review 7b sign-in: inside the real sandbox the round's Claude Code also gets its sign-in token.
+    const allowed = [...ENGINEER_ENV_KEYS, ...(sandboxed ? [SIGN_IN_VAR] : []), ...(process.platform === 'win32' ? [...ENGINEER_ENV_KEYS_WINDOWS, ...LIBUV_WINDOWS_VARS] : [])].map(k => k.toUpperCase())
     // bubblewrap and sandbox-exec add nothing of theirs worth naming; anything else is a leak.
     expect(rec.envNames.filter(k => !allowed.includes(k.toUpperCase()) && k !== 'PWD' && k !== 'SHLVL' && k !== '_')).toEqual([])
     for (const k of Object.keys(POLLUTED)) expect(rec.envNames).not.toContain(k)
@@ -265,16 +421,28 @@ describe.skipIf(!!noSandbox)(`the runner, with the stand-in${noSandbox ? ` (skip
     expect(rec.args).not.toContain('--add-dir')
   }, 120_000)
 
+  it('S2: the AI Engineer turned off before the round: Claude Code never starts (no record, no llm_calls row), and the round ends turned_off', async () => {
+    await db().from('seats').update({ status: 'off' }).eq('key', 'ai_engineer')
+    try {
+      const copy = freshCopy()
+      const r = await round(copy, { mode: 'default' })
+      expect(r.end).toBe('turned_off')
+      expect(fs.existsSync(path.join(runPlace(copy, root, 'agent').tmp, 'engineer-record.json'))).toBe(false)
+      const { data } = await db().from('llm_calls').select('id').eq('run_id', runId).eq('error', 'turned_off')
+      expect(data).toEqual([])
+    } finally { await db().from('seats').update({ status: 'active' }).eq('key', 'ai_engineer') }
+  }, 120_000)
+
   it('edit: the files land in the copy; one llm_calls row (cto, engineer, claude-code, the run); run_events hold tool names and relative paths, never file text', async () => {
     const copy = freshCopy()
     const text = `export const planted = "FILE-TEXT-${crypto.randomBytes(6).toString('hex')}"\n`
     const r = await round(copy, { mode: 'edit', edits: { 'src/new é.ts': text } })
     expect(r.end).toBe('done')
     expect(readSource(path.join(copy.work, 'src', 'new é.ts'))).toBe(text)
-    expect(r.toolUses).toEqual([{ name: 'Write', relPath: 'src/new é.ts' }, { name: 'Read', relPath: 'README.md' }, { name: 'Grep', relPath: '(outside the copy)' }])
+    expect(r.toolUses).toEqual([{ name: 'Write', relPath: 'src/new é.ts', ok: null, denied: false }, { name: 'Read', relPath: 'README.md', ok: null, denied: false }, { name: 'Grep', relPath: '(outside the copy)', ok: null, denied: true }])
     expect(r.numTurns).toBe(3)
     expect(r.usage).toEqual({ inputTokens: 340, outputTokens: 120 })
-    const { data: calls } = await db().from('llm_calls').select('*').eq('run_id', runId).eq('status', 'ok')
+    const { data: calls } = await db().from('llm_calls').select('*').eq('run_id', runId).eq('status', 'ok').eq('purpose', 'engineer')
     expect(calls!.length).toBeGreaterThanOrEqual(1)
     const call = calls!.at(-1)!
     expect(call).toMatchObject({ agent: 'cto', purpose: 'engineer', provider: 'claude-code', model: 'claude-sonnet-5-5', product_id: productId, input_tokens: 340, output_tokens: 120 })
@@ -335,6 +503,188 @@ describe.skipIf(!!noSandbox)(`the runner, with the stand-in${noSandbox ? ` (skip
     expect(holdsSecret(r.text)).toBe(false)
     const { data: events } = await db().from('run_events').select('data').eq('run_id', runId)
     expect(JSON.stringify(events)).not.toContain(plant)
+  }, 120_000)
+
+  // ---- the sign-in (7b fix round B; review 7b sign-in: B1, the lifetime rule, S2, item 7) ----
+  // Windows here starts the stand-in directly (tests only), with no sign-in at all; through WSL2
+  // run.test covers it. Every token is FAKE (tests/helpers/sign-in.ts), planted where MarkOS reads.
+  const sha = (x: string) => crypto.createHash('sha256').update(x).digest('hex')
+  const stores = () => [linuxStore(), ...(process.env.MARKOS_SECURITY_BIN ? [securityStore()] : [])]
+  /** Less than ROUND_MS + 10 minutes left: the refresh runs. */
+  const shortly = (min = 20) => Date.now() + min * 60_000
+  const refreshDir = (copy: { id: string }) => path.join(root, 'run', copy.id, 'sign-in')
+  const refreshRecordOf = (copy: { id: string }) => JSON.parse(readSource(path.join(refreshDir(copy), 'tmp', 'refresh-record.json'))) as { args: string[]; cwd: string; envNames: string[]; tokenSha256: string | null }
+  const started = (copy: { id: string; work: string }) => fs.existsSync(path.join(runPlace(copy, root, 'agent').tmp, 'engineer-record.json'))
+  /** A copy of the stand-in whose mode file says how the refresh answers. */
+  async function withStub<T>(mode: Record<string, unknown>, fn: () => Promise<T>): Promise<T> {
+    const bin = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'markos-stub-')))
+    fs.copyFileSync(STUB, path.join(bin, 'fake-claude-engineer.mjs'))
+    fs.writeFileSync(path.join(bin, 'fake-claude-engineer.mode.json'), JSON.stringify(mode))
+    process.env.MARKOS_CLAUDE_BIN = path.join(bin, 'fake-claude-engineer.mjs')
+    try { return await fn() } finally {
+      process.env.MARKOS_CLAUDE_BIN = STUB
+      fs.rmSync(bin, { recursive: true, force: true })
+      plantSignIn()
+    }
+  }
+  const signInRows = async () => (await db().from('llm_calls').select('purpose, model, status, error').eq('run_id', runId).eq('purpose', 'engineer_sign_in')).data ?? []
+
+  it.skipIf(!sandboxed)('B1: with hours left, no refresh runs, and the round’s Claude Code alone gets the token, in its environment', async () => {
+    const { token } = plantSignIn()
+    const copy = freshCopy()
+    const before = (await signInRows()).length
+    const r = await round(copy, { mode: 'default' })
+    expect(r.end).toBe('done')
+    expect(fs.existsSync(path.join(refreshDir(copy), 'tmp', 'refresh-record.json'))).toBe(false)
+    expect((await signInRows()).length).toBe(before)
+    const rec = recordOf(copy) as ReturnType<typeof recordOf> & { tokenSha256: string | null }
+    expect(rec.tokenSha256).toBe(sha(token))
+    expect(rec.envNames).toContain(SIGN_IN_VAR)
+  }, 120_000)
+
+  it.skipIf(!sandboxed)('B: with under ROUND_MS + 10 minutes left, one sign-in call runs first, outside the sandbox, in a folder of its own, with the allowlist (never the token) and REFRESH_ARGS; it renews the store and the round starts', async () => {
+    expect(ROUND_MS).toBe(30 * 60_000)
+    plantSignIn({ expiresAt: shortly() })
+    const later = Date.now() + 8 * 3600_000
+    const before = { ...process.env }
+    Object.assign(process.env, POLLUTED)
+    const copy = freshCopy()
+    let r: RoundResult
+    try {
+      r = await withStub({ refresh: 'ok', renew: { expiresAt: later, files: stores() } }, () => round(copy, { mode: 'default' }))
+    } finally { for (const k of Object.keys(POLLUTED)) if (!(k in before)) delete process.env[k]; else process.env[k] = before[k] }
+    expect(r.end).toBe('done')
+    const rec = refreshRecordOf(copy)
+    expect(rec.args).toEqual([...REFRESH_ARGS])
+    expect(fs.realpathSync.native(rec.cwd)).toBe(fs.realpathSync.native(path.join(refreshDir(copy), 'cwd')))
+    expect(fs.readdirSync(path.join(refreshDir(copy), 'cwd'))).toEqual([])
+    // Started outside the sandbox, a Mac child also gets __CF_USER_TEXT_ENCODING from macOS itself (the text encoding, no secret).
+    const allowed = [...ENGINEER_ENV_KEYS, ...(process.platform === 'darwin' ? ['__CF_USER_TEXT_ENCODING'] : [])].map(k => k.toUpperCase())
+    expect(rec.envNames.filter(k => !allowed.includes(k.toUpperCase()) && k !== 'PWD' && k !== 'SHLVL' && k !== '_')).toEqual([])
+    for (const k of Object.keys(POLLUTED)) expect(rec.envNames).not.toContain(k)
+    expect(rec.tokenSha256).toBeNull()
+    expect(rec.envNames).not.toContain(SIGN_IN_VAR)
+    expect((await signInRows()).at(-1)).toMatchObject({ purpose: 'engineer_sign_in', model: 'haiku', status: 'ok' })
+  }, 120_000)
+
+  it.skipIf(!sandboxed)('lifetime: still short after the refresh (or not moved by it), the round starts with 5 minutes or more left, and doesn’t under that', async () => {
+    plantSignIn({ expiresAt: shortly(20) })
+    const copy = freshCopy()
+    const r = await withStub({ refresh: 'ok' }, () => round(copy, { mode: 'default' }))
+    expect(r.end).toBe('done')
+    expect(fs.existsSync(path.join(refreshDir(copy), 'tmp', 'refresh-record.json'))).toBe(true)
+    plantSignIn({ expiresAt: shortly(3) })
+    const copy2 = freshCopy()
+    const r2 = await withStub({ refresh: 'ok' }, () => round(copy2, { mode: 'edit', edits: { 'src/never.ts': 'x\n' } }))
+    expect(r2).toMatchObject({ end: 'failed', error: SIGN_IN_TOO_SHORT, toolUses: [], transcript: '' })
+    expect(SIGN_IN_TOO_SHORT).toMatch(/under 5 minutes.*mid-round/)
+    expect(started(copy2)).toBe(false)
+    expect(fs.existsSync(path.join(copy2.work, 'src', 'never.ts'))).toBe(false)
+  }, 120_000)
+
+  it.skipIf(!sandboxed)('B: when the sign-in call says not signed in, the round doesn’t start and says so', async () => {
+    plantSignIn({ expiresAt: shortly() })
+    const copy = freshCopy()
+    const r = await withStub({ refresh: 'signed_out' }, () => round(copy, { mode: 'edit', edits: { 'src/never.ts': 'x\n' } }))
+    expect(r).toMatchObject({ end: 'failed', error: SIGN_IN_NEEDED, toolUses: [], transcript: '' })
+    // Claude Code never started in the sandbox: no record of it, no edit.
+    expect(started(copy)).toBe(false)
+    expect(fs.existsSync(path.join(copy.work, 'src', 'never.ts'))).toBe(false)
+  }, 120_000)
+
+  it.skipIf(!sandboxed)('B1: a store that can’t be read, or of another shape, fails closed with its plain line: no refresh, nothing started, no value in the line', async () => {
+    const token = fakeToken()
+    for (const raw of [`{"claudeAiOauth":{"accessToken":"${token}"}}`, 'not json at all']) {
+      plantSignIn({ raw })
+      const copy = freshCopy()
+      const r = await round(copy, { mode: 'edit', edits: { 'src/never.ts': 'x\n' } })
+      expect(r).toMatchObject({ end: 'failed', error: SIGN_IN_UNREADABLE, toolUses: [], transcript: '' })
+      expect(started(copy)).toBe(false)
+      expect(fs.existsSync(path.join(refreshDir(copy), 'tmp', 'refresh-record.json'))).toBe(false)
+    }
+    plantSignIn()
+  }, 120_000)
+
+  // Review 7b sign-in, S2: the refresh's own time limit and Stop both end it, and leave nothing behind.
+  it.skipIf(!sandboxed)('S2: a refresh that hangs ends at its time limit (no answer), its process gone; Claude Code never starts', async () => {
+    plantSignIn({ expiresAt: shortly() })
+    const copy = freshCopy()
+    const t0 = performance.now()
+    const r = await withStub({ refresh: 'hang' }, () => round(copy, { mode: 'default' }, { refreshMs: 1500 }))
+    expect(r).toMatchObject({ end: 'failed', error: SIGN_IN_NO_ANSWER })
+    expect(performance.now() - t0).toBeLessThan(budget(20_000))
+    const pid = Number(readSource(path.join(refreshDir(copy), 'tmp', 'refresh-pid')))
+    expect(pid).toBeGreaterThan(0)
+    await new Promise(res => setTimeout(res, 300))
+    expect(() => process.kill(pid, 0)).toThrow()
+    expect(started(copy)).toBe(false)
+  }, 120_000)
+
+  it.skipIf(!sandboxed)('S2: Stop during a hanging refresh ends the round as stopped at once; Claude Code never starts; its process gone', async () => {
+    plantSignIn({ expiresAt: shortly() })
+    const copy = freshCopy()
+    const ac = new AbortController()
+    const r = await withStub({ refresh: 'hang' }, async () => {
+      const p = round(copy, { mode: 'default' }, { signal: ac.signal, refreshMs: 60_000 })
+      const pidFile = path.join(refreshDir(copy), 'tmp', 'refresh-pid')
+      const until = performance.now() + budget(20_000)
+      while (!fs.existsSync(pidFile) && performance.now() < until) await new Promise(res => setTimeout(res, 50))
+      const t0 = performance.now()
+      ac.abort()
+      const out = await p
+      expect(performance.now() - t0).toBeLessThan(budget(5000))
+      return out
+    })
+    expect(r.end).toBe('stopped')
+    const pid = Number(readSource(path.join(refreshDir(copy), 'tmp', 'refresh-pid')))
+    await new Promise(res => setTimeout(res, 300))
+    expect(() => process.kill(pid, 0)).toThrow()
+    expect(started(copy)).toBe(false)
+  }, 120_000)
+
+  // Review 7b sign-in, item 7: a FAKE token, planted in the store, is in none of the places it must
+  // never be. The positive side: the round's Claude Code got it (its sha256, never its value).
+  it.skipIf(!sandboxed)('no leak: the token is in no argv, transcript, answer, reason, run_events or llm_calls row, nor in the copy; only the round’s Claude Code has it', async () => {
+    const { token } = plantSignIn({ expiresAt: shortly() })
+    const copy = freshCopy()
+    const spawned: string[][] = []
+    const r = await withStub({ refresh: 'ok', renew: { expiresAt: Date.now() + 8 * 3600_000, files: stores() } }, () =>
+      round(copy, { mode: 'edit', edits: { 'src/a.ts': 'export const a = 1\n' } }, { onSpawn: (file, args) => spawned.push([file, ...args]) }))
+    expect(r.end).toBe('done')
+    expect(spawned).toHaveLength(1)
+    expect(spawned[0].join('\0')).not.toContain(token)
+    expect(spawned[0].join('\0')).not.toContain('MARKOS-FAKE-TOKEN')
+    // Under bubblewrap the --setenv comes from descriptor 3 (--args 3), never argv.
+    if (process.platform === 'linux') { expect(spawned[0]).toContain('--args'); expect(spawned[0]).not.toContain(SIGN_IN_VAR) }
+    for (const t of [r.transcript, r.text, r.error ?? '', JSON.stringify(r.toolUses)]) expect(t).not.toContain(token)
+    const events = await db().from('run_events').select('*').eq('run_id', runId)
+    const calls = await db().from('llm_calls').select('*').eq('run_id', runId)
+    expect(JSON.stringify(events.data)).not.toContain(token)
+    expect(JSON.stringify(calls.data)).not.toContain(token)
+    const walk = (d: string): string[] => fs.readdirSync(d, { withFileTypes: true }).flatMap(e => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]))
+    for (const f of walk(copy.work)) expect(readSource(f), f).not.toContain(token)
+    // Everything the round and the refresh left in their folders: the records hold hashes and names only.
+    for (const f of [...walk(runPlace(copy, root, 'agent').tmp), ...walk(refreshDir(copy))]) expect(readSource(f), f).not.toContain(token)
+    expect((recordOf(copy) as { tokenSha256?: string }).tokenSha256).toBe(sha(token))
+    expect(refreshRecordOf(copy).tokenSha256).toBeNull()
+  }, 120_000)
+
+  it.skipIf(!sandboxed)('no leak: an answer that carries the token itself has it hidden', async () => {
+    const { token } = plantSignIn()
+    const r = await round(freshCopy(), { mode: 'leak-token' })
+    expect(r.end).toBe('done')
+    expect(r.text).toBe('My sign-in is [hidden].')
+    expect(r.transcript).not.toContain(token)
+    const calls = await db().from('llm_calls').select('*').eq('run_id', runId)
+    expect(JSON.stringify(calls.data)).not.toContain(token)
+  }, 120_000)
+
+  it('C: a sign-in that runs out during the round ends it failed, with that reason: the shape seen for real (authentication_failed) and the assumed 401 alike', async () => {
+    for (const mode of ['expired', 'expired401']) {
+      const r = await round(freshCopy(), { mode })
+      expect(r.end, mode).toBe('failed')
+      expect(r.error, mode).toBe(SIGN_IN_RAN_OUT)
+    }
   }, 120_000)
 
   it('limit: the round ends waiting for the plan', async () => {

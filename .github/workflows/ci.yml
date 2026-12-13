@@ -17,8 +17,8 @@ jobs:
         # run weekly in mac-arm.yml, where a long queue can't turn every push red.
         os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
-    # The install (up to 15) and the tests (up to 30) alone can pass 40 minutes on a slow runner.
-    timeout-minutes: 60
+    # The install (up to 15) and the tests (up to 45) alone can pass 60 minutes on a slow runner.
+    timeout-minutes: 75
     env:
       MARKOS_HOME: ${{ github.workspace }}/../markos-home
       MARKOS_SHORTCUT_DIR: ${{ github.workspace }}/../desktop
@@ -85,8 +85,9 @@ jobs:
           bwrap --ro-bind / / --unshare-all true || sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           bwrap --ro-bind / / --unshare-all true
       - name: tests
-        # About 12 minutes on an 8 GB Mac; Windows runners are slower, so twice that is allowed.
-        timeout-minutes: 30
+        # About 12 minutes on an 8 GB Mac; Windows and Intel Mac runners are slower (macos-15-intel
+        # passed every test in 30 minutes on 13 Dec 2026, at the limit), so up to 45 is allowed.
+        timeout-minutes: 45
         run: npm test
       - name: uninstall removes the app and the shortcut, keeps the data; a second run finds nothing
         # Last, because the tests use the database programs it removes. The test database runs on

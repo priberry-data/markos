@@ -193,8 +193,12 @@ export async function maybePropose(): Promise<string[]> {
  * The trial line on a tile and in the seat room: "Trial · 3 of 14 full nights", the full nights
  * counted so far (6a review): 0 before the first one, never "night 1" twice.
  */
-export function trialLine(s: { trial_started_at?: string | null; trial_kept_at?: string | null; trial_nights?: string[] | null; trial_extended?: boolean | null; origin?: string; status?: string }): string | null {
-  if (s.origin !== 'founder' || s.status === 'retired' || !s.trial_started_at || s.trial_kept_at) return null
+export function trialLine(s: { trial_started_at?: string | null; trial_kept_at?: string | null; trial_nights?: string[] | null; trial_extended?: boolean | null; origin?: string; status?: string; preflight_state?: string | null; preflight_reason?: string | null }): string | null {
+  if (s.origin !== 'founder' || s.status === 'retired') return null
+  // The AI Engineer's preflight (7b-1, D90), whether or not its trial is still running.
+  if (s.preflight_state === 'running') return 'Trial · preflight running'
+  if (s.preflight_state === 'failed') return `Off · preflight failed: ${s.preflight_reason ?? 'no reason was saved'}`
+  if (!s.trial_started_at || s.trial_kept_at) return null
   const of = 14 + (s.trial_extended ? 7 : 0)
   const n = Math.min((s.trial_nights ?? []).length, of)
   return `${s.trial_extended ? 'Trial, extended' : 'Trial'} · ${n} of ${of} full nights`

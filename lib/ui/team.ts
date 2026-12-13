@@ -95,7 +95,7 @@ export interface RosterInput {
   activeThisWeek: SeatKey[]
   needs: Partial<Record<SeatKey, number>>
   /** Names and status from the seats table; lib/ui/seats.ts fills in anything missing. */
-  seats?: Array<{ key: string; name: string; title: string; status: string; reports_to?: string | null; origin?: string; trial_started_at?: string | null; trial_nights?: string[] | null; trial_extended?: boolean | null; trial_kept_at?: string | null; waiting_for?: string | null }>
+  seats?: Array<{ key: string; name: string; title: string; status: string; reports_to?: string | null; origin?: string; trial_started_at?: string | null; trial_nights?: string[] | null; trial_extended?: boolean | null; trial_kept_at?: string | null; waiting_for?: string | null; preflight_state?: string | null; preflight_reason?: string | null }>
 }
 
 export interface SeatTile extends SeatWord {

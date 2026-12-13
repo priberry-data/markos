@@ -10,6 +10,8 @@ export const SETTINGS_SECTIONS = [
   // Shown only once a repeat exists (week-one rule, Slice 4a-5).
   { id: 'repeats', label: 'Repeats' },
   { id: 'connections', label: 'Connections' },
+  // Shown only while the AI Engineer is on the team (Slice 7b-3).
+  { id: 'ai-engineer', label: 'AI Engineer' },
   { id: 'spend', label: 'Spend and caps' },
   { id: 'away', label: 'Away and Pause' },
   { id: 'backups', label: 'Backups' },

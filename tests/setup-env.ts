@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterAll } from 'vitest'
 import { readSource } from './source'
+import { plantSignIn, setFakeSecurity } from './helpers/sign-in'
 
 // Tests run against a SEPARATE test database (test-db/, ports 563xx), never the
 // founder's live data. scripts/test-db.sh starts it if needed and prints its keys.
@@ -82,6 +83,15 @@ process.env.GIT_CONFIG_GLOBAL = path.join(guard, 'empty-gitconfig')
 fs.writeFileSync(process.env.GIT_CONFIG_GLOBAL, '')
 process.env.GIT_CONFIG_NOSYSTEM = '1'
 process.env.MARKOS_CLAUDE_BIN = path.join(repo, 'tests', 'stubs', 'claude-always-fails.mjs')
+// Review 7b sign-in: Claude Code's sign-in store is read by MarkOS outside the sandbox. Every test
+// file gets a FAKE one that lasts 8 hours: a stand-in `security` in the guard's folder (a Mac) and
+// $HOME/.claude/.credentials.json in the guard's home (Linux). The real store is never read in the
+// tests (lib/engineer/sign-in.ts refuses it there), except by the one-off manual check with the real
+// Claude Code (MARKOS_REAL_CLAUDE=1), which gets no stand-in.
+if (process.env.MARKOS_REAL_CLAUDE !== '1') {
+  setFakeSecurity(path.join(guard, 'security'))
+  plantSignIn()
+}
 /** The guard's own folder, for tests/guard.test.ts. */
 process.env.MARKOS_TEST_GUARD = guard
 const dropGuard = () => { try { fs.rmSync(guard, { recursive: true, force: true }) } catch { /* already gone */ } }

@@ -81,12 +81,15 @@ export const WRITE_IT = 'Write it in the Ask bar'
  * A hire proposal (6a-3): Approve (or Start, for one that waited for a trial place) · Not now ·
  * No. A planned role has no Approve. No Edit: the roles are fixed.
  */
-export function HireActions({ itemKey, title, planned = false, start = false }: { itemKey: string; title: string; planned?: boolean; start?: boolean }) {
+export function HireActions({ itemKey, title, planned = false, start = false, blocked = false }: { itemKey: string; title: string; planned?: boolean; start?: boolean; blocked?: boolean }) {
   const { busy, answer } = useAnswer(itemKey)
   return (
     <div role="group" aria-label={`Your answer: ${title}`} className="flex flex-wrap items-center gap-2">
       {planned
         ? <span className="text-sm text-mk-muted">Planned · in a later release</span>
+        // The AI Engineer (7b-1, D89): Approve appears only when every check above passed.
+        : blocked
+        ? <span className="text-sm text-mk-muted">Approve appears when every check above passes</span>
         : <button type="button" className={primary} disabled={busy !== null} onClick={() => answer('approve')}>{busy === 'approve' && <Dot />}{start ? 'Start' : 'Approve'}</button>}
       <button type="button" className={plain} disabled={busy !== null} onClick={() => answer('not_now')}>{busy === 'not_now' && <Dot />}Not now</button>
       {!start && <button type="button" className={quiet} disabled={busy !== null} onClick={() => answer('no')}>{busy === 'no' && <Dot />}No</button>}

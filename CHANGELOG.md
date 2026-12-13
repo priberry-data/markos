@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased: An AI Engineer that prepares code changes
+
+- **Add an AI Engineer.** It prepares code changes in its own copy of one repo you pick, and runs your tests on them. You open each pull request and merge on GitHub.
+- **It has no shell and no web tools.** Your tests run in a sandbox with networking switched off.
+- **Its GitHub token stays with MarkOS’s own code, and a pull request opens only when you click.**
+- **It runs on Claude Code only,** signed in with your Claude plan. The one Claude Code process it runs gets a short-lived Claude sign-in token through its environment, never on a command line; nothing else it runs gets it.
+- **Windows:** through WSL2. Its process handling is checked automatically; it hasn’t been tried on a real Windows PC yet.
+- **Not tried against a live repo yet:** pull requests were checked against a stand-in GitHub with hand-written responses.
+
 ## Unreleased: Support, a read-only inbox, GitHub and Stripe numbers, and your notes
 
 - **Support sorts customer emails and drafts replies.** It stays off until you paste an email or connect an inbox. You send each reply from your own mail app: MarkOS never sends one.
@@ -14,7 +23,7 @@
 ## Unreleased: Add a role, tabs for each product, and numbers to watch
 
 - **Add a role when the work needs one.** Myra suggests it with what it would cost, and nothing joins the team until you click Approve.
-- **Five roles are ready to add:** Designer, Community Manager, Recruiter, Legal & Compliance and Security. An AI Engineer is planned.
+- **Five roles are ready to add:** Designer, Community Manager, Recruiter, Legal & Compliance and Security. An AI Engineer is a sixth, on Claude Code only.
 - **Every new role starts with a trial of 14 full nights.** At the end you choose Keep, Extend or Retire.
 - **With a second product, each one gets its own tabs:** Overview, Marketing, Users, Code and Goals.
 - **With a product database connected, Analytics suggests up to 5 numbers to watch each week.** Once you approve them, they rerun each night the shift runs in full, without an AI call, and any number past its watch-out line shows on the Monday page.
