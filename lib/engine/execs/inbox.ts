@@ -3,7 +3,7 @@ import { templateFor } from '@/lib/company/templates'
 import { readSourceRef, sourceHref } from '@/lib/company/brief-sources'
 import { NO_SEARCH_DETAIL } from '../agents/research'
 import { chipDue, openDecisions, rankDecisions, withdrawLabel, type DecisionRow } from '@/lib/company/decisions'
-import { engineerCanTry, gapFix, gapIdOf, gapOptions, gapsByIds, type GapRow } from '@/lib/company/gaps'
+import { calendarCanMake, engineerCanTry, gapFix, gapIdOf, gapOptions, gapsByIds, type GapRow } from '@/lib/company/gaps'
 import { engineerReady } from '@/lib/company/seats'
 import { changeCard } from '@/lib/ui/code-change'
 import { settingsHref } from '@/lib/ui/settings'
@@ -18,7 +18,7 @@ import { windowsEngineerLabel } from '@/lib/ui/windows-label'
 
 export interface InboxItem {
   key: string
-  kind: 'goals' | 'decision' | 'code_change' | 'clarify' | 'question' | 'gap' | 'health' | 'hire' | 'trial' | 'scorecard' | 'warning' | 'profile' | 'strategy' | 'posts' | 'outreach' | 'pitches' | 'customer_emails' | 'todo' | 'bug' | 'setup'
+  kind: 'goals' | 'decision' | 'code_change' | 'clarify' | 'question' | 'gap' | 'health' | 'hire' | 'trial' | 'scorecard' | 'memory' | 'warning' | 'profile' | 'strategy' | 'posts' | 'outreach' | 'pitches' | 'customer_emails' | 'todo' | 'bug' | 'setup'
   title: string
   detail: string
   product: { id: string; name: string } | null
@@ -78,6 +78,13 @@ export interface InboxItem {
   }
   /** An unmarked write_code gap while the AI Engineer is ready (7b-2, D93): "Have the AI Engineer try it". */
   engineerGap?: string
+  /** An unmarked calendar gap (7c-1, D106): "Make a calendar file", from words you type. */
+  calendarGap?: string
+  /**
+   * What the team remembers (7c-4, D109): the card's version (Apply sends it back) and its changes,
+   * each with the role, the line and where it came from. Code text and the lines you'd apply.
+   */
+  memory?: { version: string; changes: Array<{ kind: 'add' | 'remove'; seat: string; line: string; source: string; href: string | null; web: boolean }> }
 }
 
 /** Decisions shown at the top of Needs you; the rest wait under "(n) more waiting". */
@@ -175,6 +182,7 @@ export async function inboxItems(): Promise<InboxItem[]> {
         ...common, kind: 'gap', title: d.question, tainted: marked, href: ask, directiveId: d.directive_id ?? undefined,
         detail: marked ? 'Say how you want to handle it in your own words, or say No' : g.why,
         options: opts.map(o => o.label), optionKeys: opts.map(o => o.action), ...(fix ? { fix } : {}), ...(engineerGap ? { engineerGap: g.id } : {}),
+        ...(calendarCanMake(g, { marked }) ? { calendarGap: g.id } : {}),
       })
     } else if (d.kind === 'hire') {
       // A hire proposal (6a-3, D62): code text only, with fixed buttons (Approve · Not now · No).
@@ -307,6 +315,22 @@ export async function inboxItems(): Promise<InboxItem[]> {
     })
   }
 
+  // What the team remembers (7c-4, D109): at most one card, Apply · Not now, listing every change
+  // it would make. Nothing changes until you apply it.
+  const { memoryCard, memoryCardTitle } = await import('@/lib/company/memory')
+  const mem = await memoryCard().catch(() => null)
+  if (mem) {
+    const { seatName } = await import('@/lib/ui/seats')
+    items.push({
+      key: `memory:${mem.proposalId}`, kind: 'memory', title: memoryCardTitle(mem.changes.length),
+      detail: 'Nothing changes until you apply them. Each line shows where it came from.', product: null, count: 1, href: hrefFor('team'),
+      memory: {
+        version: mem.version,
+        changes: mem.changes.map(c => ({ kind: c.kind, seat: seatName(c.seat) ?? c.seat, line: c.line, source: c.source.label, href: c.source.href, web: c.source.web })),
+      },
+    })
+  }
+
   // A product saved on onboarding's screen 2 and never given a goal (Slice 5b-3): one card each,
   // which opens screen 3. It has no Not now: the product does nothing until it is done.
   const { setupRows, setupHref, SETUP_CARD } = await import('@/lib/company/onboarding')
@@ -314,7 +338,7 @@ export async function inboxItems(): Promise<InboxItem[]> {
     items.push({ key: `setup-goal:${p.id}`, kind: 'setup', title: SETUP_CARD, detail: `${p.name} does nothing until it has a goal`, product: { id: p.id, name: p.name }, count: 1, href: setupHref(p.id) })
   }
 
-  const order: InboxItem['kind'][] = ['goals', 'decision', 'warning', 'strategy', 'scorecard', 'todo', 'profile', 'bug', 'setup', 'pitches', 'customer_emails', 'posts', 'outreach']
+  const order: InboxItem['kind'][] = ['goals', 'decision', 'warning', 'strategy', 'scorecard', 'memory', 'todo', 'profile', 'bug', 'setup', 'pitches', 'customer_emails', 'posts', 'outreach']
   // Every decision kind shares one place, so their own ranking (rankDecisions) stands.
   const rank = (k: InboxItem['kind']) => order.indexOf(k === 'clarify' || k === 'question' || k === 'gap' || k === 'health' || k === 'hire' || k === 'trial' || k === 'code_change' ? 'decision' : k)
   return items.sort((a, b) => rank(a.kind) - rank(b.kind))

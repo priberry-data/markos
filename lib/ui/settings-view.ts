@@ -9,8 +9,8 @@ import { db } from '@/lib/db'
 import { now } from '@/lib/utils/clock'
 import { getActiveProduct } from '@/lib/products/active'
 import { AGENTS, AGENT_KEYS, MODEL_CHOICES, OPEN_PROVIDERS, modelFor, parseRef, refToString, teamDefault } from '@/lib/llm/models'
-import { listSeats, loadModelOverrides } from '@/lib/company/seats'
-import { RETIRED_AGENT_KEYS } from '@/lib/engine/schemas'
+import { ENGINEER_DEFAULT_MODEL, listSeats, loadModelOverrides, type Seat } from '@/lib/company/seats'
+import { ENGINEER_KEY, RETIRED_AGENT_KEYS, isHireKey } from '@/lib/engine/schemas'
 import { aiStatus, modelLabel } from '@/lib/llm/ai-status'
 import type { AiStatus } from '@/lib/llm/presets'
 import { billedCapFrom, modelPriceUnknown } from '@/lib/company/spend'
@@ -65,6 +65,11 @@ export interface ModelChoice { value: string; label: string }
 /** place: where the seat's model runs, in words ("on this computer"), or null when there's nothing to say. */
 /** tripped: why the seat breaker turned it off (Slice 4b-4), or null. */
 export interface SeatModel { key: string; name: string; title: string; current: string; place?: string | null; tripped?: string | null }
+/**
+ * A role you added, on its own row in Advanced (Slice 7c-2, D107): its pick is saved to its own seat
+ * row. `claudeOnly`: the AI Engineer, which offers Claude Code models only.
+ */
+export interface HiredModel extends SeatModel { claudeOnly?: boolean }
 
 /** Keep everything on this computer (Slice 4a-1), read from ai-policy.json, not the env alone. */
 export interface KeepLocalView {
@@ -124,17 +129,24 @@ export interface SettingsView {
   fallback?: FallbackView
   /** Your repeats; absent until one exists (week-one rule). */
   repeats?: RepeatView[]
+  /** Slice 7c-1: Settings → Calendar: the combined file's place, how many dates it holds, and the events you typed. */
+  calendar?: CalendarView
   /** Slice 7b-3: Settings → AI Engineer, while it is on the team; absent otherwise. */
   engineer?: EngineerSettingsView
   products: { count: number; active: ProductSummary | null }
   advanced: {
     seats: SeatModel[]
+    /** Slice 7c-2: each role you added that isn't retired, with its model. */
+    hired?: HiredModel[]
     models: ModelChoice[]
     rulesFor: { id: string; name: string } | null
     rules: HouseRule[]
     you: { name: string; role: string; company: string; replyTo: string }
   }
 }
+
+/** Settings → Calendar (7c-1, D106). */
+export interface CalendarView { file: string; dates: number; typed: Array<{ id: string; title: string; startsAt: string; minutes: number }> }
 
 /** Settings → AI Engineer (7b-3): the attribution opt-in (D98) and its copies with their size (D116). */
 export interface EngineerSettingsView {
@@ -177,7 +189,9 @@ export async function settingsView(): Promise<SettingsView> {
   const team = modelFor('chief_of_staff')
   const inUse = [team, ...AGENT_KEYS.map(k => modelFor(k))]
   // Every model in use shows in the per-seat lists, plus the team's own AI.
-  const extra = inUse.filter(r => OPEN_PROVIDERS.includes(r.provider))
+  // A role you added may run on a model of its own (7c-2): it is offered on every row too.
+  const hiredRefs = seatRows.filter(s => isHireKey(s.key) && s.status !== 'retired' && s.model).map(s => parseRef(s.model)).filter((r): r is ModelRef => !!r)
+  const extra = [...inUse, ...hiredRefs].filter(r => OPEN_PROVIDERS.includes(r.provider))
   const models: ModelChoice[] = [
     ...MODEL_CHOICES.map(m => ({ value: refToString(m.ref), label: m.label })),
     ...[...new Set(extra.map(refToString))].map(v => ({ value: v, label: modelLabel(extra.find(r => refToString(r) === v)!) })),
@@ -215,6 +229,7 @@ export async function settingsView(): Promise<SettingsView> {
     tests: modelTests(),
     fallback: await fallbackView(),
     repeats: await repeatsView(),
+    calendar: await calendarView(),
     ...(seatRows.some(s => s.key === 'ai_engineer' && s.status !== 'retired') ? { engineer: await engineerView(profile?.engineer_says_ai === true) } : {}),
     products: {
       count: count ?? 0,
@@ -223,11 +238,37 @@ export async function settingsView(): Promise<SettingsView> {
     advanced: {
       seats: AGENT_KEYS.filter(k => k !== 'assistant' && !RETIRED_AGENT_KEYS.includes(k) && (k !== 'platform' || securityOnTeam)).map(k => ({ key: k, name: AGENTS[k].name, title: plainRole(AGENTS[k].title), current: refToString(modelFor(k)), place: placeWords(whereItRuns(modelFor(k))), tripped: tripped.get(k) ?? null }))
         .map(r => (r.key === 'platform' ? { ...r, name: 'Security', title: SECURITY_TITLE } : r)),
+      hired: hiredRows(seatRows, tripped),
       models,
       rulesFor: product ? { id: product.id, name: product.name } : null,
       rules: (rules ?? []) as HouseRule[],
       you: { name: profile?.name ?? '', role: profile?.role ?? '', company: profile?.company ?? '', replyTo: profile?.sender_email ?? '' },
     },
+  }
+}
+
+/**
+ * Advanced's rows for the roles you added (7c-2, D107), each with the model its work uses: its own
+ * pick, else the model of the AI key it runs as. The AI Engineer's is Claude Code's, Sonnet unless
+ * picked. Call after the seats' models are loaded.
+ */
+export function hiredRows(seats: Array<Pick<Seat, 'key' | 'name' | 'title' | 'runs_as' | 'model' | 'status' | 'origin'>>, tripped: Map<string, string> = new Map()): HiredModel[] {
+  return seats.filter(s => isHireKey(s.key) && s.origin === 'founder' && s.status !== 'retired').map(s => {
+    const engineer = s.key === ENGINEER_KEY
+    const current = engineer ? (s.model?.startsWith('claude-code:') ? s.model : ENGINEER_DEFAULT_MODEL) : s.model ?? refToString(modelFor(s.runs_as))
+    const ref = parseRef(current)
+    return { key: s.key, name: s.name, title: plainRole(s.title), current, place: ref ? placeWords(whereItRuns(ref)) : null, tripped: tripped.get(s.key) ?? null, ...(engineer ? { claudeOnly: true } : {}) }
+  })
+}
+
+/** Settings → Calendar (7c-1): read only; the file itself is written where a date changes. */
+export async function calendarView(): Promise<CalendarView | undefined> {
+  const c = await import('@/lib/company/calendar-file')
+  try {
+    const [events, typed] = await Promise.all([c.calendarEvents(), c.typedRows()])
+    return { file: c.calendarFile(), dates: events.length, typed: typed.map(t => ({ id: t.id, title: t.title, startsAt: t.starts_at, minutes: t.minutes })) }
+  } catch {
+    return undefined
   }
 }
 

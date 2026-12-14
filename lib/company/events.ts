@@ -98,7 +98,7 @@ export async function recordEvent(e: EventInput): Promise<void> {
 }
 
 /** What a note is about (the old team room's message kinds, and hand-offs that weren't passed on). */
-export type NoteAbout = 'report' | 'handoff' | 'move' | 'done' | 'failed' | 'issue' | 'meeting' | 'refused'
+export type NoteAbout = 'report' | 'handoff' | 'move' | 'done' | 'failed' | 'issue' | 'meeting' | 'refused' | 'test'
 
 /**
  * A note on the event log (Slice 3b-4): what the team room used to show, now in the thread and
@@ -120,6 +120,8 @@ export async function recordNote(n: {
   taintKind?: TaintKind | null
   /** Extra codes for the line (a refused hand-off's reason and task). */
   extra?: Record<string, unknown>
+  /** The seat run it belongs to, so the seat's room shows it while the run is live (7c-2). */
+  runId?: string | null
 }): Promise<void> {
   let tainted = n.tainted === true
   let taintKind: TaintKind | string | null = n.taintKind ?? null
@@ -140,7 +142,7 @@ export async function recordNote(n: {
   // hand-off from its report included): all of them are marked.
   if (n.seat === 'cx') { tainted = true; taintKind = taintKind ?? 'customer' }
   await recordEvent({
-    kind: 'note', seat: n.seat, taskId: n.taskId ?? null, directiveId, nightId,
+    kind: 'note', seat: n.seat, taskId: n.taskId ?? null, directiveId, nightId, runId: n.runId ?? null,
     data: { ...(n.extra ?? {}), about: n.about, text: n.text, ...(n.seats?.length ? { seats: n.seats } : {}) },
     tainted, taintKind: tainted ? taintKind ?? 'customer' : null,
   })

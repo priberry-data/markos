@@ -575,10 +575,23 @@ describe.skipIf(!!reason)(`one change end to end, with the stand-in in the real 
     mode({ mode: 'steps', steps: [FIX], sleepMs: 40_000 })
     const id = await startedAsk()
     const night = spendScope({ scope: 'night' })
-    const started = performance.now()
-    const line = await withSpend(night, () => runNext({ root, timeoutMs: 120_000, beforeRound: async () => { night.deadlineAt = Date.now() + 3000 } }))
+    // The round's own limit (120 s) is cut to the night's time left (8 s) when the round starts.
+    let roundStarted = 0
+    const run = withSpend(night, () => runNext({ root, timeoutMs: 120_000, beforeRound: async () => { roundStarted = performance.now(); night.deadlineAt = Date.now() + 8000 } }))
+    // Then the night ends while the round runs, well before the round's cut limit can end it. The
+    // deadline is wall-clock time and the round's limit a monotonic timer: once, in the Linux
+    // container, the timer won by a hair and the round read as one that ran too long (departures
+    // item 116). With the deadline a minute gone when the limit ends the round, no clock can disagree.
+    let ended: string | null = null
+    void run.then(l => { ended = l }, () => { ended = 'threw' })
+    while (ended === null && (await row(id)).flags?.stage !== STAGES.round(1)) await new Promise(r => setTimeout(r, 50))
+    expect(roundStarted, `the run ended before its round: ${ended}`).toBeGreaterThan(0)
+    night.deadlineAt = Date.now() - 60_000
+    const line = await run
     expect(line).toBe(NIGHT_OVER)
-    expect(performance.now() - started).toBeLessThan(35_000)
+    // Timed from the round's start, not from runNext's: the copy, the baseline tests and the
+    // sandbox's first check come before the round, and under CPU load the whole run once took 39 s.
+    expect(performance.now() - roundStarted).toBeLessThan(35_000)
     expect(await row(id)).toMatchObject({ state: 'queued', rounds: 0, commit_sha: null })
   }, 240_000)
 

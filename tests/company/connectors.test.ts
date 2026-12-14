@@ -2,8 +2,11 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { db } from '@/lib/db'
 import { githubNumbers, issueTitles } from '@/lib/company/connectors/github'
 import { CANCELLED_UNREAD_LABEL, CAPPED_LABEL, LIVE_UNREAD_LABEL, STRIPE_VERSION, monthly, readStripe, stripeLabel, stripeNumbers, type StripeSub } from '@/lib/company/connectors/stripe'
-import { connectorFacts, githubLine, latestSnapshot, metricAtLeast, metricMissing, metricValue, readConnections, stripeLine, watchMetric } from '@/lib/company/connectors/snapshots'
-import { CLASSIC_TOKEN_REFUSED, SECRET_KEY_REFUSED, githubTokenProblem, stripeKeyProblem, testService } from '@/lib/company/connections'
+import { connectorFacts, connectorPanels, githubLine, latestSnapshot, metricAtLeast, metricMissing, metricValue, plausibleLine, readConnections, stripeLine, watchMetric } from '@/lib/company/connectors/snapshots'
+import { plausibleNumbers, readPlausible, topSources } from '@/lib/company/connectors/plausible'
+import { PLAUSIBLE_HOST_REFUSED, PLAUSIBLE_KEY_SHAPE } from '@/lib/company/key-shapes'
+import { liveSecrets } from '@/lib/company/secret-scan'
+import { CLASSIC_TOKEN_REFUSED, SECRET_KEY_REFUSED, connectService, connectionsView, githubTokenProblem, stripeKeyProblem, testService } from '@/lib/company/connections'
 import { OutsideError, outsideGet } from '@/lib/company/outside-fetch'
 import { deleteOutsideKey, writeOutsideKey } from '@/lib/company/outside-keys'
 import { execFacts } from '@/lib/engine/execs/exec-facts'
@@ -73,6 +76,7 @@ afterAll(async () => {
   await resetControls()
   deleteOutsideKey(productId, 'github')
   deleteOutsideKey(productId, 'stripe')
+  deleteOutsideKey(productId, 'plausible')
   await db().from('products').delete().eq('id', productId)
 })
 
@@ -391,14 +395,16 @@ describe('reading, by code, GET only', () => {
     expect(money).toContain('test data')
     expect(money).toContain('USD: MRR 49.50, 1 active subscriptions')
     expect(money).toContain('EUR: MRR 100.00')
-    expect(await connectorFacts('data', productId)).toBe(money)
+    // Analytics gets Stripe and, since 7c-3, Plausible's line (not connected here).
+    expect(await connectorFacts('data', productId)).toBe(`${money}\nPlausible: not connected`)
     expect(money).not.toContain(RK_TEST)
     // A report line citing MRR: every number in it is in the facts.
     const cited = 'MRR is 49.50 USD across 1 active subscriptions.'
     for (const num of cited.match(/\d+(\.\d+)?/g)!) expect(money).toContain(num)
-    // Engineering gets GitHub, not Stripe; Marketing gets neither.
+    // Engineering gets GitHub, not Stripe; Marketing gets neither, only Plausible's line (7c-3).
     expect(await connectorFacts('cto', productId)).toMatch(/^GitHub/)
-    expect(await connectorFacts('cmo', productId)).toBeNull()
+    expect(await connectorFacts('cmo', productId)).toBe('Plausible: not connected')
+    expect(await connectorFacts('cx', productId)).toBeNull()
   })
 
   it('without a key the seat reads "not connected"; a broken read says why in code\'s words and fails nothing', async () => {
@@ -466,9 +472,231 @@ describe('the scorecard watches a connector number at 0 calls', () => {
 
   // The night's order (connections before the reports) is checked by running nights: night-6b.test.ts (7a-0).
   it('the connection readers make no write request and log nothing (source pin)', () => {
-    for (const f of ['lib/company/connectors/github.ts', 'lib/company/connectors/stripe.ts']) {
+    for (const f of ['lib/company/connectors/github.ts', 'lib/company/connectors/stripe.ts', 'lib/company/connectors/plausible.ts', 'lib/company/connectors/snapshots.ts']) {
       const src = readSource(f)
-      expect(src, f).not.toMatch(/\bfetch\(|method:\s*'(POST|PUT|PATCH|DELETE)'|console\./)
+      expect(src, f).not.toMatch(/\bfetch\(|method:\s*'(POST|PUT|PATCH|DELETE)'|console\.|child_process|\bspawn(Sync)?\(|\bexecFile(Sync)?\(|(?<!\.)\bexec(Sync)?\(/)
     }
+  })
+})
+
+// ---- Plausible read (Slice 7c-3, D108) --------------------------------------------------------
+// A stand-in Plausible: hand-written answers, by path, no network. The key is FAKE and built at run
+// time; it must reach the Authorization header and nothing else: never the address, a snapshot, a
+// seat's facts, an answer, an error or a log line.
+describe('Plausible read (7c-3, D108): numbers only', () => {
+  const PL_KEY = ['plFAKE', 'key', '7c3', 'Zz09'.repeat(10)].join('-')
+  const PL_SITE = 'example.com'
+  const agg = (v: Record<string, unknown>) => ({ results: Object.fromEntries(Object.entries(v).map(([k, x]) => [k, { value: x }])), meta: { note: PLANTED } })
+  const WEEK = { visitors: 120, visits: 150, pageviews: 400, bounce_rate: 45, visit_duration: 72 }
+  const MONTH = { visitors: 530, visits: 700, pageviews: 1900, bounce_rate: 51.5, visit_duration: 64 }
+  const SOURCES = { results: [{ source: PLANTED, visitors: 40 }, { source: 'Google', visitors: 30 }, { source: 'News\nletter', visitors: 2 }, { source: 7, visitors: 1 }] }
+  function plausibleRoutes(url: URL): Response {
+    if (url.pathname === '/api/v1/stats/aggregate') return json(agg(url.searchParams.get('period') === '7d' ? WEEK : MONTH))
+    if (url.pathname === '/api/v1/stats/breakdown') return json(SOURCES)
+    return json({ error: 'not found' }, 404)
+  }
+  const connect = (extra: Record<string, unknown> = {}) => connectService(productId, 'plausible', { site: PL_SITE, key: PL_KEY, ...extra })
+
+  // Only Plausible is connected in this block, so every request counted is Plausible's.
+  beforeAll(() => {
+    deleteOutsideKey(productId, 'github')
+    deleteOutsideKey(productId, 'stripe')
+  })
+
+  afterEach(async () => {
+    deleteOutsideKey(productId, 'plausible')
+    await resetControls()
+  })
+
+  it('the numbers, pure: five metrics for 7 and 30 days, and nothing else from the answer; a value that isn’t a number is unknown, never 0', () => {
+    const n = plausibleNumbers({ d7: agg(WEEK), d30: agg(MONTH) })
+    expect(n).toEqual({ d7: WEEK, d30: MONTH })
+    expect(JSON.stringify(n)).not.toContain(PLANTED)
+    const odd = plausibleNumbers({ d7: agg({ visitors: `9999 ${PLANTED}`, visits: -1, pageviews: Number.NaN, bounce_rate: 140, visit_duration: 71.6 }), d30: { results: [PLANTED] } })
+    expect(odd.d7).toEqual({ visitors: null, visits: null, pageviews: null, bounce_rate: null, visit_duration: 72 })
+    expect(odd.d30).toEqual({ visitors: null, visits: null, pageviews: null, bounce_rate: null, visit_duration: null })
+    expect(plausibleLine({ source: 'plausible', taken_at: '2027-01-15T02:00:00.000Z', numbers: odd, titles: [], label: null, error: null }, true)).toContain('unknown visitors')
+    // Top sources: names only, one line each, at most 10; anything that isn't text is dropped.
+    expect(topSources(SOURCES)).toEqual([PLANTED, 'Google', 'News letter'])
+    expect(topSources({ results: Array.from({ length: 30 }, (_, i) => ({ source: `s${i}` })) })).toHaveLength(10)
+    expect(topSources({ results: PLANTED })).toEqual([])
+  })
+
+  it('fix round 1 (review data N7): a reading missing its 7- or 30-day numbers says unknown, never throws', () => {
+    const n = plausibleNumbers({ d7: agg(WEEK), d30: agg(MONTH) })
+    const missing = (numbers: unknown) => plausibleLine({ source: 'plausible', taken_at: '2027-01-15T02:00:00.000Z', numbers: numbers as never, titles: [], label: null, error: null }, true)
+    expect(missing({ d7: n.d7 })).toContain('last 30 days unknown')
+    expect(missing({ d30: n.d30 })).toContain('last 7 days unknown')
+    expect(missing({ d7: n.d7 })).toContain('120 visitors')
+    // Verifier: one level in, a period missing a number (or holding something else) says unknown too.
+    const noVisitors: Record<string, unknown> = { ...n.d7 }
+    delete noVisitors.visitors
+    expect(missing({ d7: noVisitors, d30: {} })).toBe('Plausible (read 2027-01-15): last 7 days unknown visitors, 150 visits, 400 pageviews, bounce rate 45%, average visit 72 s; last 30 days unknown visitors, unknown visits, unknown pageviews, bounce rate unknown, average visit unknown')
+    expect(missing({ d7: { ...n.d7, visits: 'many' }, d30: n.d30 })).toContain('last 7 days 120 visitors, unknown visits')
+  })
+
+  it('fix round 1 (review F5, F6): Connect says what it saved, not that it read anything, and the team sees numbers only', async () => {
+    const out = await connect()
+    expect(out).toMatchObject({ ok: true })
+    const text = (out as { text: string }).text
+    expect(text).toBe(`Saved for ${PL_SITE}. MarkOS reads its numbers tonight, or when you press Refresh now; Test checks the key now. The team sees numbers only.`)
+    expect(readSource('components/settings/outside-connections.tsx')).toContain('The team sees these numbers only; the top sources are shown to you alone.')
+  })
+
+  it('not connected: the seats read "Plausible: not connected"', async () => {
+    expect(plausibleLine(null, false)).toBe('Plausible: not connected')
+    expect(await connectorFacts('cmo', productId)).toBe('Plausible: not connected')
+    expect(await connectorFacts('data', productId)).toContain('\nPlausible: not connected')
+  })
+
+  it('reads by GET from plausible.io with the key in the Authorization header only; a planted source name never reaches the facts; you see it, marked', async () => {
+    const saved = await connect()
+    expect(saved.ok).toBe(true)
+    expect(JSON.stringify(saved)).not.toContain(PL_KEY)
+    stub(plausibleRoutes)
+    const tested = await testService(productId, 'plausible')
+    expect(tested).toMatchObject({ ok: true })
+    expect(JSON.stringify(tested)).not.toContain(PL_KEY)
+    expect(JSON.stringify(tested)).not.toContain(PLANTED)
+    expect(requests.length).toBe(3)
+    for (const r of requests) {
+      expect(r.method).toBe('GET')
+      expect(r.url.startsWith('https://plausible.io/api/v1/stats/')).toBe(true)
+      expect(r.url).not.toContain(PL_KEY)
+      expect(new URL(r.url).searchParams.get('site_id')).toBe(PL_SITE)
+      expect(r.headers.authorization).toBe(`Bearer ${PL_KEY}`)
+      expect(Object.entries(r.headers).filter(([k]) => k !== 'authorization').some(([, v]) => v.includes(PL_KEY))).toBe(false)
+    }
+    const snap = await latestSnapshot(productId, 'plausible')
+    expect(snap!.numbers).toEqual({ d7: WEEK, d30: MONTH })
+    expect(snap!.titles).toEqual([PLANTED, 'Google', 'News letter'])
+    expect(JSON.stringify(snap!.numbers)).not.toContain(PLANTED)
+    // The whole stored row holds no key.
+    const { data: rows } = await db().from('connector_snapshots').select('*').eq('product_id', productId).eq('source', 'plausible')
+    expect(JSON.stringify(rows)).not.toContain(PL_KEY)
+    // Analytics and Marketing get the numbers, dated; never a source name, the site or the key.
+    for (const exec of ['data', 'cmo']) {
+      const facts = await execFacts(exec as 'data', productId, new Date(Date.now() - 7 * DAY * 1000), [])
+      expect(facts, exec).toContain('Plausible (read ')
+      expect(facts, exec).toContain('last 7 days 120 visitors, 150 visits, 400 pageviews, bounce rate 45%, average visit 72 s')
+      expect(facts, exec).toContain('last 30 days 530 visitors')
+      for (const never of [PLANTED, 'Google', 'News letter', PL_KEY]) expect(facts, exec).not.toContain(never)
+    }
+    // Engineering and Money don't get it.
+    expect(await connectorFacts('cto', productId)).not.toContain('Plausible')
+    expect(await connectorFacts('cfo', productId)).not.toContain('Plausible')
+    // The source names are marked text: an ask or a brief line that repeats one is outside words.
+    expect(await repeatsMarkedText([`Please do this: ${PLANTED}`])).toBe(true)
+    // Analytics' room shows the numbers and, for you only, the sources, labelled.
+    const panel = (await connectorPanels('data')).find(p => p.productId === productId)!
+    expect(panel).toMatchObject({ title: 'Plausible', connected: true, error: null })
+    expect(panel.lines[0]).toBe('Last 7 days: 120 visitors, 150 visits, 400 pageviews, bounce rate 45%, average visit 72 s')
+    expect(panel.titles).toContain(PLANTED)
+    // Fix round 1 (review F5): bounce rate and visit length aren't counts.
+    expect(panel.titlesLabel).toBe('Top sources in the last 30 days, from Plausible (for you; the team sees numbers only)')
+    expect(panel.metrics.map(m => m.metric)).toContain('plausible_visitors_7d')
+    // Settings shows the site, never the key; the key is a live secret the logs hide.
+    const row = connectionsView(productId).find(v => v.service === 'plausible')!
+    expect(row).toMatchObject({ connected: true, detail: PL_SITE })
+    expect(JSON.stringify(connectionsView(productId))).not.toContain(PL_KEY)
+    expect(liveSecrets({}, null)).toContain(PL_KEY)
+  })
+
+  it('a refused key: code’s words only; the key is in no error, snapshot, answer or log line', async () => {
+    await connect()
+    const logged: string[] = []
+    const spies = (['log', 'error', 'warn', 'info', 'debug'] as const).map(k => vi.spyOn(console, k).mockImplementation((...a: unknown[]) => { logged.push(a.map(String).join(' ')) }))
+    try {
+      stub(() => json({ error: `Invalid API key: ${PL_KEY}` }, 401))
+      const snaps = await readConnections(productId)
+      const pl = snaps.find(s => s.source === 'plausible')!
+      expect(pl.error).toBe('Plausible refused the key: it may be wrong, expired or removed.')
+      expect(JSON.stringify(snaps)).not.toContain(PL_KEY)
+      const tested = await testService(productId, 'plausible')
+      expect(tested).toEqual({ ok: false, error: 'Plausible refused the key: it may be wrong, expired or removed.' })
+      expect(plausibleLine(pl, true)).toBe('Plausible: couldn’t read · Plausible refused the key: it may be wrong, expired or removed.')
+      let err: unknown
+      try { await readPlausible(PL_SITE, PL_KEY) } catch (e) { err = e }
+      expect(err).toBeInstanceOf(OutsideError)
+      expect(`${(err as Error).message} ${String((err as Error).stack)} ${JSON.stringify(err)}`).not.toContain(PL_KEY)
+      expect(logged.join('\n')).not.toContain(PL_KEY)
+      // Never on a command line: MarkOS starts no process for Plausible.
+      expect(process.argv.join(' ')).not.toContain(PL_KEY)
+    } finally {
+      for (const s of spies) s.mockRestore()
+    }
+  })
+
+  it('a self-hosted Plausible: the typed https host is the only one read; http, this computer, an IP or a port is refused at Connect and nothing is saved', async () => {
+    expect((await connect({ host: 'https://Stats.Acme.io/' })).ok).toBe(true)
+    expect(connectionsView(productId).find(v => v.service === 'plausible')!.detail).toBe(`${PL_SITE} on stats.acme.io`)
+    stub(plausibleRoutes)
+    await readConnections(productId)
+    expect(requests.length).toBe(3)
+    expect(requests.every(r => r.method === 'GET' && r.url.startsWith('https://stats.acme.io/api/v1/stats/'))).toBe(true)
+    deleteOutsideKey(productId, 'plausible')
+    for (const host of ['http://stats.acme.io', 'localhost', 'stats.localhost', '127.0.0.1', '169.254.169.254', '[::1]', 'stats.acme.io:8443', 'me@stats.acme.io', 'stats.acme.io/x', 'nas.local']) {
+      const r = await connect({ host })
+      expect(r, host).toEqual({ ok: false, error: PLAUSIBLE_HOST_REFUSED })
+      expect(JSON.stringify(r)).not.toContain(PL_KEY)
+      expect(connectionsView(productId).find(v => v.service === 'plausible')!.connected, host).toBe(false)
+    }
+    // A key that isn't shaped like Plausible's, or a site that isn't a domain, is refused; the error never echoes it.
+    const bad = await connect({ key: `${PLANTED} short` })
+    expect(bad).toEqual({ ok: false, error: PLAUSIBLE_KEY_SHAPE })
+    expect((await connect({ site: 'http://example.com/path' })).ok).toBe(false)
+  })
+
+  it('a key file edited by hand to point at this computer: outsideGet refuses before any request', async () => {
+    writeOutsideKey(productId, 'plausible', { secret: PL_KEY, config: { site: PL_SITE, host: 'localhost' } }, new Date().toISOString())
+    // Every request counted here but the test database's own (http://127.0.0.1:<port>): the shared
+    // stub lets this computer's addresses through unrecorded, so it can't prove this.
+    const sent: string[] = []
+    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = new URL(String(input instanceof Request ? input.url : input))
+      if (url.protocol === 'http:' && url.hostname === '127.0.0.1') return realFetch(input, init)
+      sent.push(url.href)
+      return json({})
+    })
+    try {
+      const snap = (await readConnections(productId)).find(s => s.source === 'plausible')!
+      expect(snap.error).toBe('MarkOS refused an address it didn’t build for Plausible.')
+      expect(sent).toEqual([])
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('nothing is read while Paused', async () => {
+    await connect()
+    stub(plausibleRoutes)
+    await pause()
+    expect(await readConnections(productId)).toEqual([])
+    expect(requests).toEqual([])
+  })
+
+  it('a scorecard row watches a Plausible number at 0 calls, owned by Analytics, dated when Plausible was read', async () => {
+    await connect()
+    stub(plausibleRoutes)
+    await readConnections(productId)
+    vi.unstubAllGlobals()
+    await watchMetric(productId, 'plausible_visitors_7d')
+    await watchMetric(productId, 'plausible_bounce_rate_30d')
+    await expect(watchMetric(productId, 'plausible_sources_7d')).rejects.toThrow('There is no such number to watch.')
+    await rerunScorecards()
+    const { data: rows } = await db().from('scorecard_rows').select('metric, owner, label, last_value, last_error, last_run_at').eq('product_id', productId).like('metric', 'plausible_%').order('metric')
+    expect(rows!.map(r => [r.metric, r.owner, Number(r.last_value), r.last_error])).toEqual([['plausible_bounce_rate_30d', 'data', 51.5, null], ['plausible_visitors_7d', 'data', 120, null]])
+    expect(rows![1].label).toBe('Plausible: visitors, last 7 days')
+    expect(Date.parse(rows![1].last_run_at as string)).toBe(Date.parse((await latestSnapshot(productId, 'plausible'))!.taken_at))
+    // Disconnected: no number.
+    deleteOutsideKey(productId, 'plausible')
+    await rerunScorecards()
+    const { data: after } = await db().from('scorecard_rows').select('last_value, last_error').eq('product_id', productId).eq('metric', 'plausible_visitors_7d').single()
+    expect(after).toEqual({ last_value: null, last_error: 'Plausible isn’t connected' })
+    await db().from('scorecard_rows').delete().eq('product_id', productId).like('metric', 'plausible_%')
+  })
+
+  it('the night reads a product with Plausible only (source pin)', () => {
+    expect(readSource('lib/engine/execs/night.ts')).toContain("hasOutsideKey(p.id, 'plausible')")
   })
 })

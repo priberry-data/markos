@@ -143,7 +143,7 @@ export const NIGHT_BILLED_USD = DEFAULT_BILLED_USD
  * countdowns: withdraw unanswered questions on a scoped night too (tests only; likewise).
  * resumedFrom: the interrupted night this one picks up (trigger 'resume', Slice 4b-1).
  */
-export async function startNight(trigger: NightTrigger = 'manual', opts: { onlyProducts?: string[]; budgets?: NightBudgets; routines?: boolean; breaker?: boolean; countdowns?: boolean; trials?: boolean; scorecard?: boolean; resumedFrom?: string } = {}): Promise<string> {
+export async function startNight(trigger: NightTrigger = 'manual', opts: { onlyProducts?: string[]; budgets?: NightBudgets; routines?: boolean; breaker?: boolean; countdowns?: boolean; trials?: boolean; scorecard?: boolean; memory?: boolean; resumedFrom?: string } = {}): Promise<string> {
   // Decided before the row is written, so a Paused night is a small night, never a refusal that
   // leaves a row stuck at "running" (which would block every later night).
   const small = smallNightFor(await holdState(), trigger)
@@ -179,7 +179,7 @@ export function isLateStart(at: Date): boolean {
   return at.getHours() >= MORNING_HOUR && at.getHours() < 20
 }
 
-type NightOpts = { onlyProducts?: string[]; small?: SmallNight; budgets?: NightBudgets; routines?: boolean; breaker?: boolean; countdowns?: boolean; trials?: boolean; scorecard?: boolean; token?: string; resumedFrom?: string }
+type NightOpts = { onlyProducts?: string[]; small?: SmallNight; budgets?: NightBudgets; routines?: boolean; breaker?: boolean; countdowns?: boolean; trials?: boolean; scorecard?: boolean; memory?: boolean; token?: string; resumedFrom?: string }
 
 export async function runNight(nightId: string, signal: AbortSignal, opts: NightOpts = {}) {
   // The night's lease (Slice 4b-1): renewed every minute on a timer. A renewal that finds the claim
@@ -820,20 +820,20 @@ async function runNightSteps(nightId: string, signal: AbortSignal, opts: NightOp
       }
     }
 
-    // 4c. Read connections (Slice 6b-3, D82): GitHub and Stripe, by code, 0 AI calls, before the
+    // 4c. Read connections (Slice 6b-3, D82): GitHub, Stripe and (7c-3, D108) Plausible, by code, 0 AI calls, before the
     // reports so their facts are fresh. A broken connection never fails the step: it says what
     // went wrong in code's words, and the seats carry on.
     {
       // 7b-3 (D114): and each open pull request's state, with the AI Engineer's write access (GETs
       // only); merged or closed removes its copy. Code's own lines, never GitHub's words.
       const { hasOutsideKey } = await import('@/lib/company/outside-keys')
-      const withConnections = products.filter(p => hasOutsideKey(p.id, 'github') || hasOutsideKey(p.id, 'stripe') || hasOutsideKey(p.id, 'github_write'))
+      const withConnections = products.filter(p => hasOutsideKey(p.id, 'github') || hasOutsideKey(p.id, 'stripe') || hasOutsideKey(p.id, 'plausible') || hasOutsideKey(p.id, 'github_write'))
       for (const p of withConnections) {
         await step(`Read connections · ${p.name}`, async () => {
-          const { readConnections } = await import('@/lib/company/connectors/snapshots')
+          const { readConnections, SOURCE_NAMES } = await import('@/lib/company/connectors/snapshots')
           const snaps = await readConnections(p.id)
           const pulls = hasOutsideKey(p.id, 'github_write') ? await import('@/lib/engineer/open-pr').then(m => m.readPullStatuses(p.id)) : []
-          return [...snaps.map(s => `${s.source === 'github' ? 'GitHub' : 'Stripe'}: ${s.error ? `couldn’t read · ${s.error}` : 'read'}`), ...pulls].join(' · ') || 'Nothing to read'
+          return [...snaps.map(s => `${SOURCE_NAMES[s.source]}: ${s.error ? `couldn’t read · ${s.error}` : 'read'}`), ...pulls].join(' · ') || 'Nothing to read'
         })
       }
       // 7b-4 (D116): after the pull requests' states, the AI Engineer's copies with no open pull
@@ -872,6 +872,17 @@ async function runNightSteps(nightId: string, signal: AbortSignal, opts: NightOp
 
     // 6. Work the execs handed each other, and moves they decided to make.
     await runQueuedTasks(nightId, step, signal, runBudget, scoped ? opts.onlyProducts : undefined, paidOff, log, async () => { await save() }, refusedTonight)
+
+    // What the team remembers (7c-4, D109): once a week, on a full night, one Myra call picks by id
+    // which waiting findings each seat should keep; code makes the card, which waits for your Apply.
+    // No call when no finding waits. The log says code's count only (the brief reads the log).
+    if ((!scoped || opts.memory) && await import('@/lib/company/memory').then(m => m.proposalDue()).catch(() => false)) {
+      await step('Chief of Staff · what the team remembers', async stepSignal => {
+        const { proposeMemory } = await import('@/lib/company/memory')
+        const made = await proposeMemory(stepSignal)
+        return made.proposal ? `${made.changes} change${made.changes === 1 ? '' : 's'} wait for you in Needs you` : 'Nothing to change this week'
+      }, 'chief_of_staff')
+    }
 
     // 7. The AI Engineer (7b-2, D99): last, so the plan's usage window goes to every other seat
     // first. It takes only a change you started (queued by your click): never one of its own.
@@ -934,6 +945,8 @@ async function runNightSteps(nightId: string, signal: AbortSignal, opts: NightOp
       if (trialNight(log)) { const { countTrialNights } = await import('@/lib/company/seats'); await countTrialNights(nightKey(firstStartedAt), trialSeatsAtStart) }
       const { trialDueCards } = await import('@/lib/company/hiring')
       await trialDueCards()
+      // The trials' last nights moved with tonight's count: the calendar file follows (7c-1). Never throws.
+      await import('@/lib/company/calendar-file').then(c => c.refreshCalendarFile())
     } catch (err) { console.error('[markos] could not count the trials:', (err as Error).message) }
   }
 

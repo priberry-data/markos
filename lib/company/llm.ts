@@ -16,10 +16,11 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { billedHold, billedOff, billedRef, deadlineForRef, guarded } from './call'
 import { LocalOnlyRefused, fallbackAllowed, onThisComputer } from './local'
 import { keepEverythingLocal } from './privacy'
-import { hiredModelFor, refuseIfSeatOff, seatGate, seatOfCall } from './seat-of'
+import { hiredModelFor, hiredModelOf, refuseIfSeatOff, seatGate, seatOfCall } from './seat-of'
 import { currentItem } from './item-scope'
 import { ENGINEER_KEY } from '@/lib/engine/schemas'
 import { NO_NOTES_SEATS, notesBlock } from '@/lib/engine/execs/notes-digest'
+import { MEMORY_CLOSED_SEATS, memoryBlock, type MemoryArg } from './memory'
 
 export * from '@/lib/llm'
 
@@ -58,10 +59,13 @@ function inFallback<A extends CallArgs>(args: A, kind: CallKind, opts: { deadlin
   return { args: { ...args, model: ref }, opts: { ...opts, deadlineMs: opts.deadlineMs ?? deadlineForRef(ref) } }
 }
 
-interface CallArgs { grounded?: boolean; readPaths?: string[]; model?: ModelRef; tier?: 'main' | 'shape'; notes?: string }
+interface CallArgs { grounded?: boolean; readPaths?: string[]; model?: ModelRef; tier?: 'main' | 'shape'; notes?: string; memory?: MemoryArg }
 
-/** Your notes folder's digest, passed as its own argument (6b-4): the gateway adds it to the prompt. */
-type WithNotes = { notes?: string }
+/**
+ * Your notes folder's digest, passed as its own argument (6b-4), and a seat's applied lines of what
+ * the team remembers (7c-4, D109): the gateway adds each to the prompt as its quoted block.
+ */
+type WithNotes = { notes?: string; memory?: MemoryArg }
 
 // Tests only (round 3): a seat priced as if on another model, while every call still goes to the
 // fake AI the tests force. Lets a test put one seat on a paid key (`fake:billed`) and see the $0
@@ -75,6 +79,15 @@ export function setSeatModelsForTests(map: Partial<Record<string, ModelRef>> | n
 /** The model a seat's calls are priced and allowed by: modelFor, or a test's stand-in. */
 export function seatModel(agent: AgentKey): ModelRef {
   return seatShared.__markosTestSeatModels?.[agent] ?? modelFor(agent)
+}
+
+/**
+ * The model a seat's own calls reach, outside any run (Turn it back on's Test, 7c fix): the same
+ * order as targetModel inside that seat's runs. A test's stand-in, else the seat's own pick (a role
+ * you added, 6a-2), else `fallback` (the AI Engineer's Claude Code default), else its AI key's model.
+ */
+export function seatOwnModel(seat: string, runsAs: AgentKey, fallback?: ModelRef | null): ModelRef {
+  return seatShared.__markosTestSeatModels?.[runsAs] ?? hiredModelOf(seat) ?? fallback ?? modelFor(runsAs)
 }
 
 /** The model a call will reach, before lib/llm picks it (the same order lib/llm uses). */
@@ -138,17 +151,45 @@ export function assertNotesAllowed(ctx: CallContext, args: unknown, kind: CallKi
   if (keepEverythingLocal() && !onThisComputer(targetModel(ctx.agent, a))) throw new NotesRefused('Your notes stay on this computer: this call’s AI isn’t on it.')
 }
 
-/** The args lib/llm gets: the notes moved into the prompt as their quoted block, the argument itself gone. */
-export function withNotesInPrompt<A extends { prompt?: unknown } & WithNotes>(args: A): Omit<A, 'notes'> {
-  const { notes, ...rest } = args
-  if (typeof notes !== 'string' || !notes.trim()) return rest
-  if (typeof rest.prompt !== 'string') throw new NotesRefused('Your notes go in a written prompt only.')
-  return { ...rest, prompt: `${rest.prompt}\n\n${notesBlock(notes)}` }
+/** A call that would carry what a seat remembers where it never goes (Slice 7c-4, D109). */
+export class MemoryRefused extends Error {
+  override name = 'MemoryRefused'
+}
+
+/**
+ * What a seat remembers travels only as a call's own `memory` argument ({ seat, lines }), and this
+ * decides on that argument alone, as for notes: refused with a web search (grounded or research),
+ * with files to open (readPaths), for the Customer team, Support, Community, Recruiter or the AI
+ * Engineer (MEMORY_CLOSED_SEATS, fix round 1: review N1), and for any call that isn't that seat's own (seatOfCall), so one seat's lines never reach another's prompt. An argument
+ * of any other shape is refused too. Checked on every call.
+ */
+export function assertMemoryAllowed(ctx: CallContext, args: unknown, kind: CallKind): void {
+  const a = (args ?? {}) as { memory?: unknown; grounded?: boolean; readPaths?: string[] }
+  if (a.memory === undefined || a.memory === null) return
+  const m = a.memory as Partial<MemoryArg>
+  if (typeof m !== 'object' || typeof m.seat !== 'string' || typeof m.lines !== 'string') throw new MemoryRefused('What the team remembers goes only as its own lines.')
+  if (!m.lines.trim()) return
+  if (kind === 'research' || a.grounded) throw new MemoryRefused('What the team remembers never goes with a web search.')
+  if (a.readPaths?.length) throw new MemoryRefused('What the team remembers never goes with a call that opens files.')
+  const seat = seatOfCall(ctx.agent)
+  if (MEMORY_CLOSED_SEATS.has(m.seat) || (seat && MEMORY_CLOSED_SEATS.has(seat))) throw new MemoryRefused('What the team remembers never goes to the Customer team, Support, Community, Recruiter or the AI Engineer.')
+  if (seat !== m.seat) throw new MemoryRefused('A team member’s lines go only with its own calls.')
+}
+
+/** The args lib/llm gets: the notes and the seat's lines moved into the prompt as their quoted blocks, the arguments themselves gone. */
+export function withNotesInPrompt<A extends { prompt?: unknown } & WithNotes>(args: A): Omit<A, 'notes' | 'memory'> {
+  const { notes, memory, ...rest } = args
+  const hasNotes = typeof notes === 'string' && !!notes.trim()
+  const hasMemory = !!memory && typeof memory.lines === 'string' && !!memory.lines.trim()
+  if (!hasNotes && !hasMemory) return rest
+  if (typeof rest.prompt !== 'string') throw (hasNotes ? new NotesRefused('Your notes go in a written prompt only.') : new MemoryRefused('What the team remembers goes in a written prompt only.'))
+  return { ...rest, prompt: [rest.prompt, hasNotes ? notesBlock(notes!) : null, hasMemory ? memoryBlock(memory!.lines) : null].filter(Boolean).join('\n\n') }
 }
 
 /** Throws LocalOnlyRefused when this computer's settings don't allow the call. */
 export function assertAllowed(ctx: CallContext, args: CallArgs, kind: CallKind): void {
   assertNotesAllowed(ctx, args, kind)
+  assertMemoryAllowed(ctx, args, kind)
   if (!keepEverythingLocal()) return
   if (kind === 'research' || args.grounded) throw new LocalOnlyRefused('web')
   if (args.readPaths?.length) throw new LocalOnlyRefused('files')
@@ -229,10 +270,14 @@ export async function researchThenShape<T>(ctx: CallContext, args: Parameters<ty
   // full-size Test pass.
   await refuseIfSeatOff(ctx.agent, (args as { purpose?: string }).purpose)
   inFallback({}, 'research', {})
-  // Notes never go with a web search: refused on the argument, whatever the prompts say.
+  // Notes, and what a seat remembers, never go with a web search: refused on the argument, whatever the prompts say.
   assertNotesAllowed(ctx, args, 'research')
+  assertMemoryAllowed(ctx, args, 'research')
   assertAllowed(ctx, {}, 'research')
   // Two stages: the web search (any AI that can search), then the shape half on the shape tier.
   const billed = billedHold([reachableModels(ctx.agent, {}, 'research'), [targetModel(ctx.agent, { tier: 'shape' })]])
-  return guarded(ctx, c => llm.researchThenShape<T>(c, args), { billed, gate: seatGate(ctx.agent, (args as { purpose?: string }).purpose) })
+  // An empty `memory` argument passed the check above; it never reaches lib/llm either way.
+  const sent = { ...args }
+  delete sent.memory
+  return guarded(ctx, c => llm.researchThenShape<T>(c, sent), { billed, gate: seatGate(ctx.agent, (args as { purpose?: string }).purpose) })
 }

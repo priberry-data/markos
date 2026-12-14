@@ -1,8 +1,8 @@
 'use client'
 
-// GitHub in Engineering's room, Stripe in Money's (Slice 6b-3): what MarkOS's own code last read,
-// Refresh now, and Watch on the scorecard. Issue titles are for you only, labelled "from GitHub":
-// no seat reads them.
+// GitHub in Engineering's room, Stripe in Money's (Slice 6b-3), Plausible in Analytics' (7c-3): what
+// MarkOS's own code last read, Refresh now, and Watch on the scorecard. Issue titles and Plausible's
+// top sources are for you only, labelled "from GitHub" or "from Plausible": no seat reads them.
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
@@ -17,6 +17,8 @@ export interface ConnectorPanelView {
   error: string | null
   at: string | null
   titles: string[]
+  /** What the list of outside text is called ("…, from GitHub (for you; …)"). */
+  titlesLabel: string
   metrics: Array<{ metric: string; label: string }>
 }
 
@@ -47,13 +49,13 @@ export function ConnectorPanel({ v }: { v: ConnectorPanelView }) {
       {v.at && <p className="text-sm text-mk-muted">Read {new Date(v.at).toLocaleString()}</p>}
       {v.titles.length > 0 && (
         <details>
-          <summary className="cursor-pointer text-sm text-mk-body">Open issues, from GitHub (for you; the team sees counts only)</summary>
+          <summary className="cursor-pointer text-sm text-mk-body">{v.titlesLabel}</summary>
           <ul className="mt-2 list-disc pl-5 text-sm text-mk-body">{v.titles.map(t => <li key={t}>{t}</li>)}</ul>
         </details>
       )}
       {v.connected && v.metrics.length > 0 && (
         <div className="flex flex-wrap gap-2 pt-1">
-          {v.metrics.map(m => <button key={m.metric} type="button" className={btn} disabled={busy} onClick={() => act({ action: 'watch', metric: m.metric })}>Watch {m.label.replace(/^(GitHub|Stripe): /, '')}</button>)}
+          {v.metrics.map(m => <button key={m.metric} type="button" className={btn} disabled={busy} onClick={() => act({ action: 'watch', metric: m.metric })}>Watch {m.label.replace(/^(GitHub|Stripe|Plausible): /, '')}</button>)}
         </div>
       )}
     </div>

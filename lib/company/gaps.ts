@@ -102,6 +102,17 @@ export function engineerCanTry(g: Pick<GapRow, 'capability' | 'state'>, o: { mar
   return g.capability === 'write_code' && g.state === 'open' && !o.marked && o.engineerReady && !o.started
 }
 
+/** On an unmarked calendar gap card: "Make a calendar file" from your own typed words (7c-1, D106). */
+export const CALENDAR_FILE = 'Make a calendar file'
+
+/**
+ * Whether a gap card offers "Make a calendar file" (pure): a calendar gap, open, never on marked
+ * work. Nothing from the gap or its ask is filled in: the title, date, time and length are typed.
+ */
+export function calendarCanMake(g: Pick<GapRow, 'capability' | 'state'>, o: { marked: boolean }): boolean {
+  return g.capability === 'calendar' && g.state === 'open' && !o.marked
+}
+
 // ── the ledger ─────────────────────────────────────────────────────────────────────────────────
 
 /** Records a gap and gives it its card in Needs you. */

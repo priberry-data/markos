@@ -17,6 +17,16 @@ an API key from Gemini, OpenAI, OpenRouter, Groq, DeepSeek, Mistral and others, 
 on your own computer with Ollama or LM Studio. See [Choosing your AI](#choosing-your-ai), and
 [Privacy](#privacy-what-leaves-your-computer) for everything that does leave your computer.
 
+**Calendar files, Plausible numbers, a Test for each role you add, and what the team remembers:**
+
+- **Put MarkOS’s dates into the calendar app you use, as calendar files you import.** “Add to calendar” is on a privacy request’s reply-by date and on a new role’s last trial night (an about date). A card that asks you to book a meeting has “Make a calendar file”, from words you type (not on a card that came from marked text, such as text you pasted or a customer’s words). Settings → Calendar has one file with all of them; import it again to bring in new dates.
+- **Code builds every calendar file, with no AI call.** There’s no feed, and MarkOS sends the files nowhere. A privacy request’s date never holds who sent it, their address or the subject.
+- **Connect Plausible to give the team your site’s visitor numbers.** MarkOS’s own code reads five numbers for the last 7 and 30 days, read-only, through Plausible’s v1 Stats API. Analytics and Marketing get the numbers only; the top sources are shown to you alone. A number Plausible doesn’t give reads “unknown”, never 0.
+- **A role you add takes the full-size Test on its own AI before its first task,** priced before it runs (one or two AI calls). Pick each added role’s AI in Settings → Advanced; the AI Engineer’s row offers Claude Code models only.
+- **What the team remembers is only what you apply.** Myra is asked at most once a week, on a night the shift runs in full (unless the night stopped while she was being asked), and picks lines from the team’s own finished work; a card in Needs you shows each one and where it came from. A line from work that used outside sources (the web, a link or your repo) isn’t shown to Myra while it waits: code lists it on the card for you. Lines are kept per role, across your products, up to 1,500 characters a role, and never go with a web search or a file read. Work marked as a customer’s words or text you pasted, and work that read your notes folder, adds no line. The Customer team, Support, Community Manager, Recruiter and the AI Engineer remember nothing.
+- **Support catches more hidden text in emails, and removes fewer links to your own site from its drafts.**
+- **Not tried yet:** importing the files into a calendar app, a live Plausible account, and Myra’s weekly pick on a real AI.
+
 **An AI Engineer that prepares code changes:**
 
 - **Add an AI Engineer.** It prepares code changes in its own copy of one repo you pick, and runs your tests on them. You open each pull request and merge on GitHub.
@@ -133,7 +143,8 @@ One line. It puts MarkOS in `~/markos` (git if you have it, otherwise a download
 and runs the installer. Run it again to update.
 
 **Updating from an older version:** if you used Mac Calendar sync, delete the "MarkOS" calendar
-in the Calendar app; MarkOS no longer updates it.
+in the Calendar app; MarkOS no longer updates it. Its dates now come as calendar files you import
+(Settings → Calendar).
 
 **Mac or Linux**
 
@@ -218,8 +229,9 @@ if they are running, and the database programs. It asks you to type `yes` first 
 that), then prints exactly what it removed and where your data is.
 
 Your data stays: the database, its keys, `ai.json` (your AI settings), `outside-keys.json` (your
-inbox, GitHub and Stripe keys), `support-erased.json` (the record of senders you erased), backups
-and logs, in the folder in the table above. `--delete-data` removes those too, only after you type
+inbox, GitHub, Stripe and Plausible keys), `support-erased.json` (the record of senders you
+erased), `ai-policy.json` (your team's AI choices and each role's Test), the `calendar` folder
+(the calendar file), backups and logs, in the folder in the table above. `--delete-data` removes those too, only after you type
 `delete my MarkOS data`; nothing skips that step. It never deletes anything outside MarkOS's own
 folders: backups kept elsewhere (iCloud Drive on a Mac, or `MARKOS_BACKUP_DIR`) and the MarkOS code
 folder, with its `.env.local`, are listed for you to delete yourself.
@@ -297,7 +309,9 @@ window, 4k tokens on most laptops, would cut them off). Ollama is told to refuse
 than cut it short; on a model with a small window, the answer gets what the prompt leaves. Small models (under about 7B) often get the fixed formats wrong; MarkOS checks
 every answer, asks once for a fix, and otherwise fails clearly rather than saving half an answer.
 The full-size Test in Settings sends one seat-sized job about a made-up product; a model that fails
-it, or needs a second try, is asked for simpler answers.
+it, or needs a second try, is asked for simpler answers. A role you add takes the same Test, with a
+job of its own size, on its own AI before its first task (the AI Engineer has its practice run
+instead).
 
 **Cost.** MarkOS counts what Gemini, Anthropic API and OpenRouter calls cost, and local models
 cost nothing. For other API keys it can't see prices, so the per-run and nightly caps can't stop
@@ -379,9 +393,11 @@ Linux a line `MARKOS_BACKUP_DIR=…` in `~/.config/environment.d/markos.conf` fo
 come back as drafts to approve again. Secrets in `.env.local` and your X /
 LinkedIn connections are never in git or the backups: keep the secrets in your password
 manager, and reconnect the accounts after a restore. The same goes for the keys of outside
-services (the Support inbox, GitHub and Stripe, in `outside-keys.json` in the data folder): they
-stay out of the backups, so connect them again after a restore. Backups never hold a customer
-email's text either. The AI Engineer's copies of your repo live in
+services (the Support inbox, GitHub, Stripe and Plausible, in `outside-keys.json` in the data
+folder): they stay out of the backups, so connect them again after a restore. Backups never hold a
+customer email's text either. The calendar file is `calendar/markos.ics` in the data folder,
+made from the database. What each role remembers (the lines you applied) is in the database, so
+it is in backups too. The AI Engineer's copies of your repo live in
 `~/Library/Application Support/MarkOS-engineer` on a Mac, `~/.local/share/markos-engineer` on
 Linux, and that same Linux folder inside your WSL2 distro on Windows (`MARKOS_ENGINEER_HOME` picks
 another), not in backups. A copy is removed once its pull request is merged or closed, when you
@@ -436,12 +452,22 @@ on your computer. These are the things that do go out, and how to change each:
 - **GitHub and Stripe, once you connect them**: MarkOS's own code reads counts, totals, the
   latest release tag and (for your panel only) the newest issue titles from api.github.com and
   api.stripe.com with the key you gave, read-only, on full nights and when you press Refresh now.
+- **Plausible, once you connect it**: MarkOS's own code reads visitors, visits, pageviews, bounce
+  rate and average visit for the last 7 and 30 days, and (for your panel only) the top 10 sources,
+  from plausible.io or the address of your own Plausible, through Plausible's v1 Stats API,
+  read-only. The key goes in a header and the site's name in the address, on full nights and when
+  you press Refresh now or Test.
 - **Customer emails go to Support's AI.** Each email Support sorts (the one you paste, or one from
   the inbox) goes, with your product's public facts, to the AI Support runs on. MarkOS names that
   provider before you connect or paste; a model on this computer keeps them here.
 - **Your notes folder goes to the AI you chose**, if you point a product at one: the executives'
   calls (and a hired Designer, Legal & Compliance or Security) carry a digest of those files to
   their AI. Never to a web search, and never to Support, Community Manager or Recruiter.
+- **What the team remembers goes to the AI with that role's own work**: the lines you applied for
+  it (up to 1,500 characters), to the AI that role runs on. Never to a web search, never with a
+  call that opens files, and never to the Customer team, Support, Community Manager, Recruiter or
+  the AI Engineer. Once a week, lines waiting from work that used no outside sources, with the lines
+  those roles already keep, go to the AI Myra runs on, so she can pick some for the card.
 - **Support's alarm lines in the morning email**, if the email is on: "Support inbox: MarkOS
   couldn’t read it since …" and "A customer has waited more than a day". Code's words only: never
   a customer's name, address, subject or text.

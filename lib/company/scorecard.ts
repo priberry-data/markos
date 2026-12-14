@@ -21,7 +21,13 @@ import { hideSecrets } from './secret-scan'
 export const SCORECARD_MAX = 5
 
 /** Which outside service a connector row's metric is read from. */
-const connectorSource = (metric: string): 'github' | 'stripe' => (String(metric).startsWith('github_') ? 'github' : 'stripe')
+// Which service a connector row reads (7c-3: Plausible too), said outright for each: a metric no
+// service names is left out, never read from Stripe by default.
+const connectorSource = (metric: string): 'github' | 'stripe' | 'plausible' | null => {
+  const m = String(metric)
+  return m.startsWith('github_') ? 'github' : m.startsWith('stripe_') ? 'stripe' : m.startsWith('plausible_') ? 'plausible' : null
+}
+const SERVICE_NAMES = { github: 'GitHub', stripe: 'Stripe', plausible: 'Plausible' } as const
 
 /** A number from a query's first row's first column, or null. */
 export function firstNumber(rows: Record<string, unknown>[]): number | null {
@@ -180,13 +186,13 @@ export async function rerunScorecards(): Promise<number> {
     .eq('kind', 'connector').not('approved_at', 'is', null).is('declined_at', null)
   if (cError) throw new Error(`Could not read the scorecard: ${cError.message}`)
   if ((connectorRows ?? []).length) {
-    const { latestSnapshot, metricAtLeast, metricMissing, metricValue } = await import('./connectors/snapshots')
-    const { hasOutsideKey } = await import('./outside-keys')
+    const { latestSnapshot, metricAtLeast, metricMissing, metricValue, sourceConnected } = await import('./connectors/snapshots')
     for (const r of connectorRows ?? []) {
       const source = connectorSource(r.metric as string)
-      const service = source === 'github' ? 'GitHub' : 'Stripe'
+      if (!source) continue
+      const service = SERVICE_NAMES[source]
       // Disconnected: no number, and the old one is never read again as this week's (review 6b).
-      if (!hasOutsideKey(r.product_id as string, source)) {
+      if (!sourceConnected(r.product_id as string, source)) {
         await supabase.from('scorecard_rows').update({ last_value: null, last_error: `${service} isn’t connected` }).eq('id', r.id)
         continue
       }
@@ -214,9 +220,13 @@ export async function scorecardRows(week?: { since: string; until: string }): Pr
   const { data, error } = await q
   if (error) throw new Error(`Could not read the scorecard: ${error.message}`)
   const num = (v: unknown) => (v === null || v === undefined ? null : Number(v))
-  const { hasOutsideKey } = await import('./outside-keys')
-  // A GitHub or Stripe number whose service you disconnected is left out (review 6b).
-  const live = (data ?? []).filter(r => r.kind !== 'connector' || hasOutsideKey(r.product_id as string, connectorSource(r.metric as string)))
+  const { sourceConnected } = await import('./connectors/snapshots')
+  // A GitHub, Stripe or Plausible number whose service you disconnected is left out (review 6b).
+  const live = (data ?? []).filter(r => {
+    if (r.kind !== 'connector') return true
+    const source = connectorSource(r.metric as string)
+    return !!source && sourceConnected(r.product_id as string, source)
+  })
   return live.map(r => ({
     product: (r.products as unknown as { name?: string } | null)?.name ?? '',
     label: r.label as string, value: num(r.last_value), target: num(r.weekly_target), watchOut: num(r.watch_out),

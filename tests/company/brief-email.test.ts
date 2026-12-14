@@ -525,9 +525,15 @@ describe('the morning brief by email', () => {
     expect(rows).toHaveLength(3)
     expect(rows!.filter(r => r.used_at === null)).toHaveLength(1)
 
+    // Wrong tries one character off a real link. A link is 32 random bytes in base64url, so its
+    // last character is one of 16 (A E I M Q U Y c g k o s w 0 4 8): one ending in B, C, D, F or G
+    // can never be a real link. (The old "last two letters AA..EE" was the real link itself about
+    // 1 run in 512, and that try used the link: the flake in departures item 116.)
     const right = tokenIn(sent[sent.length - 1])!
-    const wrong = (n: number) => right.slice(0, -2) + String.fromCharCode(65 + n) + String.fromCharCode(65 + n)
-    await Promise.allSettled([0, 1, 2, 3, 4].map(n => confirmVerification(wrong(n))))
+    const wrong = (n: number) => right.slice(0, -1) + 'BCDFG'[n]
+    expect(new Set([0, 1, 2, 3, 4].map(wrong)).size).toBe(5)
+    const tries = await Promise.allSettled([0, 1, 2, 3, 4].map(n => confirmVerification(wrong(n))))
+    expect(tries.every(t => t.status === 'rejected')).toBe(true)
     const { data: live } = await db().from('brief_email_tokens').select('failed_attempts').is('used_at', null).single()
     expect(live!.failed_attempts).toBe(5)
   })

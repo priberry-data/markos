@@ -61,7 +61,7 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ id: 
   const { id } = await params
   const { error } = await db().from('products').delete().eq('id', id)
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
-  // Its outside keys (inbox, GitHub, Stripe) go with it (review 6b): they live in a file, not the database.
+  // Its outside keys (inbox, GitHub, Stripe, Plausible) go with it (review 6b): they live in a file, not the database.
   try {
     deleteProductKeys(id)
   } catch {

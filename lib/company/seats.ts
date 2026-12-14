@@ -15,7 +15,7 @@ import { cache } from 'react'
 import { db } from '@/lib/db'
 import { ENGINEER_KEY, RETIRED_SEAT_KEYS, SUPPORT_KEY, TEAM_KEYS, isHireKey, ownsItsRuns, takesTasks, type TeamKey } from '@/lib/engine/schemas'
 import { noteHiredOnTeam } from '@/lib/engine/execs/roster'
-import { AGENT_KEYS, DEFAULT_KEY, allowedRef, modelFor, setModelOverrides, type AgentKey } from '@/lib/llm/models'
+import { AGENT_KEYS, DEFAULT_KEY, allowedRef, modelFor, parseRef, setModelOverrides, type AgentKey } from '@/lib/llm/models'
 import { nowIso } from '@/lib/utils/clock'
 import { marketingRuns } from '@/lib/engine/runs'
 import { OPEN_STATUSES } from './words'
@@ -162,9 +162,18 @@ export async function ensureSeats(): Promise<number> {
   return Number(data ?? 0)
 }
 
+/** The AI Engineer's model when it has no pick of its own. The one source: lib/engineer's engineerModel reads it. */
+export const ENGINEER_DEFAULT_MODEL = 'claude-code:sonnet'
+/** Said when a model that isn't Claude Code's is saved for the AI Engineer (7c-2, D107). */
+export const ENGINEER_CLAUDE_ONLY = 'The AI Engineer works only with Claude Code, so pick a Claude Code model for it.'
+/** A model refused for this seat (400 from the route). */
+export class SeatModelRefused extends Error {}
+
 /** Settings > Advanced: one seat's model (null puts it back on the team's AI). A founder click. */
 export async function setSeatModel(key: string, ref: string | null): Promise<void> {
-  if (ref !== null && !allowedRef(ref)) throw new Error('That model can’t be used here.')
+  if (ref !== null && !allowedRef(ref)) throw new SeatModelRefused('That model can’t be used here.')
+  // The AI Engineer runs Claude Code itself (7c-2, D107): any other model is refused here, not only hidden on the screen.
+  if (key === ENGINEER_KEY && ref !== null && !ref.startsWith('claude-code:')) throw new SeatModelRefused(ENGINEER_CLAUDE_ONLY)
   const { data, error } = await db().from('seats').update({ model: ref }).eq('key', key).select('key')
   if (error) throw new Error(`Could not save the model: ${error.message}`)
   if (!data?.length) throw new Error('There is no such seat.')
@@ -204,6 +213,9 @@ export function splitModelChoices(
     else if (pick) profile[key] = pick
   }
   for (const k of seatKeys.filter(k => ownsItsRuns(k) && Object.hasOwn(body, k))) {
+    // The AI Engineer's own default is Claude Code's Sonnet, whatever the team's AI (7c-2): only that
+    // is stored as null; any other pick is kept as sent, so setSeatModel can refuse one that isn't Claude Code's.
+    if (k === ENGINEER_KEY) { const v = body[k]; seats[k] = typeof v === 'string' && v !== ENGINEER_DEFAULT_MODEL ? v : null; continue }
     seats[k] = pickOf(body[k], agents.find(a => a.key === runsAs[k])?.defaultRef)
   }
   return { profile, seats }
@@ -387,7 +399,7 @@ export class TripError extends Error {}
 
 /**
  * Turn it back on (a founder click, only from app/api/settings/models/route.ts). The full-size
- * Test runs on the seat's model first (Slice 4a-3); a failing Test refuses, and the seat stays
+ * Test runs on the model the seat will use first (Slice 4a-3; a role's own pick since 7c); a failing Test refuses, and the seat stays
  * off. A Paused MarkOS refuses the Test (CapReached 'paused' is thrown, nothing changes).
  * Returns false when the seat wasn't off.
  */
@@ -396,8 +408,10 @@ export async function clearTrip(key: string): Promise<boolean> {
   if (!seat) throw new TripError('There is no such seat.')
   if (!seat.tripped_at) return false
   await loadModelOverrides()
-  const [{ seatModel }, { fullSizeTest }] = await Promise.all([import('./llm'), import('./ai-test')])
-  const ref = seatModel(seat.runs_as)
+  const [{ seatOwnModel }, { fullSizeTest }] = await Promise.all([import('./llm'), import('./ai-test')])
+  // The model the seat will really use (7c fix): a role you added on its own pick, else its AI key's;
+  // the AI Engineer on its own Claude Code pick, else Claude Code's default, never Engineering's model.
+  const ref = seatOwnModel(key, seat.runs_as, key === ENGINEER_KEY ? parseRef(ENGINEER_DEFAULT_MODEL) : null)
   const test = await fullSizeTest(ref)
   if (!test.ok) throw new TripError(`The Test on ${ref.model} didn’t pass, so ${seat.name} stays off. Try another AI for it in Settings.`)
   const { error } = await db().from('seats').update({ tripped_at: null, tripped_reason: null, trip_cleared_at: nowIso() })
@@ -443,6 +457,7 @@ export async function hireFromDecision(id: string): Promise<string> {
   const key = String(data)
   const { forgetSeatStates } = await import('./seat-of')
   forgetSeatStates(key)
+  await calendarChanged()
   return key
 }
 
@@ -453,6 +468,7 @@ export async function keepTrial(key: string, trialStartedAt: string): Promise<vo
     .eq('key', key).eq('origin', 'founder').neq('status', 'retired').eq('trial_started_at', trialStartedAt).is('trial_kept_at', null).select('key')
   if (error) throw new Error(`Could not keep the role: ${error.message}`)
   if (!data?.length) throw new HireError('NOT_ON_TRIAL', 'That role isn’t on trial.')
+  await calendarChanged()
 }
 
 /** Extend (D66): 7 more full nights, once. A founder click on the day-14 card, for the trial it names. */
@@ -461,6 +477,7 @@ export async function extendTrial(key: string, trialStartedAt: string): Promise<
     .eq('key', key).eq('origin', 'founder').neq('status', 'retired').eq('trial_started_at', trialStartedAt).is('trial_kept_at', null).eq('trial_extended', false).select('key')
   if (error) throw new Error(`Could not extend the trial: ${error.message}`)
   if (!data?.length) throw new HireError('NOT_EXTENDABLE', 'A trial can be extended once.')
+  await calendarChanged()
 }
 
 /** What a task cancelled by Retire carries. */
@@ -479,11 +496,16 @@ export async function retireSeat(key: string, trialStartedAt?: string): Promise<
   // From a day-14 card: only the trial the card names (a role added again has a new trial).
   if (trialStartedAt !== undefined && !sameInstant(seat.trial_started_at, trialStartedAt)) throw new HireError('NOT_ON_TRIAL', 'That role isn’t on trial.')
   const { seatName } = await import('@/lib/ui/seats')
-  return stopSeat(key, retiredText(seatName(key) ?? seat.name), async () => {
+  const n = await stopSeat(key, retiredText(seatName(key) ?? seat.name), async () => {
     const { error } = await db().rpc('markos_retire_hired_seat', { p_key: key, p_now: nowIso() })
     if (error) throw hireError(error.message)
   })
+  await calendarChanged()
+  return n
 }
+
+/** A trial started, moved or ended: the calendar file is rewritten (7c-1, D106). Never throws. */
+const calendarChanged = () => import('./calendar-file').then(c => c.refreshCalendarFile())
 
 /** Two timestamps for the same instant (a key's text and the column's may be written differently). */
 export function sameInstant(a: string | null | undefined, b: string | null | undefined): boolean {

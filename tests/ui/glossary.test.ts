@@ -26,6 +26,12 @@ const SCOPE_FILES = ['lib/engine/execs/inbox.ts', 'lib/company/brief-email.ts', 
   'lib/company/hiring.ts', 'lib/company/templates.ts',
   // Slice 6a-5: the scorecard's words.
   'lib/company/scorecard.ts',
+  // Slice 7c-1: the calendar file's errors and the lines it shows in Settings.
+  'lib/company/calendar-file.ts',
+  // Slice 7c-4: what the team remembers: the card's title, its sources and its refusals.
+  'lib/company/memory.ts',
+  // Fix round 1 (review F14): Plausible's refusals, the Connect toast, the panel's lines and the model rows' refusal.
+  'lib/company/key-shapes.ts', 'lib/company/connections.ts', 'lib/company/connectors/snapshots.ts', 'lib/company/seats.ts',
   // Everything the new screens render from older folders (tests/ui/pages.ts).
   ...RENDERED_ELSEWHERE]
 
@@ -99,8 +105,9 @@ describe('plain words', () => {
 
   it('the AI Engineer’s screens are in scope, and "token" shows only on Settings’ screens (7b-2)', () => {
     for (const f of ['components/engineer/change-card.tsx', 'app/(dashboard)/team/ai_engineer/change/[id]/page.tsx', 'lib/ui/code-change.ts']) expect(files.map(rel), f).toContain(f)
-    // faults.ts says how long an AI's context is ("tokens long"): a length, not a key.
-    const found = files.filter(f => !/settings/.test(rel(f)) && rel(f) !== 'lib/company/faults.ts').flatMap(f => shownText(f, read(f)).filter(t => TOKEN_WORD.test(t)).map(t => `${rel(f)}: "${t}"`))
+    // faults.ts says how long an AI's context is ("tokens long"): a length, not a key. key-shapes.ts
+    // and connections.ts are Settings → Outside connections' Connect lines (fix round 1, F14).
+    const found = files.filter(f => !/settings/.test(rel(f)) && !['lib/company/faults.ts', 'lib/company/key-shapes.ts', 'lib/company/connections.ts'].includes(rel(f))).flatMap(f => shownText(f, read(f)).filter(t => TOKEN_WORD.test(t)).map(t => `${rel(f)}: "${t}"`))
     expect(found).toEqual([])
   })
 

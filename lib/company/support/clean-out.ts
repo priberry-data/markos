@@ -6,6 +6,9 @@
 //     by its pieces. Links are found in a matching copy (invisible characters out, NFKC, disguises
 //     made plain) and only their spans are removed from the reply as written, so the rest of it
 //     keeps its own characters (review 6b round 2): ZWJ and ZWNJ, ligatures, № and ½ stay.
+//     Sign-in words are looked for after the host and in front of the product's own host, never in
+//     it (Slice 7c-5, D110: authentic.com/pricing stays on authentic.com), and a kept link whose
+//     query or fragment names another host loses that part (acme.com/?r=https%3A%2F%2Fevil.com).
 //   - Email addresses that aren't the customer's or the product's own, and phone numbers, are removed.
 //   - Promises of refunds or credit, and of dates, are flagged for you (never removed: you decide).
 //   - The AI line is added: "This reply was drafted with AI. A person handles refunds and account changes."
@@ -60,6 +63,29 @@ export function ownHost(host: string, own: string): boolean {
 }
 
 const RISKY_PATH = /(log[-_]?in|sign[-_]?in|signon|admin|reset|passw|token|auth|session|verify|oauth|sso|api[-_]?key|secret|wp-admin|account\/security)/i
+
+/** Where a link's host (and port) ends: the start of its path, query or fragment, or its end. */
+function afterHost(link: string): number {
+  const scheme = /^[a-z][a-z\d+.-]{0,31}:\/\//i.exec(link)
+  const from = scheme ? scheme[0].length : 0
+  const at = link.slice(from).search(/[/?#]/)
+  return at < 0 ? link.length : from + at
+}
+
+/**
+ * A part of a link with its %XX escapes read, up to three times (so %252F is /); when it isn't
+ * UTF-8 whole, each escape is read as one character. Linear: three passes at most.
+ */
+function decoded(part: string): string {
+  let out = part
+  for (let k = 0; k < 3 && out.includes('%'); k++) {
+    let next: string
+    try { next = decodeURIComponent(out) } catch { next = out.replace(/%([0-9a-f]{2})/gi, (_m, h: string) => String.fromCharCode(parseInt(h, 16))) }
+    if (next === out) break
+    out = next
+  }
+  return out
+}
 
 /**
  * Every default-ignorable character (review 6b round 4): zero-width, soft hyphen, bidi controls,
@@ -181,12 +207,33 @@ const IPV4_RE = new RegExp(`(?<![\\d.])(?:\\d{1,3}\\.){3}\\d{1,3}(?![\\d.])(?::\
 const EMAIL_RE = /[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,24}/g
 const PHONE_RE = /(?<![\w+])(?:\+\d{1,3}[\s.-]?)?(?:\(\d{1,4}\)[\s.-]?)?\d{2,4}(?:[\s.-]?\d{2,4}){2,4}(?![\w])/g
 const digits = (s: string) => s.replace(/\D/g, '').length
+
+/**
+ * Whether a link's query or fragment names a host other than the product's own (Slice 7c-5, D110): a
+ * link, a script link, a bare domain or an IP address in it, read as written, with its %XX
+ * escapes read, and with disguised dots made plain. A redirect parameter (`?r=https%3A%2F%2Fevil.com`, `#/go?to=evil.com`) sends a reader on.
+ */
+function namesOtherHost(part: string, own: string): boolean {
+  // Read through undisguise() too (fix round 1, review S3): an escaped fullwidth or ideographic dot
+  // (%EF%BC%8E) is a dot to a browser's URL parser.
+  for (const text of new Set([part, decoded(part), undisguise(decoded(part))])) {
+    if (text.search(SCRIPT_RE) >= 0 || text.search(IPV4_RE) >= 0) return true
+    for (const m of text.matchAll(URL_RE)) { const h = hostOf(m[0]); if (!h || !ownHost(h, own)) return true }
+    for (const m of text.matchAll(BARE_RE)) {
+      if (NOT_A_SITE.test(m[0]) && !m[0].includes('/')) continue
+      const h = hostOf(m[0])
+      if (!h || !ownHost(h, own)) return true
+    }
+  }
+  return false
+}
 // Words that end in a dot plus letters but aren't sites (file names). Never .md, .zip or .mov,
 // which are real top-level names: "notes.md" or "phishing.zip" is a host (review 6b round 2).
 const NOT_A_SITE = /\.(txt|pdf|png|jpe?g|gif|csv|docx?|xlsx?|json|js|ts|html?)$/i
 
 type Kind = 'link' | 'address' | 'number'
-interface Span { start: number; end: number; keep: boolean; kind: Kind }
+/** `cut`: a kept link loses what is from here to its end (its query or fragment names another host). */
+interface Span { start: number; end: number; keep: boolean; kind: Kind; cut?: number }
 
 /**
  * The links and addresses in a text, by position. Found in order (full links, script links,
@@ -205,7 +252,19 @@ function findSpans(text: string, ctx: ReplyContext, phones = false): Span[] {
     if (/^[a-z][a-z\d+.-]*:/i.test(bare) && !/^https?:\/\//i.test(bare)) return false
     const host = hostOf(bare)
     if (!host || !ownHost(host, own)) return false
-    return !RISKY_PATH.test(bare)
+    // Sign-in, admin, reset and token words count after the host (its path, query and fragment, read
+    // with its %XX escapes too) and in front of the product's own host (login.acme.com), never in the
+    // product's own host (Slice 7c-5, D110: "auth" in authentic.com removed every link to it).
+    const rest = bare.slice(afterHost(bare))
+    const sub = host === own ? '' : host.slice(0, host.length - own.length - 1)
+    return !RISKY_PATH.test(rest) && !RISKY_PATH.test(decoded(rest)) && !RISKY_PATH.test(sub)
+  }
+  /** Where a kept link's query or fragment starts, when it names another host (it is cut there). */
+  const cutAt = (link: string): number | undefined => {
+    if (!own) return undefined
+    const at = afterHost(link)
+    const q = link.slice(at).search(/[?#]/)
+    return q >= 0 && namesOtherHost(link.slice(at + q), own) ? at + q : undefined
   }
   // A link now ends at \ | ^ { } , ; ! * ( (review 6b round 5), but a mail app's linker may carry
   // it on to the next space: a kept link is kept only when that whole run has no @ and no sign-in,
@@ -224,7 +283,7 @@ function findSpans(text: string, ctx: ReplyContext, phones = false): Span[] {
   const spans: Span[] = []
   // Each find is looked for only in the text no earlier span holds, so a find can never reach
   // into a kept link (or be hidden by one): "evil.com.https://acme.test" still loses evil.com.
-  const add = (re: RegExp, kind: Kind, keep: (m: string) => boolean) => {
+  const add = (re: RegExp, kind: Kind, keep: (m: string) => boolean, cut?: (m: string) => number | undefined) => {
     const held = [...spans].sort((a, b) => a.start - b.start)
     let from = 0
     for (const gap of [...held, { start: text.length, end: text.length }]) {
@@ -233,15 +292,18 @@ function findSpans(text: string, ctx: ReplyContext, phones = false): Span[] {
         const start = from + (m.index ?? 0)
         // A link's closing punctuation ("see example.com/pay.") is the sentence's, not the link's.
         const found = kind === 'link' ? m[0].replace(/[.,;:!?]+$/, '') : m[0]
-        if (found) spans.push({ start, end: start + found.length, kind, keep: keep(found) && (kind !== 'link' || runClean(start + found.length)) })
+        if (!found) continue
+        const kept = keep(found) && (kind !== 'link' || runClean(start + found.length))
+        const at = kept && cut ? cut(found) : undefined
+        spans.push({ start, end: start + found.length, kind, keep: kept, cut: at === undefined ? undefined : start + at })
       }
       from = Math.max(from, gap.end)
     }
   }
-  add(URL_RE, 'link', linkOk)
+  add(URL_RE, 'link', linkOk, cutAt)
   add(SCRIPT_RE, 'link', () => false)
   add(EMAIL_RE, 'address', e => allowedEmails.has(e.toLowerCase()))
-  add(BARE_RE, 'link', d => (NOT_A_SITE.test(d) && !d.includes('/')) || linkOk(d))
+  add(BARE_RE, 'link', d => (NOT_A_SITE.test(d) && !d.includes('/')) || linkOk(d), cutAt)
   add(IPV4_RE, 'link', () => false)
   // Phone numbers last, outside every link and address (a kept link's digits are the link's).
   if (phones) add(PHONE_RE, 'number', p => digits(p) < 7)
@@ -259,7 +321,8 @@ function cleanText(raw: string, ctx: ReplyContext, phones: boolean): { text: str
   const original = raw.replace(/\r\n?/g, '\n')
   // Two scans (review 6b round 3): the matching copy, and the same copy with every multi-character
   // expansion as a space. What either finds to remove goes; spans are mapped back to the original.
-  const cuts: Array<{ from: number; to: number; kind: Kind }> = []
+  // `quiet`: a kept link's query cut away (Slice 7c-5, D110): nothing put in its place, and not counted as removed.
+  const cuts: Array<{ from: number; to: number; kind: Kind; quiet?: boolean }> = []
   const copy = plainForMatching(original)
   const spacedCopy = plainForMatching(original, true)
   for (const c of spacedCopy.text === copy.text ? [copy] : [copy, spacedCopy]) {
@@ -271,6 +334,8 @@ function cleanText(raw: string, ctx: ReplyContext, phones: boolean): { text: str
       // the reply would send it as written, so it goes.
       const asWritten = s.kind === 'number' || original.slice(from, to).toLowerCase() === c.text.slice(s.start, s.end).toLowerCase()
       if (!s.keep || !asWritten) cuts.push({ from, to, kind: s.kind })
+      // As written, the copy and the original match character for character, so the cut maps straight back.
+      else if (s.cut !== undefined) cuts.push({ from: c.start[s.cut], to, kind: s.kind, quiet: true })
     }
   }
   cuts.sort((a, b) => a.from - b.from || b.to - a.to)
@@ -281,9 +346,9 @@ function cleanText(raw: string, ctx: ReplyContext, phones: boolean): { text: str
     // A span that starts inside one already removed (two links sharing one expanded character, or
     // the same link found by both scans) is removed with it, up to its own end.
     if (c.from < at) { if (c.to > at) at = c.to; continue }
-    out += original.slice(at, c.from) + REPLACEMENT[c.kind]
+    out += original.slice(at, c.from) + (c.quiet ? '' : REPLACEMENT[c.kind])
     at = c.to
-    count[c.kind]++
+    if (!c.quiet) count[c.kind]++
   }
   out += original.slice(at)
   out = out.replace(REORDERING, '')

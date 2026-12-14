@@ -302,6 +302,40 @@ export function ScorecardActions({ itemKey, title }: { itemKey: string; title: s
   )
 }
 
+/**
+ * What the team remembers (7c-4, D109): Apply · Not now. Apply sends the card's version, so only
+ * the changes on screen are applied; a card that is out of date is refused, and the page reloads
+ * to show the changes as they are now.
+ */
+export function MemoryActions({ itemKey, title, version }: { itemKey: string; title: string; version: string }) {
+  const router = useRouter()
+  const [busy, setBusy] = useState<'approve' | 'not_now' | null>(null)
+  async function answer(verb: 'approve' | 'not_now') {
+    setBusy(verb)
+    try {
+      const res = await fetch('/api/needs-you', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(verb === 'approve' ? { key: itemKey, verb, option: version } : { key: itemKey, verb }) })
+      const json = await res.json().catch(() => ({})) as { error?: string; already?: boolean }
+      if (!res.ok) {
+        toast.error(json.error ?? 'That didn’t go through. Try again.')
+        if (res.status === 409 || res.status === 404) router.refresh()
+        return
+      }
+      toast.success(verb === 'not_now' ? 'Hidden until next week’s card' : json.already ? 'Already applied' : 'Applied. Each role’s room shows what it remembers.')
+      router.refresh()
+    } catch {
+      toast.error('MarkOS didn’t answer. Is it still running?')
+    } finally {
+      setBusy(null)
+    }
+  }
+  return (
+    <div role="group" aria-label={`Your answer: ${title}`} className="flex flex-wrap items-center gap-2">
+      <button type="button" className={primary} disabled={busy !== null} onClick={() => answer('approve')}>{busy === 'approve' && <Dot />}Apply</button>
+      <button type="button" className={quiet} disabled={busy !== null} onClick={() => answer('not_now')}>{busy === 'not_now' && <Dot />}Not now</button>
+    </div>
+  )
+}
+
 /** Done · Not now, on one of your own to-dos. */
 export function TodoActions({ itemKey, taskId, title }: { itemKey: string; taskId: string; title: string }) {
   const router = useRouter()

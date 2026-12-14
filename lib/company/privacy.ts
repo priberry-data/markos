@@ -35,6 +35,11 @@ export interface AiPolicy {
   tests?: Record<string, ModelTest>
   /** Models the founder asked for simple answers from (Advanced). */
   simpleAnswers?: string[]
+  /**
+   * Each hired seat's Test before its first task (Slice 7c-2, D107), by seat key: for one trial
+   * (its start) and one model. Kept with this computer's AI, as the per-model tests are.
+   */
+  firstTests?: Record<string, { trial: string; model: string; at: string; ok: boolean; seconds: number; error?: string }>
   /** Never saved: the file is there but couldn't be read (aiPolicy fails closed). */
   unreadable?: true
 }

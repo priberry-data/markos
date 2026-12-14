@@ -64,7 +64,8 @@ export function stringsIn(v: unknown, out: string[] = [], depth = 0): string[] {
  * Text marked as a customer's from the last LOOKBACK_DAYS days, newest first in each source:
  * marked tasks, issues, asks, gaps and decisions; the pasted conversations themselves and what
  * was made of them; the Customer team's reports; drafted customer emails; and Support's
- * messages, their text and their reply drafts (6b-1); GitHub issue titles (6b-3). Never the event log
+ * messages, their text and their reply drafts (6b-1); GitHub issue titles (6b-3) and Plausible's top
+ * sources (7c-3). Never the event log
  * (run_events), which holds the placeholder only, nor the old team room's rows (3b-4: nothing
  * writes them any more).
  */
@@ -92,8 +93,9 @@ export async function markedTexts(): Promise<string[]> {
     // Support (6b-1): every customer message's subject and its reply draft, and the message text.
     supabase.from('support_messages').select('subject, draft_body, support_bodies(text)').gte('created_at', since)
       .order('created_at', { ascending: false }).limit(MARKED_ROWS),
-    // GitHub's issue titles (6b-3): shown only on your panel, never in a prompt; marked all the same.
-    supabase.from('connector_snapshots').select('titles').eq('source', 'github').gte('taken_at', since)
+    // GitHub's issue titles (6b-3) and Plausible's top sources (7c-3): shown only on your panel,
+    // never in a prompt; marked all the same.
+    supabase.from('connector_snapshots').select('titles').in('source', ['github', 'plausible']).gte('taken_at', since)
       .order('taken_at', { ascending: false }).limit(MARKED_ROWS),
   ])
   for (const r of [tasks, issues, gaps, asks, notes, reports, customers, decisions, support, connectors]) {

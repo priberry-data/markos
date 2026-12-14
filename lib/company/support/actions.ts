@@ -28,7 +28,7 @@ export async function pasteMessage(productId: string, input: { from: string; sub
 }
 
 async function message(id: string) {
-  const { data } = await db().from('support_messages').select('id, product_id, state, state_reason, from_address, draft_subject, draft_body, opened_mail_at').eq('id', id).maybeSingle()
+  const { data } = await db().from('support_messages').select('id, product_id, state, state_reason, from_address, draft_subject, draft_body, opened_mail_at, privacy_request').eq('id', id).maybeSingle()
   if (!data) throw new SupportError('That message is gone.')
   return data
 }
@@ -46,6 +46,8 @@ export async function markHandled(id: string, how: 'sent' | 'self'): Promise<voi
   if (m.state === 'handled') return
   if (m.state !== 'triaged' && m.state !== 'set_aside' && m.state !== 'new' && m.state !== 'waiting') throw new SupportError('That message can’t be marked handled.')
   await db().from('support_messages').update({ state: 'handled', handled_how: how, updated_at: nowIso() }).eq('id', id).neq('state', 'erased')
+  // A handled privacy request leaves the calendar file (7c-1). Never throws.
+  if (m.privacy_request) await import('../calendar-file').then(c => c.refreshCalendarFile())
 }
 
 /** "Not yet": the card goes back to Send from my mail app. */
@@ -135,6 +137,8 @@ async function eraseRows(rows: EraseRow[]): Promise<number> {
     const { error: runError } = await supabase.from('agent_runs').delete().in('id', runs).eq('seat', SUPPORT_KEY)
     if (runError) throw new Error(`Could not erase: ${runError.message}`)
   }
+  // An erased privacy request leaves the calendar file (7c-1). Never throws.
+  await import('../calendar-file').then(c => c.refreshCalendarFile())
   return ids.length
 }
 

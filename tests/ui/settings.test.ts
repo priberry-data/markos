@@ -42,6 +42,7 @@ const VIEW: SettingsView = {
   backups: { folder: '/Users/me/Library/Mobile Documents/com~apple~CloudDocs/MarkOS Backups', where: 'icloud' },
   privacy: { reader: { firecrawl: false, jina: false }, mac: true },
   products: { count: 1, active: { id: 'p1', name: 'Acme', url: 'https://acme.example', intakeStatus: 'confirmed' } },
+  calendar: { file: '/Users/me/Library/Application Support/MarkOS/calendar/markos.ics', dates: 3, typed: [{ id: '00000000-0000-4000-8000-000000000001', title: 'Venue visit', startsAt: '2027-01-05T14:30:00.000Z', minutes: 45 }] },
   advanced: {
     seats: [{ key: 'research', name: 'Research', title: 'Market research', current: 'claude-code:sonnet' }, { key: 'copy', name: 'Copy', title: 'Writes posts', current: 'claude-code:sonnet' }],
     models: [{ value: 'claude-code:sonnet', label: 'Sonnet (Claude Code)' }, { value: 'claude-code:opus', label: 'Opus (Claude Code)' }],
@@ -56,7 +57,7 @@ const render = (over: Partial<SettingsView> = {}) => renderToStaticMarkup(create
 describe('Settings sections', () => {
   it('are the design’s, in its order', () => {
     expect(SETTINGS_SECTIONS.map(s => s.label)).toEqual([
-      'Your AI', 'Night shift', 'Repeats', 'Connections', 'AI Engineer', 'Spend and caps', 'Away and Pause', 'Backups', 'Privacy', 'Your product', 'Advanced',
+      'Your AI', 'Night shift', 'Repeats', 'Connections', 'Calendar', 'AI Engineer', 'Spend and caps', 'Away and Pause', 'Backups', 'Privacy', 'Your product', 'Advanced',
     ])
   })
 
@@ -72,6 +73,24 @@ describe('Settings sections', () => {
     expect(html).toContain('340 MB')
     expect(html).toContain('/tmp/engineer/work/abc-123456')
     expect(html).not.toMatch(/>\s*Merge/i)
+  })
+
+  it('Calendar (7c-1, D106) shows the combined file’s path, a download of it, no feed, and Remove on each event you made', () => {
+    const html = render()
+    expect(html).toContain('<section id="calendar"')
+    expect(html).toContain('href="#calendar"')
+    expect(html).toContain('/Users/me/Library/Application Support/MarkOS/calendar/markos.ics')
+    expect(html).toContain('Import it into the calendar app you use.')
+    // Fix round 1 (review F4): about the file, not the computer: events you type are in backups too.
+    expect(html).toContain('There’s no feed: MarkOS sends the file nowhere, so import it again to bring in new dates.')
+    expect(html).not.toContain('nothing leaves')
+    // Fix round 1 (review F11): a button that saves the file or says why not, never a plain download link.
+    expect(html).toContain('Download the calendar file')
+    expect(html).toContain('data-add-calendar')
+    expect(html).toContain('3 dates in it now.')
+    expect(html).toContain('Venue visit')
+    expect(html).toMatch(/>Remove</)
+    expect(render({ calendar: undefined })).not.toContain('<section id="calendar"')
   })
 
   it('Repeats shows only once a repeat exists (week-one rule, Slice 4a-5)', () => {
@@ -115,6 +134,8 @@ describe('Settings sections', () => {
     }
     // Nothing from Advanced shows before it.
     expect(html.slice(0, open)).not.toContain('A model per seat')
+    // Fix round 1 (review F7): the note says what the 7c rows follow.
+    expect(html).toContain('Each seat follows your team’s AI unless you pick one here, and a seat or role you pick one for keeps your choice. A role you added otherwise follows the seat it works under, and the AI Engineer runs on Claude Code.')
   })
 
   it('labels every control and names every button', () => {

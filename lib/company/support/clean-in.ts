@@ -3,8 +3,10 @@
 //     standard's parser, as a browser with scripts off parses it), then walked for what shows.
 //     Script, style, head, title, template, comments and hidden elements (the hidden attribute,
 //     display:none, visibility:hidden, opacity:0, a font under 3px, near-white text on no dark
-//     background, a zero box that clips, off-screen positioning) are dropped with everything inside
-//     them. Style blocks apply to what their simple selectors match (review 6b round 6); one that
+//     background, a zero box that clips, off-screen positioning, opacity multiplied down the tree
+//     under 0.1, text scaled or zoomed under 3px, content-visibility:hidden, a see-through or
+//     near-white -webkit-text-fill-color, a clip-path that leaves nothing) are dropped with everything
+//     inside them (Slice 7c-5, D110, for the last five). Style blocks apply to what their simple selectors match (review 6b round 6); one that
 //     hides with a selector MarkOS can't fully match, or only some of the time, hides what its
 //     subject matches (round 8). Only a subject MarkOS can't match makes the HTML unreadable.
 //   - HTML that shows (almost) nothing falls back to the plain-text part, when there is one.
@@ -184,7 +186,13 @@ const isColor = (v: string) => /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/.te
 export const MAX_STYLE_CHARS = 8_192
 
 /** What an element's own attributes and style do to what shows of it: hide it all, or set a property its children inherit. */
-interface Seen { gone: boolean; visibility?: boolean; font?: number; color?: boolean; white?: boolean; dark?: boolean }
+interface Seen {
+  gone: boolean; visibility?: boolean; font?: number; color?: boolean; white?: boolean; dark?: boolean
+  /** Slice 7c-5 (D110): what this element multiplies the opacity, and the size of its text, by (only when under 1). */
+  alpha?: number; shrink?: number
+  /** Slice 7c-5 (D110): -webkit-text-fill-color, inherited and painted over color: false see-through, and whether it is near-white. */
+  fill?: boolean; fillWhite?: boolean
+}
 
 /** Text whose font is smaller than this many px is hidden (review 6b round 6). */
 export const MIN_FONT_PX = 3
@@ -464,20 +472,27 @@ interface Level {
   /** The smallest font size declared: absolute px, and as a factor of the parent's (Infinity: none). */
   minPx: number
   minRel: number
+  /** Slice 7c-5 (D110): the smallest opacity, and text size factor, declared (1: none). */
+  alpha: number
+  shrink: number
   /** What the declaration that applies at this level sets, among those a browser accepts. */
   last?: Last
   /** Color only: the last declaration that is a color, and whether its lightness is known. */
   lastColor?: { known: boolean }
 }
-interface Last { vis?: boolean; px?: number; rel?: number; keep?: boolean; color?: boolean; dark?: boolean }
+interface Last { vis?: boolean; px?: number; rel?: number; keep?: boolean; color?: boolean; current?: boolean; dark?: boolean }
 /** What a set of declarations does, by property: normal and !important. */
 export type Effect = Map<string, { n: Level; i: Level }>
 
+/** The text's paint, painted over its color where a mail app's browser has it (Slice 7c-5, D110). */
+const FILL = '-webkit-text-fill-color'
 /** Properties the walk reads; any other is left out of an Effect. */
 const READ = new Set(['display', 'opacity', 'visibility', 'filter', 'color', 'transform', 'clip', 'clip-path', 'overflow', 'overflow-x', 'overflow-y',
-  'height', 'max-height', 'width', 'max-width', 'left', 'top', 'right', 'bottom', 'text-indent', 'margin-left', 'margin-top', 'margin', 'font-size', 'background', 'background-color'])
+  'height', 'max-height', 'width', 'max-width', 'left', 'top', 'right', 'bottom', 'text-indent', 'margin-left', 'margin-top', 'margin', 'font-size', 'background', 'background-color',
+  // Slice 7c-5 (D110).
+  'scale', 'translate', 'zoom', 'content-visibility', FILL])
 /** Properties where a function MarkOS can't work out (`display:var(--x,none)`, `opacity:calc(0)`) hides. */
-const HIDING_FN = new Set(['display', 'opacity', 'visibility', 'filter', 'color', 'transform', 'clip', 'clip-path'])
+const HIDING_FN = new Set(['display', 'opacity', 'visibility', 'filter', 'color', 'transform', 'clip', 'clip-path', 'scale', 'translate', 'zoom', 'content-visibility', FILL])
 const OVERFLOW = new Set(['overflow', 'overflow-x', 'overflow-y'])
 const BOX = new Set(['height', 'max-height', 'width', 'max-width'])
 /** Off-screen: pushed far left or up (or very far right or down), indented out of sight. */
@@ -495,7 +510,17 @@ function hidesAlone(p: string, v: string): boolean {
     case 'filter': return /\bopacity\( ?0*(?:\.0+)?%? ?\)/.test(v)
     case 'margin': return (FN.test(v) ? lengthsIn(v) : v.split(' ').map(lengthOf)).some(l => !!l && l.unit !== '%' && l.px <= -1000)
     // Scaled to nothing, or moved far away.
-    case 'transform': return /\bscale(?:x|y|3d)?\( ?0*(?:\.0*)? ?[,)]/.test(v) || /\btranslate(?:x|y|3d)?\( ?- ?\d{3}/.test(v) || /\btranslate\([^,)]{0,64}, ?- ?\d{3}/.test(v)
+    case 'transform': {
+      if (/\bscale(?:x|y|3d)?\( ?0*(?:\.0*)? ?[,)]/.test(v) || /\btranslate(?:x|y|3d)?\( ?- ?\d{3}/.test(v) || /\btranslate\([^,)]{0,64}, ?- ?\d{3}/.test(v)) return true
+      // A matrix that moves it far away or squashes it flat (Slice 7c-5, D110).
+      const t = transformOf(v)
+      return t.far || t.shrink === 0
+    }
+    // The scale, translate and zoom properties, as their transform twins (Slice 7c-5, D110).
+    case 'scale': return scalePropOf(v) === 0
+    case 'translate': return v.split(' ').slice(0, 2).some(w => { const l = lengthOf(w); return !!l && l.px <= -100 })
+    case 'zoom': return zoomOf(v) === 0
+    case 'content-visibility': return v === 'hidden'
     // Clipped to nothing.
     case 'clip': {
       const rect = /^rect\(([^)]*)\)$/.exec(v)
@@ -503,9 +528,123 @@ function hidesAlone(p: string, v: string): boolean {
       const [t, r, b, l] = rect[1].split(/[\s,]+/).filter(Boolean).map(x => lengthOf(x)?.px ?? NaN)
       return b <= t || r <= l
     }
-    case 'clip-path': return /^inset\( ?(?:[5-9]\d|\d{3,})(?:\.\d+)?%/.test(v) || /^circle\( ?0*(?:\.0*)?(?:px|%)? ?(?:at\b|\))/.test(v)
+    case 'clip-path': return /^inset\( ?(?:[5-9]\d|\d{3,})(?:\.\d+)?%/.test(v) || /^circle\( ?0*(?:\.0*)?(?:px|%)? ?(?:at\b|\))/.test(v) || insetClipsAll(v) || polygonEmpty(v)
   }
   return false
+}
+
+// Slice 7c-5 (D110): what shrinks, fades or clips text without hiding it at once. Every pattern is a
+// single pass with no nested repeats, so a long value costs once (the timing tests cover each).
+
+/** Opacity multiplied down the tree under this hides (one opacity under it hides by itself). */
+const MIN_OPACITY = 0.1
+/** A number or a percentage, as a factor (`50%` is 0.5); null when it isn't one. */
+const FACTOR = new RegExp(`^([+-]?${NUMBER})(%?)$`)
+function factorOf(s: string): number | null {
+  const m = FACTOR.exec(s)
+  if (!m) return null
+  const n = Number(m[1]) / (m[2] ? 100 : 1)
+  return Number.isFinite(n) ? n : null
+}
+/** What an opacity value multiplies by, 0 to 1 (1 when it isn't a number a browser reads). */
+const opacityOf = (v: string) => { const n = factorOf(v); return n === null ? 1 : Math.min(1, Math.max(0, n)) }
+const FILTER_OPACITY = /\bopacity\(([^()]*)\)/g
+/** What a filter's opacity() functions multiply the opacity by, together. */
+function filterAlphaOf(v: string): number {
+  let a = 1
+  for (const m of v.matchAll(FILTER_OPACITY)) {
+    const t = m[1].trim()
+    const f = t === '' ? 1 : factorOf(t)
+    if (f !== null) a *= Math.min(1, Math.max(0, f))
+  }
+  return a
+}
+const TRANSFORM_FN = /\b(scale(?:x|y|z|3d)?|matrix(?:3d)?)\(([^()]*)\)/g
+/**
+ * What a transform does to the size of its text: the product of its scale and matrix functions, each
+ * by its smaller axis (a mirror counts as its size), at most 1; and whether a matrix moves it 100px or
+ * more up or left, as a translate() that far hides. A function with an argument MarkOS can't read is left out.
+ */
+function transformOf(v: string): { shrink: number; far: boolean } {
+  let shrink = 1
+  let zero = false
+  let far = false
+  for (const m of v.matchAll(TRANSFORM_FN)) {
+    const args = m[2].split(/[ ,]+/).filter(Boolean).map(factorOf)
+    if (args.some(a => a === null)) continue
+    const a = args as number[]
+    let f: number | null = null
+    if (m[1] === 'scale' && (a.length === 1 || a.length === 2)) f = Math.min(Math.abs(a[0]), Math.abs(a[1] ?? a[0]))
+    else if ((m[1] === 'scalex' || m[1] === 'scaley') && a.length === 1) f = Math.abs(a[0])
+    else if (m[1] === 'scale3d' && a.length === 3) f = Math.min(Math.abs(a[0]), Math.abs(a[1]))
+    else if (m[1] === 'matrix' && a.length === 6) {
+      f = Math.min(Math.hypot(a[0], a[1]), Math.hypot(a[2], a[3]))
+      far ||= a[4] <= -100 || a[5] <= -100
+    } else if (m[1] === 'matrix3d' && a.length === 16) {
+      const w = Math.abs(a[15])
+      f = w ? Math.min(Math.hypot(a[0], a[1], a[2]), Math.hypot(a[4], a[5], a[6])) / w : 0
+      far ||= a[12] <= -100 || a[13] <= -100
+    }
+    if (f === 0) zero = true
+    else if (f !== null) shrink *= f
+  }
+  return { shrink: zero ? 0 : Math.min(1, Number.isFinite(shrink) ? shrink : 1), far }
+}
+/** What the scale property does to the size of its text, by its smaller axis, at most 1. */
+function scalePropOf(v: string): number {
+  if (v === 'none') return 1
+  const a = v.split(' ').map(factorOf)
+  if (!a.length || a.length > 3 || a.some(x => x === null)) return 1
+  return Math.min(1, Math.abs(a[0]!), Math.abs(a[1] ?? a[0]!))
+}
+/** What zoom does to the size of its text, at most 1 (a value a browser drops leaves it). */
+function zoomOf(v: string): number {
+  if (v === 'normal' || v === 'reset') return 1
+  const f = factorOf(v)
+  return f === null || f < 0 ? 1 : Math.min(1, f)
+}
+/** A clip-path inset whose top and bottom, or left and right, together clip 95% or more (or 1000px or more) of the box. */
+function insetClipsAll(v: string): boolean {
+  const m = /^inset\(([^()]*)\)$/.exec(v)
+  if (!m) return false
+  const ws = m[1].split(' round ')[0].trim().split(' ')
+  if (ws.length > 4) return false
+  const ls = ws.map(lengthOf)
+  if (ls.some(l => !l)) return false
+  const [t, r = t, b = t, l = r] = ls as Array<{ px: number; unit: string }>
+  const pct = (x: { px: number; unit: string }) => x.unit === '%' || x.px === 0
+  const span = (x: { px: number; unit: string }, y: { px: number; unit: string }) => pct(x) && pct(y) ? x.px + y.px >= 95 : x.unit !== '%' && y.unit !== '%' && x.px + y.px >= 1000
+  return span(t, b) || span(l, r)
+}
+/** A clip-path polygon with (almost) no area: fewer than three points, or all of them on one line. Mixed units can't be worked out and don't hide. */
+function polygonEmpty(v: string): boolean {
+  const m = /^polygon\(([^()]*)\)$/.exec(v)
+  if (!m) return false
+  const pts = m[1].split(',').map(x => x.trim())
+  if (pts[0] === 'nonzero' || pts[0] === 'evenodd') pts.shift()
+  let unit = ''
+  const xy: Array<[number, number]> = []
+  for (const p of pts) {
+    const ws = p.split(' ')
+    if (ws.length !== 2) return false
+    const [x, y] = ws.map(lengthOf)
+    if (!x || !y) return false
+    for (const l of [x, y]) {
+      if (l.px === 0) continue
+      const u = l.unit === '%' ? '%' : 'px'
+      if (unit && unit !== u) return false
+      unit = u
+    }
+    xy.push([x.px, y.px])
+  }
+  if (xy.length < 3) return true
+  let area = 0
+  for (let k = 0; k < xy.length; k++) {
+    const [x1, y1] = xy[k]
+    const [x2, y2] = xy[(k + 1) % xy.length]
+    area += x1 * y2 - x2 * y1
+  }
+  return Math.abs(area) / 2 < 1
 }
 
 /** Display keywords every mail app's browser accepts, one at a time. */
@@ -541,11 +680,16 @@ function recognised(p: string, v: string): boolean {
     case 'text-indent': return unitLength(v)
     case 'filter': case 'transform': case 'clip-path': return v === 'none'
     case 'clip': return v === 'auto'
+    // Slice 7c-5 (D110).
+    case 'content-visibility': return v === 'visible' || v === 'auto' || v === 'hidden'
+    case FILL: return v === 'currentcolor' || isColor(v)
+    case 'scale': case 'translate': return v === 'none'
+    case 'zoom': return v === 'normal' || (factorOf(v) ?? -1) >= 0
   }
   return OFFSETS.has(p) && (v === 'auto' || unitLength(v))
 }
 
-const newLevel = (): Level => ({ ok: false, hides: false, clips: false, tiny: false, off: false, white: false, minPx: Infinity, minRel: Infinity })
+const newLevel = (): Level => ({ ok: false, hides: false, clips: false, tiny: false, off: false, white: false, minPx: Infinity, minRel: Infinity, alpha: 1, shrink: 1 })
 
 /** One declaration's facts, added to its level. */
 function addTo(l: Level, p: string, v: string): void {
@@ -553,6 +697,11 @@ function addTo(l: Level, p: string, v: string): void {
   if (hidesAlone(p, v)) l.hides = true
   if (OVERFLOW.has(p) && /\b(?:hidden|clip)\b/.test(v)) l.clips = true
   if (BOX.has(p) && tiny(v)) l.tiny = true
+  if (p === 'opacity') l.alpha = Math.min(l.alpha, opacityOf(v))
+  else if (p === 'filter') l.alpha = Math.min(l.alpha, filterAlphaOf(v))
+  else if (p === 'transform') l.shrink = Math.min(l.shrink, transformOf(v).shrink)
+  else if (p === 'scale') l.shrink = Math.min(l.shrink, scalePropOf(v))
+  else if (p === 'zoom') l.shrink = Math.min(l.shrink, zoomOf(v))
   if (p === 'visibility') {
     if (v === 'hidden' || v === 'collapse') l.off = true
     if (VISIBILITY.has(v)) l.last = { vis: v === 'visible' }
@@ -562,12 +711,12 @@ function addTo(l: Level, p: string, v: string): void {
     if (size && 'rel' in size) l.minRel = Math.min(l.minRel, size.rel)
     if (KEEPS.has(v)) l.last = { keep: true }
     else if (size) l.last = size
-  } else if (p === 'color') {
+  } else if (p === 'color' || p === FILL) {
     if (clearColor(v)) l.off = true
     const light = lightness(v)
     if ((light ?? 0) >= NEAR_WHITE) l.white = true
     const color = isColor(v)
-    if (color || KEEPS.has(v) || v === 'currentcolor') l.last = { color }
+    if (color || KEEPS.has(v) || v === 'currentcolor') l.last = { color, current: v === 'currentcolor' }
     if (color) l.lastColor = { known: light !== null }
   } else if (p === 'background-color' || p === 'background') {
     // A background MarkOS reads whole sets what is behind the text: dark, light, or nothing of its own (a url, none).
@@ -589,7 +738,7 @@ export function effectOf(css: Decls): Effect {
 }
 
 /** A property's levels folded together: any that hides hides; the last that applies, normal and !important. */
-interface Folded { hides: boolean; clips: boolean; tiny: boolean; off: boolean; white: boolean; minPx: number; minRel: number; lastN?: Last; lastI?: Last; colorN?: { known: boolean }; colorI?: { known: boolean } }
+interface Folded { hides: boolean; clips: boolean; tiny: boolean; off: boolean; white: boolean; minPx: number; minRel: number; alpha: number; shrink: number; lastN?: Last; lastI?: Last; colorN?: { known: boolean }; colorI?: { known: boolean } }
 
 /**
  * What the style-block rules an element matches (`sheet`, in source order) and its own style do,
@@ -605,13 +754,14 @@ function styleSeen(sheet: readonly Effect[], own: Effect | undefined, out: Seen,
   const take = (f: Folded, l: Level, important: boolean) => {
     f.hides ||= l.hides; f.clips ||= l.clips; f.tiny ||= l.tiny; f.off ||= l.off; f.white ||= l.white
     f.minPx = Math.min(f.minPx, l.minPx); f.minRel = Math.min(f.minRel, l.minRel)
+    f.alpha = Math.min(f.alpha, l.alpha); f.shrink = Math.min(f.shrink, l.shrink)
     if (important) { if (l.last) f.lastI = l.last; if (l.lastColor) f.colorI = l.lastColor } else { if (l.last) f.lastN = l.last; if (l.lastColor) f.colorN = l.lastColor }
   }
   const fold = (e: Effect, fromSheet: boolean) => {
     for (const [p, prop] of e) {
       const mine = fromSheet ? own?.get(p) : undefined
       let f = folded.get(p)
-      if (!f) folded.set(p, (f = { hides: false, clips: false, tiny: false, off: false, white: false, minPx: Infinity, minRel: Infinity }))
+      if (!f) folded.set(p, (f = { hides: false, clips: false, tiny: false, off: false, white: false, minPx: Infinity, minRel: Infinity, alpha: 1, shrink: 1 }))
       if (!(mine?.n.ok || mine?.i.ok)) take(f, prop.n, false)
       if (!mine?.i.ok) take(f, prop.i, true)
     }
@@ -650,6 +800,19 @@ function styleSeen(sheet: readonly Effect[], own: Effect | undefined, out: Seen,
   else if ((color?.colorI ?? color?.colorN)?.known) out.white = false
   const bg = last(folded.get('background-color')) ?? last(folded.get('background'))
   if (bg?.dark !== undefined) out.dark = bg.dark
+  // Slice 7c-5 (D110). Opacity and filter's opacity() multiply, as do the transform, scale and zoom
+  // factors; the walk multiplies them down the tree.
+  const alpha = (folded.get('opacity')?.alpha ?? 1) * (folded.get('filter')?.alpha ?? 1)
+  if (alpha < 1) out.alpha = alpha
+  const shrink = (folded.get('transform')?.shrink ?? 1) * (folded.get('scale')?.shrink ?? 1) * (folded.get('zoom')?.shrink ?? 1)
+  if (shrink < 1) out.shrink = shrink
+  // -webkit-text-fill-color is inherited and painted over color: see-through or near-white hides as color
+  // does, and only a fill of its own (a color, or currentcolor) shows again; a child's color never does.
+  const fill = folded.get(FILL)
+  if (fill?.off) out.fill = false
+  else if (last(fill)?.color || last(fill)?.current) out.fill = true
+  if (fill?.white) out.fillWhite = true
+  else if ((fill?.colorI ?? fill?.colorN)?.known || last(fill)?.current) out.fillWhite = false
   return out
 }
 
@@ -674,6 +837,12 @@ function styleSeen(sheet: readonly Effect[], own: Effect | undefined, out: Seen,
 // hidden, whatever the element's own style says (round 8; round 7 made the HTML unreadable). Past
 // four deep, a block isn't read rule by rule: anything in it that hides makes the HTML unreadable.
 // @keyframes, @font-face, @page and the like hold no rules for elements and are skipped.
+//
+// Slice 7c-5 (D110): such a rule that holds only a part of a hide (a box of no size, overflow that
+// clips, opacity, a scale, a relative font size) still applies that part to what its simple selectors
+// match, so a hide split across it and the element hides; nothing in it ever shows text again. Under a
+// condition a desktop matches (`screen and (min-width:1px)`, `@supports (display:block)`), near-white
+// counts too (see mediaWhen, supportsWhen and hideOnly).
 
 /** The most style-block text read, and the most selectors; more makes the HTML unreadable. */
 export const MAX_SHEET_CHARS = 100_000
@@ -788,7 +957,31 @@ const onlyOnAction = (sel: string) => {
  */
 function rulesHide(effect: Effect): boolean {
   const s = styleSeen([], effect, { gone: false }, DEFAULT_FONT_PX)
-  return s.gone || s.visibility === false || (s.font !== undefined && s.font < MIN_FONT_PX) || s.color === false
+  return s.gone || s.visibility === false || (s.font ?? DEFAULT_FONT_PX) * (s.shrink ?? 1) < MIN_FONT_PX || s.color === false || s.fill === false
+}
+
+/**
+ * Slice 7c-5 (D110): what a rule that applies only some of the time does toward hiding, with nothing
+ * that shows text again (no visibility, size, color or background that applies; never an override of
+ * the element's own style). A box that clips, a box of no size, a relative font size, opacity and
+ * scale count, so a hide split across such a rule and the element (`@supports (display:block)
+ * {.x{height:0}}` with the element's own `overflow:hidden`) hides. Near-white counts only under a
+ * condition a desktop matches (`white`): dark mode and phone widths are what a desktop doesn't see;
+ * and never when the same rule's background reads dark. Null when it holds nothing toward hiding.
+ */
+function hideOnly(effect: Effect, white: boolean): Effect | null {
+  const out: Effect = new Map()
+  // Fix round 1 (departures-7c item 83): near-white text on the rule's own dark background (a brand
+  // button) reads, so it is no hide. The background itself is never passed on: a conditional rule
+  // never shows text again.
+  if (white && styleSeen([], effect, { gone: false }, DEFAULT_FONT_PX).dark === true) white = false
+  const strip = (l: Level): Level => ({ ...newLevel(), hides: l.hides, clips: l.clips, tiny: l.tiny, off: l.off, white: white && l.white, minRel: l.minRel, alpha: l.alpha, shrink: l.shrink })
+  for (const [p, { n, i }] of effect) {
+    const lv = { n: strip(n), i: strip(i) }
+    const any = (l: Level) => l.hides || l.clips || l.tiny || l.off || l.white || l.minRel < 1 || l.alpha < 1 || l.shrink < 1
+    if (any(lv.n) || any(lv.i)) out.set(p, lv)
+  }
+  return out.size ? out : null
 }
 
 /** Media a desktop mail app always matches. */
@@ -797,8 +990,83 @@ const SCREEN_MEDIA = new Set(['', 'all', 'screen', 'only screen', 'only all'])
 /** Block at-rules that hold no rules for elements (`@keyframes x{from{opacity:0}}` hides nothing). */
 const NO_ELEMENT_RULES = new Set(['keyframes', '-webkit-keyframes', '-moz-keyframes', '-o-keyframes', 'font-face', 'page', 'counter-style', 'property', 'font-palette-values', 'font-feature-values', 'viewport', '-ms-viewport', '-webkit-viewport'])
 
-/** Whether a media list is one a desktop mail app always matches. */
-const screenMedia = (media: string) => SCREEN_MEDIA.has(media.replace(/\s+/g, ' ').trim().toLowerCase())
+/**
+ * How often a block's rules apply (Slice 7c-5, D110): ALWAYS (all or screen), DESKTOP (a condition a
+ * desktop mail app matches: `screen and (min-width:1px)`, `@supports (display:block)`), or SOMETIMES
+ * (print, phone widths, dark mode, anything MarkOS doesn't read). Only ALWAYS rules apply in full; the
+ * others hide (see hideOnly).
+ */
+const ALWAYS = 0
+const DESKTOP = 1
+const SOMETIMES = 2
+type When = typeof ALWAYS | typeof DESKTOP | typeof SOMETIMES
+
+/** A media feature's value in px (em and rem from 16px); null when it isn't a length. */
+const featurePx = (v: string) => { const l = lengthOf(v); return l && l.unit !== '%' ? l.px : null }
+/** A number feature's value; null when it isn't one. */
+const featureNum = (v: string) => { const n = factorOf(v); return n === null || v.endsWith('%') ? null : n }
+/**
+ * Media features a desktop mail app matches. Widths: a min-width up to 1024px, a max-width of 1200px or
+ * more; a min-height up to 480px. Thresholds err toward a match, so near-white under them hides.
+ */
+function desktopFeature(f: string): boolean {
+  const m = /^\(([a-z-]+)(?::(.+))?\)$/.exec(f)
+  if (m) {
+    const [, name, value = ''] = m
+    if (!value) return name === 'color' || name === 'hover' || name === 'pointer' || name === 'any-hover' || name === 'any-pointer'
+    const px = featurePx(value)
+    const n = featureNum(value)
+    switch (name) {
+      case 'min-width': case 'min-device-width': return px !== null && px <= 1024
+      case 'max-width': case 'max-device-width': return px !== null && px >= 1200
+      case 'min-height': case 'min-device-height': return px !== null && px <= 480
+      case 'orientation': return value === 'landscape'
+      case 'hover': case 'any-hover': return value === 'hover'
+      case 'pointer': case 'any-pointer': return value === 'fine'
+      case 'min-color': return n !== null && n <= 8
+      case 'monochrome': return n === 0
+      case '-webkit-min-device-pixel-ratio': case 'min--moz-device-pixel-ratio': return n !== null && n <= 1
+      case 'min-resolution': { const r = /^([0-9.]+)(dppx|x|dpi)$/.exec(value); return !!r && Number(r[1]) <= (r[2] === 'dpi' ? 96 : 1) }
+      case 'prefers-reduced-motion': return value === 'no-preference'
+      case 'prefers-color-scheme': return value === 'light'
+    }
+    return false
+  }
+  // Range syntax: (width >= 1px), (width > 0), (width <= 2000px).
+  const r = /^\((width|height)(>=|>|<=|<)(.+)\)$/.exec(f)
+  if (!r) return false
+  const px = featurePx(r[3])
+  if (px === null) return false
+  if (r[2].startsWith('>')) return px <= (r[1] === 'width' ? 1024 : 480)
+  return r[1] === 'width' && px >= 1200
+}
+/** One media query a desktop mail app matches: [only] all or screen, or no type, and features it matches; or `not print`. */
+function desktopQuery(q: string): boolean {
+  if (q === 'not print' || q === 'not speech') return true
+  const parts = q.replace(/^only /, '').split(' and ')
+  if (parts[0] === 'all' || parts[0] === 'screen') parts.shift()
+  return parts.every(desktopFeature)
+}
+/** How often the rules in an @media block (or a <style media>) apply. */
+function mediaWhen(media: string): When {
+  const m = media.replace(/\s+/g, ' ').trim().toLowerCase()
+  if (SCREEN_MEDIA.has(m)) return ALWAYS
+  const qs = splitTop(m.replace(/\( /g, '(').replace(/ \)/g, ')').replace(/ ?: ?/g, ':').replace(/ ?(>=|<=|>|<) ?/g, '$1'), c => c === ',')
+  return qs?.some(q => SCREEN_MEDIA.has(q.trim()) || desktopQuery(q.trim())) ? DESKTOP : SOMETIMES
+}
+/** How often the rules in an @supports block apply: DESKTOP when every mail app's browser has what it asks (declarations MarkOS reads, joined by one of and/or), else SOMETIMES. */
+function supportsWhen(cond: string): When {
+  const c = cond.replace(/\s+/g, ' ').trim().toLowerCase().replace(/\( /g, '(').replace(/ \)/g, ')')
+  const and = c.split(' and ')
+  const or = c.split(' or ')
+  const parts = and.length > 1 && or.length > 1 ? null : and.length > 1 ? and : or
+  const has = (d: string) => {
+    const m = /^\(([a-z-]+) ?: ?([^()]+)\)$/.exec(d.trim())
+    return !!m && READ.has(m[1]) && recognised(m[1], m[2].trim())
+  }
+  if (!parts) return SOMETIMES
+  return (parts === or && or.length > 1 ? parts.some(has) : parts.every(has)) ? DESKTOP : SOMETIMES
+}
 
 /**
  * The rules of a message's style elements (`main`, and `cond` for those with a media other than all
@@ -806,21 +1074,22 @@ const screenMedia = (media: string) => SCREEN_MEDIA.has(media.replace(/\s+/g, ' 
  * match, a declaration over MAX_SHEET_DECL_CHARS, or more text or selectors than the caps. One pass
  * over each text, minding strings, comments and escapes, so it stays linear.
  */
-function readSheet(main: readonly string[], cond: readonly string[]): Sheet | null {
+function readSheet(main: readonly string[], cond: ReadonlyArray<{ text: string; when: When }>): Sheet | null {
   let chars = 0
-  for (const t of [...main, ...cond]) chars += t.length
+  for (const t of main) chars += t.length
+  for (const t of cond) chars += t.text.length
   if (chars > MAX_SHEET_CHARS) return null
   const sheet: Sheet = { main: newIndex(), cond: newIndex() }
   const count = { order: 0, selectors: 0 }
   // Each style element on its own, as a browser reads it (review 6b round 7): an unclosed block or
   // comment in one never swallows the next.
-  for (const t of main) if (!readInto(sheet, t, false, count)) return null
-  for (const t of cond) if (!readInto(sheet, t, true, count)) return null
+  for (const t of main) if (!readInto(sheet, t, ALWAYS, count)) return null
+  for (const t of cond) if (!readInto(sheet, t.text, t.when, count)) return null
   return sheet
 }
 
-/** One style text's rules into `sheet`; `condTop` when all of it applies only some of the time. False when the HTML is unreadable. */
-function readInto(sheet: Sheet, text: string, condTop: boolean, count: { order: number; selectors: number }): boolean {
+/** One style text's rules into `sheet`; `condTop` is how often all of it applies. False when the HTML is unreadable. */
+function readInto(sheet: Sheet, text: string, condTop: When, count: { order: number; selectors: number }): boolean {
   let i = 0
   /** Past a string, comment or escape starting at i, if one does: what was skipped. */
   const skip = (): 'string' | 'odd' | null => {
@@ -860,8 +1129,8 @@ function readInto(sheet: Sheet, text: string, condTop: boolean, count: { order: 
     }
     return { text: text.slice(start), nested }
   }
-  /** One rule: false when it makes the HTML unreadable. `cond`: it applies only some of the time. */
-  const rule = (pre: { text: string; odd: boolean }, body: { text: string; nested: boolean }, cond: boolean): boolean => {
+  /** One rule: false when it makes the HTML unreadable. `cond`: how often it applies. */
+  const rule = (pre: { text: string; odd: boolean }, body: { text: string; nested: boolean }, cond: When): boolean => {
     const decls = declarations(body.nested ? body.text.replace(/[{}]/g, ';') : body.text)
     for (const list of decls.values()) for (const d of list) if (d.value.length > MAX_SHEET_DECL_CHARS) return false
     // Worked out once here (review 6b round 7): matching an element never reads the CSS text again.
@@ -869,8 +1138,10 @@ function readInto(sheet: Sheet, text: string, condTop: boolean, count: { order: 
     const hides = rulesHide(effect)
     // A block inside a rule (CSS nesting) is never matched: unreadable if anything in it hides.
     if (body.nested) return !hides
-    // A rule that applies only some of the time matters only when it hides.
-    if (cond && !hides) return true
+    // A rule that applies only some of the time matters only when it hides, or holds a part of a hide
+    // (Slice 7c-5, D110): that part applies to what its simple selectors match.
+    const partial = cond && !hides ? hideOnly(effect, cond === DESKTOP) : null
+    if (cond && !hides && !partial) return true
     const raw = pre.text.replace(/<!--|-->/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase()
     if (!raw) return true
     // Cut at the commas outside brackets, parentheses and quotes (`.c:is(.a, .b) .d` is one selector).
@@ -881,6 +1152,8 @@ function readInto(sheet: Sheet, text: string, condTop: boolean, count: { order: 
     for (const one of list) {
       // A comment or an escape in a selector: never matched (`.a\.b` is one class, not two).
       const sel = pre.odd ? null : compound(one)
+      // A part of a hide under a condition: what its simple selectors match (a selector MarkOS can't match is left out).
+      if (partial) { if (sel) addRule(sheet.main, { sel, effect: partial, order: count.order++, weight: 1 + partial.size }); continue }
       if (sel) { addRule(cond ? sheet.cond : sheet.main, { sel, effect, order: count.order++, weight }); continue }
       if (onlyOnAction(one) || !hides) continue
       if (pre.odd) return false
@@ -894,7 +1167,7 @@ function readInto(sheet: Sheet, text: string, condTop: boolean, count: { order: 
     }
     return true
   }
-  const list = (end: number, depth: number, cond: boolean): boolean => {
+  const list = (end: number, depth: number, cond: When): boolean => {
     while (i < end) {
       const c = text[i]
       if (/\s/.test(c)) { i++; continue }
@@ -914,10 +1187,11 @@ function readInto(sheet: Sheet, text: string, condTop: boolean, count: { order: 
           if (rulesHide(effectOf(declarations(body.text.replace(/[{}]/g, ';'))))) return false
           continue
         }
-        const applies = !cond && name === 'media' && !pre.odd && screenMedia(pre.text)
+        // How often the block applies: the less often of it and what holds it.
+        const when: When = pre.odd ? SOMETIMES : name === 'media' ? mediaWhen(pre.text) : name === 'supports' ? supportsWhen(pre.text) : SOMETIMES
         const after = i
         i = start
-        if (!list(start + body.text.length, depth + 1, !applies)) return false
+        if (!list(start + body.text.length, depth + 1, Math.max(cond, when) as When)) return false
         i = after
         continue
       }
@@ -931,9 +1205,9 @@ function readInto(sheet: Sheet, text: string, condTop: boolean, count: { order: 
 }
 
 /** The text of each style element a mail app applies (not one inside a template), in order: `main`, and `cond` for those whose media is other than all or screen. */
-function styleText(doc: DefaultTreeAdapterMap['document']): { main: string[]; cond: string[] } {
+function styleText(doc: DefaultTreeAdapterMap['document']): { main: string[]; cond: Array<{ text: string; when: When }> } {
   const main: string[] = []
-  const cond: string[] = []
+  const cond: Array<{ text: string; when: When }> = []
   const stack: Node[] = [doc]
   while (stack.length) {
     const n = stack.pop()!
@@ -942,7 +1216,9 @@ function styleText(doc: DefaultTreeAdapterMap['document']): { main: string[]; co
       const media = el.attrs.find(a => a.name === 'media')?.value
       let text = ''
       for (const c of el.childNodes) if (c.nodeName === '#text') text += (c as DefaultTreeAdapterMap['textNode']).value
-      ;(media === undefined || screenMedia(media) ? main : cond).push(text)
+      const when = media === undefined ? ALWAYS : mediaWhen(media)
+      if (when === ALWAYS) main.push(text)
+      else cond.push({ text, when })
       continue
     }
     const kids = 'childNodes' in n ? n.childNodes : []
@@ -1009,10 +1285,11 @@ function parsed(html: string, scripting: boolean): DefaultTreeAdapterMap['docume
 function shownText(doc: DefaultTreeAdapterMap['document'], noNoscript: boolean, sheet: Sheet): string {
   const budget = { left: MAX_MATCH_CHECKS }
   const out: string[] = []
-  interface Inherited { visibility: boolean; font: number; color: boolean; white: boolean; dark: boolean }
+  // alpha and shrink multiply down the tree; fill is -webkit-text-fill-color (Slice 7c-5, D110).
+  interface Inherited { visibility: boolean; font: number; color: boolean; white: boolean; dark: boolean; alpha: number; shrink: number; fill: boolean; fillWhite: boolean }
   type Step = { node: Node; on: Inherited } | { end: string }
-  const stack: Step[] = [{ node: doc, on: { visibility: true, font: DEFAULT_FONT_PX, color: true, white: false, dark: false } }]
-  const reads = (on: Inherited) => on.visibility && on.font >= MIN_FONT_PX && on.color && !(on.white && !on.dark)
+  const stack: Step[] = [{ node: doc, on: { visibility: true, font: DEFAULT_FONT_PX, color: true, white: false, dark: false, alpha: 1, shrink: 1, fill: true, fillWhite: false } }]
+  const reads = (on: Inherited) => on.visibility && on.font * on.shrink >= MIN_FONT_PX && on.color && on.fill && !((on.white || on.fillWhite) && !on.dark)
   const children = (n: Node): Node[] => ('childNodes' in n ? n.childNodes : [])
   while (stack.length) {
     const step = stack.pop()!
@@ -1032,7 +1309,12 @@ function shownText(doc: DefaultTreeAdapterMap['document'], noNoscript: boolean, 
       if (!matched) continue
       const s = seen(el, on.font, matched)
       if (s.gone) continue
-      next = { visibility: s.visibility ?? on.visibility, font: s.font ?? on.font, color: s.color ?? on.color, white: s.white ?? on.white, dark: s.dark ?? on.dark }
+      next = {
+        visibility: s.visibility ?? on.visibility, font: s.font ?? on.font, color: s.color ?? on.color, white: s.white ?? on.white, dark: s.dark ?? on.dark,
+        alpha: on.alpha * (s.alpha ?? 1), shrink: on.shrink * (s.shrink ?? 1), fill: s.fill ?? on.fill, fillWhite: s.fillWhite ?? on.fillWhite,
+      }
+      // Faded under MIN_OPACITY, all the way down: nothing inside can show again.
+      if (next.alpha < MIN_OPACITY) continue
       const shows = reads(next)
       if (el.tagName === 'br') { out.push('\n'); continue }
       // An image's alt text is what a reader without images sees; nothing else of it is kept.

@@ -11,7 +11,7 @@
 // field filled empty by code (D25). The founder can also ask for simple answers from a model under
 // Advanced. Results live in ai-policy.json (./privacy.ts), beside the AI connections.
 import { db } from '@/lib/db'
-import { refToString } from '@/lib/llm/models'
+import { refToString, type AgentKey } from '@/lib/llm/models'
 import type { ModelRef } from '@/lib/llm/types'
 import type { ExecReport, ExecReportSmall, MorningBrief, MorningBriefSmall, TaskResult, TaskResultSmall } from '@/lib/engine/schemas'
 import { TaskResultSchema } from '@/lib/engine/schemas'
@@ -55,18 +55,30 @@ export function smallModel(ref: ModelRef | null | undefined): boolean {
 }
 
 /**
+ * The job the Test sends: by default a CMO-sized one. A hired seat's Test before its first task
+ * (Slice 7c-2, D107) sends a seat-sized one instead: its own instructions and its own first week,
+ * about the same made-up product.
+ */
+export interface TestJob { agent: AgentKey; system: string; task: string }
+
+/**
  * One full-size job to this model. Writes { at, seconds, ok, firstTry } to ai-policy.json and
  * returns it. A Paused MarkOS refuses it (CapReached 'paused' is thrown, nothing is written).
+ * `job`: another job of the same size and shape (a hired seat's, 7c-2). `save: false` keeps the
+ * result out of ai-policy.json's per-model tests (the caller keeps its own). `rethrow`: errors that
+ * aren't the model's answer (a cap, a usage limit, a seat turned off), thrown rather than counted
+ * as a failed Test.
  */
-export async function fullSizeTest(ref: ModelRef, signal?: AbortSignal): Promise<ModelTest & { error?: string }> {
+export async function fullSizeTest(ref: ModelRef, signal?: AbortSignal, o: { job?: TestJob; save?: boolean; rethrow?: (err: unknown) => boolean } = {}): Promise<ModelTest & { error?: string }> {
   const started = nowIso()
   const t0 = nowMs()
   let ok = false
   let error: string | undefined
+  const job = o.job ?? { agent: 'cmo' as AgentKey, system: systemFor('cmo'), task: TEST_TASK }
   try {
-    await generateObject({ agent: 'cmo', signal }, {
-      system: systemFor('cmo'),
-      prompt: `${TEST_PRODUCT}\n\n## YOUR TASK\n${TEST_TASK}\n\nDeliver the result in the fixed shape. cannot_do: null.`,
+    await generateObject({ agent: job.agent, signal }, {
+      system: job.system,
+      prompt: `${TEST_PRODUCT}\n\n## YOUR TASK\n${job.task}\n\nDeliver the result in the fixed shape. cannot_do: null.`,
       schema: TaskResultSchema,
       purpose: TEST_PURPOSE,
       model: ref,
@@ -74,6 +86,7 @@ export async function fullSizeTest(ref: ModelRef, signal?: AbortSignal): Promise
     ok = true
   } catch (err) {
     if (err instanceof CapReached && err.cap === 'paused') throw err
+    if (o.rethrow?.(err)) throw err
     error = (err as Error).message
   }
   // Every attempt lib/llm made for this call: exactly one, answered, is a first-try answer.
@@ -83,7 +96,7 @@ export async function fullSizeTest(ref: ModelRef, signal?: AbortSignal): Promise
   const firstTry = ok && attempts.length === 1 && attempts[0].status === 'ok'
   const ms = attempts.reduce((n, r) => n + Number(r.latency_ms ?? 0), 0) || nowMs() - t0
   const result: ModelTest = { at: nowIso(), seconds: Math.round(ms / 100) / 10, ok, firstTry }
-  updateAiPolicy({ tests: { ...(aiPolicy().tests ?? {}), [refToString(ref)]: result } })
+  if (o.save !== false) updateAiPolicy({ tests: { ...(aiPolicy().tests ?? {}), [refToString(ref)]: result } })
   return error ? { ...result, error } : result
 }
 

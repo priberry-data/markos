@@ -279,6 +279,8 @@ Sort it and draft the reply.`
     countedTries.add(kept)
     throw kept
   }
+  // A privacy request's reply-by date goes into the calendar file (7c-1, D106). Never fails the triage.
+  if (privacy) await import('../calendar-file').then(c => c.refreshCalendarFile())
   return { id, state: 'triaged', title: cardTitle(triage) }
 }
 

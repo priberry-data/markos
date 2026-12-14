@@ -42,10 +42,54 @@ describe('a link ends where a mail app or a browser may end it', () => {
   it('still linear at 256 KB', () => {
     const K = 262_144
     const rep = (s: string) => s.repeat(Math.ceil(K / s.length)).slice(0, K)
-    for (const text of [rep('acme.com/a,'), rep('https://acme.com/x|'), rep('acme.com/(login'), rep('acme.com/a@')]) {
+    for (const text of [rep('acme.com/a,'), rep('https://acme.com/x|'), rep('acme.com/(login'), rep('acme.com/a@'),
+      // Slice 7c-5: many own-site links with a query, and one long query.
+      rep('https://acme.com/?r=evil.com '), rep('acme.com/x?a=%2F%2F '), `https://acme.com/?r=${'%25'.repeat(K / 3)}`, `https://acme.com/?r=${'a.'.repeat(K / 2)}`,
+      // Fix round 1: escaped fullwidth dots, read through undisguise().
+      `https://acme.com/?r=${'a%EF%BC%8E'.repeat(K / 10)}`]) {
       const t0 = performance.now()
       cleanReply(text, ctx)
       expect(performance.now() - t0, text.slice(0, 20)).toBeLessThan(budget(1_500))
+    }
+  })
+})
+
+// Slice 7c-5 (D110): the link-cleaning follow-ups 6b logged (departures-6b items 70, 92). Each `it`
+// failed on the code before 7c-5 (departures-7c item 72).
+describe('Support follow-ups (D110): fewer honest links on your own site are removed', () => {
+  it('sign-in words are looked for after the host, never in your own host: authentic.com/pricing stays on authentic.com', () => {
+    const own = { productUrl: 'https://authentic.com', customerAddress: null }
+    const first = (s: string) => cleanReply(s, own).body.split('\n\n')[0]
+    for (const c of ['See https://authentic.com/pricing today.', 'See authentic.com/pricing today.', 'See https://www.authentic.com/docs/export today.', 'See https://help.authentic.com/faq today.']) {
+      expect(first(c), c).toBe(c)
+    }
+    // After the host they still count, and so does a sign-in name in front of your own host.
+    for (const c of ['https://authentic.com/login', 'https://authentic.com/pricing?token=1', 'https://authentic.com/x#reset', 'https://login.authentic.com/', 'https://admin.authentic.com/x', 'authentic.com/%6Cogin']) {
+      expect(first(`See ${c} now`), c).toBe('See [link removed] now')
+    }
+  })
+
+  it('a link to your own site whose query or fragment names another host loses the query', () => {
+    const cases: Array<[string, string]> = [
+      ['acme.com/?r=https%3A%2F%2Fevil.com', 'acme.com/'],
+      ['https://acme.com/?next=https://evil.com', 'https://acme.com/'],
+      ['https://acme.com/go?r=%252F%252Fevil.com', 'https://acme.com/go'],
+      ['https://acme.com/x?r=//evil.com#top', 'https://acme.com/x'],
+      ['https://acme.com/#/redirect?to=evil.com', 'https://acme.com/'],
+      ['https://acme.com/x?u=http://10.0.0.1/', 'https://acme.com/x'],
+      // A query that can't be read whole is dropped when it holds another host.
+      ['https://acme.com/x?r=%E0%A4%A&u=evil.com', 'https://acme.com/x'],
+    ]
+    for (const [link, kept] of cases) expect(body(`Open ${link} please`), link).toBe(`Open ${kept} please`)
+    // Fix round 1 (review S3): an escaped fullwidth or ideographic dot is a dot to a browser.
+    for (const [link, kept] of [['acme.com/?r=%2F%2Fevil%EF%BC%8Ecom', 'acme.com/'], ['https://acme.com/go?next=//evil%E3%80%82com', 'https://acme.com/go'], ['https://acme.com/x?r=evil%EF%BD%A1com', 'https://acme.com/x']]) {
+      expect(body(`Open ${link} please`), link).toBe(`Open ${kept} please`)
+    }
+    // The outside link inside a bare one is removed on its own, as before.
+    expect(body('Open acme.com/?r=https://evil.com please')).toBe('Open acme.com/?r=[link removed] please')
+    // A query naming only your own site, or no site, is kept (a guard: it passed before 7c-5 too).
+    for (const c of ['https://acme.com/pricing?plan=pro', 'https://acme.com/?next=https://acme.com/pricing', 'https://acme.com/help?q=export%20csv', 'https://acme.com/docs?file=report.pdf', 'acme.com/x?ref=help.acme.com', 'https://acme.com/#!/billing', 'https://acme.com/?next=%2F%2Facme%EF%BC%8Ecom%2Fpricing']) {
+      expect(body(`See ${c} now`), c).toBe(`See ${c} now`)
     }
   })
 })

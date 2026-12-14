@@ -13,6 +13,7 @@ import { IMAP_PROVIDERS, type ImapProvider } from '@/lib/company/connections-tex
 // to MarkOS's folder on this computer and is never shown again: each row reads "Connected" only.
 // 7b-3 (D105): "AI Engineer: write access", one per product and repo, used only when you click
 // Open pull request on a change. Its help line says exactly what to make.
+// 7c-3 (D108): Plausible, a site and a Stats API key (and a self-hosted address), read for numbers only.
 
 /** The write access's help line (D105): exactly what to make on GitHub. */
 const WRITE_HELP = 'Make a fine-grained token on GitHub: Only select repositories → this one. Repository permissions: Contents: Read and write; Pull requests: Read and write.'
@@ -42,7 +43,7 @@ export function OutsideConnections({ rows, productId, productName }: { rows: Con
 
   return (
     <div className="space-y-1">
-      <h3 className="font-medium text-mk-text">Inbox, GitHub, Stripe and write access{productName ? <span className="text-sm text-mk-muted"> · {productName}</span> : null}</h3>
+      <h3 className="font-medium text-mk-text">Inbox, GitHub, Stripe, Plausible and write access{productName ? <span className="text-sm text-mk-muted"> · {productName}</span> : null}</h3>
       <p className={cls.note}>MarkOS’s own code reads these, read-only, except the AI Engineer’s write access, which is used only when you click Open pull request. Keys stay on this computer, are never shown again and are never shown to the AI.</p>
       <ul className={cls.list}>
         {rows.map(r => (
@@ -70,6 +71,7 @@ export function OutsideConnections({ rows, productId, productName }: { rows: Con
                 if (r.service === 'github') void act('github', 'connect', { repo: field(f, 'repo'), token: field(f, 'token') })
                 if (r.service === 'stripe') void act('stripe', 'connect', { key: field(f, 'key') })
                 if (r.service === 'github_write') void act('github_write', 'connect', { repo: field(f, 'repo'), token: field(f, 'token') })
+                if (r.service === 'plausible') void act('plausible', 'connect', { site: field(f, 'site'), key: field(f, 'key'), host: field(f, 'host') })
               }}>
                 {r.service === 'imap' && (
                   <>
@@ -97,6 +99,14 @@ export function OutsideConnections({ rows, productId, productName }: { rows: Con
                     <label className={cls.label}>Token (starts with github_pat_)<input name="token" type="password" className={cls.input} required /></label>
                     <p className={cls.note}>{WRITE_HELP}</p>
                     <p className={cls.note}>MarkOS uses it only when you click Open pull request on a change: it makes a proposed branch and a draft pull request, and never changes or merges another branch. Where your GitHub plan allows, protect your main branch too.</p>
+                  </>
+                )}
+                {r.service === 'plausible' && (
+                  <>
+                    <label className={cls.label}>Site (as Plausible names it)<input name="site" className={cls.input} placeholder="example.com" required /></label>
+                    <label className={cls.label}>Stats API key<input name="key" type="password" className={cls.input} /></label>
+                    <label className={cls.label}>Your own Plausible’s address (only if you run it yourself)<input name="host" className={cls.input} placeholder="Empty for plausible.io" /></label>
+                    <p className={cls.note}>Make a Stats API key in Plausible: Account settings, API keys. MarkOS reads visitors, visits, pageviews, bounce rate and visit duration for 7 and 30 days. The team sees these numbers only; the top sources are shown to you alone. An address you type must be https, with no port.</p>
                   </>
                 )}
                 {r.service === 'stripe' && (

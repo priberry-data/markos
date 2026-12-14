@@ -1,10 +1,11 @@
 import { NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { AGENTS, AGENT_KEYS, modelFor, parseRef, refToString } from '@/lib/llm/models'
-import { TripError, clearTrip, listSeats, loadModelOverrides, setSeatModel, splitModelChoices } from '@/lib/company/seats'
+import { ENGINEER_CLAUDE_ONLY, SeatModelRefused, TripError, clearTrip, listSeats, loadModelOverrides, setSeatModel, splitModelChoices } from '@/lib/company/seats'
 import { answerSeatHealth } from '@/lib/company/decisions'
 import { CapReached } from '@/lib/company/call'
 import { customerProviderLine } from '@/lib/ui/settings'
+import { ENGINEER_KEY } from '@/lib/engine/schemas'
 
 /**
  * Save the per-agent model choices from Settings. Only known models, or a sane
@@ -51,6 +52,9 @@ export async function POST(req: Request) {
       AGENT_KEYS.map(k => ({ key: k, defaultRef: refToString(AGENTS[k].model) })),
       Object.fromEntries(seats.map(s => [s.key, s.runs_as])),
     )
+    // Refused before anything is saved, so a refused pick never leaves half a form saved (7c-2).
+    const engineer = split.seats[ENGINEER_KEY]
+    if (typeof engineer === 'string' && !engineer.startsWith('claude-code:')) return NextResponse.json({ error: ENGINEER_CLAUDE_ONLY }, { status: 400 })
     for (const s of seats) {
       // A hired seat with no field of its own in the form is left as it is (6a-2).
       if (!Object.hasOwn(split.seats, s.key)) continue
@@ -60,6 +64,7 @@ export async function POST(req: Request) {
     if (error) return NextResponse.json({ error: error.message }, { status: 500 })
     return NextResponse.json({ success: true, models: { ...split.profile, ...Object.fromEntries(Object.entries(split.seats).filter(([, v]) => v)) } })
   } catch (err) {
+    if (err instanceof SeatModelRefused) return NextResponse.json({ error: err.message }, { status: 400 })
     return NextResponse.json({ error: (err as Error).message }, { status: 500 })
   }
 }

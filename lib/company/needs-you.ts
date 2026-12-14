@@ -28,6 +28,7 @@ const TODO = new RegExp(`^todo-(${UUID})$`, 'i')
 const WARNING = new RegExp(`^warning-(${UUID})$`, 'i')
 const SETUP = /^setup-(data)$/
 const SCORECARD = new RegExp(`^scorecard-(${UUID})$`, 'i')
+const MEMORY = new RegExp(`^memory:(${UUID})$`, 'i')
 
 export type ItemKey =
   | { kind: 'decision'; decisionId: string }
@@ -35,6 +36,7 @@ export type ItemKey =
   | { kind: 'warning'; noticeId: string }
   | { kind: 'setup'; name: 'data' }
   | { kind: 'scorecard'; productId: string }
+  | { kind: 'memory'; proposalId: string }
 
 /** The kinds of item a verb can answer, or null for anything else. */
 export function parseItemKey(key: unknown): ItemKey | null {
@@ -48,6 +50,8 @@ export function parseItemKey(key: unknown): ItemKey | null {
   if (SETUP.test(key)) return { kind: 'setup', name: 'data' }
   const s = SCORECARD.exec(key)
   if (s) return { kind: 'scorecard', productId: s[1].toLowerCase() }
+  const m = MEMORY.exec(key)
+  if (m) return { kind: 'memory', proposalId: m[1].toLowerCase() }
   return null
 }
 
@@ -61,6 +65,8 @@ export function verbAllowed(kind: ItemKey['kind'], verb: NeedsYouVerb): boolean 
   if (kind === 'warning') return verb === 'seen'
   // The scorecard's draft (6a-5): Approve or No.
   if (kind === 'scorecard') return verb === 'approve' || verb === 'no'
+  // What the team remembers (7c-4, D109): Apply (approve, with the card's version) · Not now.
+  if (kind === 'memory') return verb === 'approve' || verb === 'not_now'
   // Keep it (Slice 4b-5) is a decision's countdown only.
   return verb === 'not_now'
 }
@@ -100,6 +106,18 @@ export async function answerNeedsYou(input: { key: unknown; verb: unknown; optio
     if (!n && (await scorecardAnswered(item.productId))) return { ok: true, already: true }
     if (!n) throw new NeedsYouError('Those numbers are gone', 404)
     return { ok: true }
+  }
+
+  if (item.kind === 'memory') {
+    // Apply sends the card's version as `option`: only the changes it showed are applied, and a card
+    // from before any change answers 409 (lib/company/memory.ts applyMemory).
+    const { MemoryError, applyMemory, notNowMemory } = await import('@/lib/company/memory')
+    try {
+      return verb === 'approve' ? await applyMemory(item.proposalId, input.option) : await notNowMemory(item.proposalId)
+    } catch (err) {
+      if (err instanceof MemoryError) throw new NeedsYouError(err.message, err.status)
+      throw err
+    }
   }
 
   if (item.kind === 'warning') {

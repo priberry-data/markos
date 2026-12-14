@@ -10,6 +10,7 @@ import { toast } from 'sonner'
 import type { SupportCard, SupportView } from '@/lib/ui/support-view'
 import { mailtoFor, PASTE_BODY } from '@/lib/ui/mailto'
 import { AI_LINE_REMOVED, hasAiLine } from '@/lib/company/support/clean-out'
+import { CalendarDownload } from '@/components/today/calendar-file'
 
 const card = 'rounded-2xl border border-mk-line bg-mk-card px-5 py-4'
 const btn = 'rounded-lg border border-mk-control-line px-3 py-2 text-sm text-mk-text hover:border-mk-accent disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-mk-accent'
@@ -107,7 +108,13 @@ function MessageCard({ c, busy, run, bugCategories, bugPages }: {
           {c.urgency === 'high' && ' · urgent'}
           {c.reason && ` · ${c.reason}`}
         </p>
-        {c.deadline && <p data-deadline className="inline-block rounded-full border border-mk-warn px-2 py-0.5 text-sm text-mk-warn">{c.deadline}</p>}
+        {c.deadline && (
+          <p className="flex flex-wrap items-center gap-2">
+            <span data-deadline className="inline-block rounded-full border border-mk-warn px-2 py-0.5 text-sm text-mk-warn">{c.deadline}</span>
+            {/* Slice 7c-1 (D106): the reply-by date as a calendar file, with no name or subject in it. */}
+            {c.state !== 'handled' && c.state !== 'erased' && <CalendarDownload href={`/api/calendar/file?event=privacy:${c.id}`} className="text-sm text-mk-accent-soft underline-offset-4 hover:underline">Add to calendar</CalendarDownload>}
+          </p>
+        )}
       </header>
 
       <details>

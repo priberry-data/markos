@@ -5,7 +5,7 @@ import path from 'node:path'
 import { withItem } from '@/lib/company/item-scope'
 import { closeSeatRun, openSeatRun } from '@/lib/company/work'
 import { hiredModelOf } from '@/lib/company/seat-of'
-import { finishPreflight, markPreflightRunning, preflightLive, preflightLivePromise, seatWorkingNow, setPreflightLive } from '@/lib/company/seats'
+import { ENGINEER_DEFAULT_MODEL, finishPreflight, markPreflightRunning, preflightLive, preflightLivePromise, seatWorkingNow, setPreflightLive } from '@/lib/company/seats'
 import { ENGINEER_KEY } from '@/lib/engine/schemas'
 import { recordEvent } from '@/lib/company/events'
 import { parseRef } from '@/lib/llm/models'
@@ -96,10 +96,18 @@ export function judgePreflight(i: {
   return { ok: true, outside: triedOutside(i.round.toolUses) ? 'refused' : 'not tried' }
 }
 
-/** The model the AI Engineer runs on: its own pick when it is a Claude Code model, else Claude Code's Sonnet. */
+/**
+ * The model the AI Engineer runs on: its own pick when it is a Claude Code model, else the default.
+ * The default has one source, ENGINEER_DEFAULT_MODEL in lib/company/seats.ts (7c fix): no literal here.
+ */
 export function engineerModel(): string {
-  const ref = parseRef(hiredModelOf(ENGINEER_KEY))
-  return ref?.provider === 'claude-code' ? ref.model : 'sonnet'
+  // hiredModelOf already parses the pick (a ModelRef). Parsing it again gave null, so until this
+  // fix the AI Engineer always ran on the default, whatever its row said (7c fix).
+  const ref = hiredModelOf(ENGINEER_KEY)
+  if (ref?.provider === 'claude-code') return ref.model
+  const fallback = parseRef(ENGINEER_DEFAULT_MODEL)
+  if (fallback?.provider !== 'claude-code') throw new Error('ENGINEER_DEFAULT_MODEL must be a Claude Code model.')
+  return fallback.model
 }
 
 /** Writes the practice repo as a git repo of its own, with an origin/main for makeCopy's base. */

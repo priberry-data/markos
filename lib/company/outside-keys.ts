@@ -1,5 +1,5 @@
-// Keys for outside services (Slice 6b-0, D70): the Support inbox's app password, a GitHub token and
-// a Stripe restricted key. One file, outside-keys.json in MarkOS's own folder on this computer
+// Keys for outside services (Slice 6b-0, D70): the Support inbox's app password, a GitHub token,
+// a Stripe restricted key and (7c-3, D108) a Plausible Stats API key. One file, outside-keys.json in MarkOS's own folder on this computer
 // (beside ai.json and ai-policy.json, readable only by you), never in the database: so never in a
 // backup, an export or Analytics' SQL, by construction. Keyed by product, then service.
 //
@@ -9,22 +9,22 @@
 // in code only (./outside-fetch.ts, ./support/imap.ts).
 //
 // Env overrides, for CI and setups that keep keys in the environment: MARKOS_IMAP_PASSWORD,
-// MARKOS_GITHUB_TOKEN and MARKOS_STRIPE_KEY (their names end in _PASSWORD, _TOKEN and _KEY, so
-// liveSecrets already treats them as secrets). An override applies to every product.
+// MARKOS_GITHUB_TOKEN, MARKOS_STRIPE_KEY and MARKOS_PLAUSIBLE_KEY (their names end in _PASSWORD,
+// _TOKEN and _KEY, so liveSecrets already treats them as secrets). An override applies to every product.
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { supportDir } from '@/lib/utils/app-dirs'
-import { githubTokenProblem, stripeKeyProblem } from './key-shapes'
+import { githubTokenProblem, plausibleKeyProblem, stripeKeyProblem } from './key-shapes'
 
 // `github_write` (7a-4, D105): the AI Engineer's write token, a separate slot from the read-only
 // `github`. It has no env override (an override would apply to every product). 7b-3 connects it in
 // Settings → Connections ("AI Engineer: write access"); CONNECT_SERVICES is what Settings' route takes.
-export const OUTSIDE_SERVICES = ['imap', 'github', 'stripe', 'github_write'] as const
+export const OUTSIDE_SERVICES = ['imap', 'github', 'stripe', 'github_write', 'plausible'] as const
 export type OutsideService = (typeof OUTSIDE_SERVICES)[number]
 export const isOutsideService = (s: unknown): s is OutsideService => typeof s === 'string' && (OUTSIDE_SERVICES as readonly string[]).includes(s)
 /** The services Settings → Connections can connect today. */
-export const CONNECT_SERVICES = ['imap', 'github', 'stripe', 'github_write'] as const
+export const CONNECT_SERVICES = ['imap', 'github', 'stripe', 'github_write', 'plausible'] as const
 export type ConnectService = (typeof CONNECT_SERVICES)[number]
 export const isConnectService = (s: unknown): s is ConnectService => typeof s === 'string' && (CONNECT_SERVICES as readonly string[]).includes(s)
 
@@ -40,7 +40,7 @@ export interface OutsideKey {
 interface KeyFile { v: 1; products: Record<string, Partial<Record<OutsideService, OutsideKey>>> }
 
 /** The env overrides. None for `github_write` (D105): MARKOS_GITHUB_WRITE_TOKEN is never read. */
-const ENV: Partial<Record<OutsideService, string>> = { imap: 'MARKOS_IMAP_PASSWORD', github: 'MARKOS_GITHUB_TOKEN', stripe: 'MARKOS_STRIPE_KEY' }
+const ENV: Partial<Record<OutsideService, string>> = { imap: 'MARKOS_IMAP_PASSWORD', github: 'MARKOS_GITHUB_TOKEN', stripe: 'MARKOS_STRIPE_KEY', plausible: 'MARKOS_PLAUSIBLE_KEY' }
 const envValue = (service: OutsideService, env: Record<string, string | undefined>) => { const name = ENV[service]; return name ? (env[name] ?? '').trim() : '' }
 
 export const outsideKeysFile = () => path.join(/*turbopackIgnore: true*/ supportDir(), 'outside-keys.json')
@@ -133,13 +133,14 @@ function writeFile(next: KeyFile): void {
 
 /**
  * Why an env override's key is refused, by the same checks as Connect (review 6b): a classic GitHub
- * token or a Stripe secret key in MARKOS_GITHUB_TOKEN or MARKOS_STRIPE_KEY is never used. Null
+ * token or a Stripe secret key in MARKOS_GITHUB_TOKEN or MARKOS_STRIPE_KEY is never used, nor a
+ * MARKOS_PLAUSIBLE_KEY that isn't shaped like a Plausible key (7c-3). Null
  * when there is no override, or it passes.
  */
 export function envKeyProblem(service: OutsideService, env: Record<string, string | undefined> = process.env): string | null {
   const override = envValue(service, env)
   if (!override) return null
-  return service === 'github' ? githubTokenProblem(override) : service === 'stripe' ? stripeKeyProblem(override) : null
+  return service === 'github' ? githubTokenProblem(override) : service === 'stripe' ? stripeKeyProblem(override) : service === 'plausible' ? plausibleKeyProblem(override) : null
 }
 
 /** The connection for a product and service, with the env override applied to the secret; null when there's none. */

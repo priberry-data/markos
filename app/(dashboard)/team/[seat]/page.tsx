@@ -3,6 +3,7 @@ import { notFound, redirect } from 'next/navigation'
 import { db } from '@/lib/db'
 import { OPEN_STATUSES } from '@/lib/company/words'
 import { AutoRefresh } from '@/components/execs/brief-client'
+import { CalendarDownload } from '@/components/today/calendar-file'
 import { TaskRow, type TaskView } from '@/components/shell/task-row'
 import { ReportCard } from '@/components/execs/report-card'
 import { FillAskBar } from '@/components/shell/ask-follow-up'
@@ -26,6 +27,8 @@ import { changeCard } from '@/lib/ui/code-change'
 import { SeatSwitch } from '@/components/team/seat-switch'
 import { SeatLimit } from '@/components/team/seat-limit'
 import { asOfDay, scorecardStatus } from '@/lib/company/scorecard'
+import { roomShowsLines, seatMemory } from '@/lib/company/memory'
+import { SeatMemory } from '@/components/team/seat-memory'
 
 export const dynamic = 'force-dynamic'
 
@@ -63,6 +66,9 @@ export default async function DeskPage({ params }: { params: Promise<{ seat: str
   const support = seat === SUPPORT_KEY ? await supportView() : null
   // GitHub in Engineering's room, Stripe in Money's (6b-3).
   const panels = await connectorPanels(seat)
+  // What it remembers (7c-4, D109): every line you applied, with its source and Remove. None for a
+  // seat that reads outside text, or for Myra and the Checker (none of them ever gets any).
+  const remembers = roomShowsLines(seat) ? await seatMemory(seat).catch(() => []) : null
   const name = new Map((products ?? []).map(p => [p.id as string, p.name as string]))
   const task = (t: Record<string, unknown>): TaskView => ({
     id: t.id as string, exec: t.exec as string, product: t.product_id ? name.get(t.product_id as string) ?? null : null,
@@ -100,6 +106,10 @@ export default async function DeskPage({ params }: { params: Promise<{ seat: str
             <SeatWord word={tile.word} detail={tile.detail} />
             <span className="text-sm text-mk-muted">{todayCallsLabel(tile.callsToday)}</span>
             {tile.trial && <span data-trial className="text-sm text-mk-body">{tile.trial} · Keep, Extend or Retire on the last night</span>}
+            {/* Slice 7c-1 (D106): the trial's last night as a calendar file. */}
+            {row?.origin === 'founder' && row.status !== 'retired' && row.trial_started_at && !row.trial_kept_at && (
+              <CalendarDownload href={`/api/calendar/file?event=trial:${seat}`} className={`${linkCls} text-sm`}>Add to calendar</CalendarDownload>
+            )}
           </p>
           {windowsLabel && <p data-windows-label className="text-sm text-mk-muted">{windowsLabel}</p>}
         </div>
@@ -199,6 +209,15 @@ export default async function DeskPage({ params }: { params: Promise<{ seat: str
               )
             })}
           </ul>
+        </section>
+      )}
+
+      {remembers && (
+        <section aria-labelledby="remembers-heading" className="space-y-3">
+          <h2 id="remembers-heading" className="text-lg font-semibold text-mk-text">What {names.short} remembers</h2>
+          <div className={`${card} space-y-3`} data-seat-memory>
+            <SeatMemory name={names.short} lines={remembers} />
+          </div>
         </section>
       )}
 

@@ -16,6 +16,12 @@ export const BANNED: Array<{ re: RegExp; unless?: RegExp }> = [
   { re: /\bbwrap\b/i },
   { re: /\brefspec\b/i },
   { re: /\bdiff\b/i },
+  // Slice 7c-1: "calendar file", never the format's name. A file's own name (markos.ics) is a path.
+  { re: /(^|[^.\w])ics\b/i },
+  // Fix round 1 (review F13): "what the team remembers", never "memory". A key or kind in code
+  // ('memory', 'memory:…') and the quote marks around the lines in a seat's prompt are plumbing,
+  // never shown; a computer's memory (faults.ts: "enough memory for this model") is another word.
+  { re: /\bmemory\b/i, unless: /^memory(:.*)?$|<<<MEMORY|enough memory/ },
 ]
 
 /** Slice 7b-2: "token" is said only in Settings' help lines (where you make one), never elsewhere. */

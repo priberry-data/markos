@@ -164,3 +164,16 @@ export async function priceForTemplate(key: string): Promise<TemplatePrice> {
     : null
   return { line, measured, runtime }
 }
+
+/**
+ * What one full-size Test costs, said before it runs (D65 "priced first", Slice 7c-2): one job, so
+ * one AI call, and another if the answer needs a second try (fix round 1, review F8: "one or two").
+ * The billed estimate is per call. Code only, no AI call.
+ */
+export async function testPriceWords(ref: ModelRef): Promise<string> {
+  const { estimateUsd, billedRef } = await import('./call')
+  if (ref.provider === 'claude-code') return 'one or two AI calls on your Claude plan'
+  if (onThisComputer(ref)) return 'one or two AI calls, free on your computer'
+  if (billedRef(ref)) return `one or two AI calls, about $${Math.max(0.01, estimateUsd(ref)).toFixed(2)} each`
+  return 'one or two AI calls on your AI key'
+}

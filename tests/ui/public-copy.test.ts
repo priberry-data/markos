@@ -677,3 +677,91 @@ describe('the AI Engineer’s public copy (7b-5)', () => {
     for (const re of [/sandboxed so it can/i, /\bno network\b/i, /autonomous/i]) expect(card, String(re)).not.toMatch(re)
   })
 })
+
+// Slice 7c: calendar files, Plausible, the Test before a role's first task and what the team
+// remembers (SLICE7-PLAN, "What may be said publicly after 7c ships"), in the words of the code at
+// fix round 1 and its verifier (departures-7c items 84–121): "MarkOS sends the files nowhere", never
+// "nothing leaves"; "numbers only" and "unknown", never 0; "one or two AI calls"; outside sources
+// (the web, a link or your repo) never go to Myra; Not now until next week's card; a product's lines
+// go with it. What wasn't tried says so: no calendar app, no live Plausible, no real AI for Myra.
+describe('the 7c public copy', () => {
+  const HEADING = 'Calendar files, Plausible numbers, a Test for each role you add, and what the team remembers'
+  const LINES_7C = [
+    /Put MarkOS’s dates into the calendar app you use, as calendar files you import\./,
+    /“Add to calendar” is on a privacy request’s reply-by date and on a new role’s last trial night/,
+    /has “Make a calendar file”, from (a title, date and time|words) you type \(not on a card that came from marked text, such as text you pasted or a customer’s words\)\./,
+    /Settings → Calendar has one file with all of them; import it again to bring in new dates\./,
+    /Code builds every calendar file, with no AI call\. There’s no feed, and MarkOS sends the files nowhere/,
+    /Connect Plausible to give the team your site’s visitor numbers\./,
+    /A number Plausible doesn’t give reads “unknown”, never 0\./,
+    /A role you add takes the full-size Test on its own AI before its first task/,
+    /one or two AI calls/,
+    /AI Engineer’s row offers Claude Code models only/,
+    /What the team remembers is only what you apply\./,
+    /Myra is asked at most once a week, on a night the shift runs in full \(unless the night stopped while she was being asked\), and picks lines from the team’s own finished work/,
+    /isn’t shown to Myra while it waits: code lists it on the card for you/,
+    /kept per role, across your products, up to 1,500 characters a role/,
+    /with a web search or a file read/,
+    /Work marked as a customer’s words or text you pasted, and work that read your notes folder, adds no line\./,
+    /Not tried yet: importing the files into a calendar app/,
+    /a live Plausible account/,
+    /Myra’s weekly pick on a real AI/,
+  ]
+  /** Never in a 7c block: the plan's three, the copy rules' guarantee words, and what fix round 1 changed. */
+  const NEVER_7C = [/remembers everything/i, /real-?time/i, /\bsync/i, /\bmemory\b/i, /\bprivate\b/i, /\bverified\b/i, /guarantee/i,
+    /nothing leaves/i, /counts only/i, /Hidden for/i, /\bone AI call\b/i, /\bdiff\b/i, /\bics\b/i, /in every (calendar )?app/i, /tried in (some|most)/i]
+  const block7c = (f: string) => {
+    const text = f === 'CHANGELOG.md' ? unreleased() : read(f)
+    const at = text.indexOf(HEADING)
+    expect(at, f).toBeGreaterThan(-1)
+    const end = text.indexOf(f === 'site/index.html' ? '</section>' : f === 'README.md' ? '\n\n**' : '\n\n## ', at + 50)
+    return text.slice(at, end < 0 ? undefined : end).replace(/<\/?b>|\*\*/g, '')
+  }
+  for (const f of ['README.md', 'site/index.html', 'CHANGELOG.md']) {
+    it(`${f} says what 7c made true, in the code's words, and nothing more`, () => {
+      const block = block7c(f)
+      for (const re of LINES_7C) expect(block, String(re)).toMatch(re)
+      for (const re of NEVER_7C) expect(block, String(re)).not.toMatch(re)
+      expectPlain(block, f)
+    })
+  }
+  it('the README and the changelog name every role that remembers nothing; the changelog says what else 7c changed', () => {
+    for (const f of ['README.md', 'CHANGELOG.md']) expect(block7c(f), f).toContain('The Customer team, Support, Community Manager, Recruiter and the AI Engineer remember nothing.')
+    const log = block7c('CHANGELOG.md')
+    for (const line of [
+      'Not now hides the card until next week’s card.',
+      'Deleting a product removes the lines its work gave.',
+      'A line from a task that searched the web or cites a link, or from work that read the product’s repo, isn’t shown to Myra while it waits',
+      'Each date keeps the same ID in every file, and a trial’s date carries a number that goes up each time the date moves',
+      'If Plausible turns v1 off, the team’s facts say MarkOS couldn’t read Plausible, and the team carries on without it.',
+      'A link to your site that names another site after its “?” or “#” loses that part.',
+      'Fix: Turn it back on now tests the AI a role you added really runs on (its own pick), not the AI of the seat it runs as.',
+    ]) expect(log, line).toContain(line)
+  })
+  it('the README’s data and privacy sections name the calendar file, Plausible and what the team remembers', () => {
+    const text = read('README.md')
+    const data = text.slice(text.indexOf('## Your data'), text.indexOf('## Privacy: what leaves your computer')).replace(/\s+/g, ' ')
+    expect(data).toContain('The calendar file is `calendar/markos.ics` in the data folder, made from the database.')
+    expect(data).toContain('(the Support inbox, GitHub, Stripe and Plausible, in `outside-keys.json` in the data folder)')
+    const privacy = text.slice(text.indexOf('## Privacy: what leaves your computer'), text.indexOf('## The executive team')).replace(/\s+/g, ' ')
+    expect(privacy).toContain("**Plausible, once you connect it**: MarkOS's own code reads visitors, visits, pageviews, bounce rate and average visit for the last 7 and 30 days, and (for your panel only) the top 10 sources, from plausible.io or the address of your own Plausible, through Plausible's v1 Stats API, read-only.")
+    expect(privacy).toContain("**What the team remembers goes to the AI with that role's own work**: the lines you applied for it (up to 1,500 characters), to the AI that role runs on. Never to a web search, never with a call that opens files, and never to the Customer team, Support, Community Manager, Recruiter or the AI Engineer. Once a week, lines waiting from work that used no outside sources, with the lines those roles already keep, go to the AI Myra runs on")
+    expectPlain(data, 'Your data')
+    expectPlain(privacy, 'Privacy')
+  })
+  it('the app’s own 7c words agree with the copy', async () => {
+    const { CALENDAR_LINE } = await import('@/lib/ui/settings')
+    expect(CALENDAR_LINE).toContain('There’s no feed: MarkOS sends the file nowhere, so import it again to bring in new dates.')
+    expect(read('lib/company/calendar-file.ts')).toContain("export const PRIVACY_TITLE = 'Privacy request due'")
+    expect(read('components/team/seat-memory.tsx')).toContain('They go with its own work on every product, never with a web search or a file read.')
+    for (const f of ['components/today/needs-you.tsx', 'components/team/seat-memory.tsx']) expect(read(f), f).toContain(' · from work that used outside sources (the web, a link or your repo)')
+    expect(read('components/today/actions.tsx')).toContain('Hidden until next week’s card')
+    expect(read('lib/company/price.ts')).toContain("'one or two AI calls on your Claude plan'")
+    expect(read('components/settings/outside-connections.tsx')).toContain('The team sees these numbers only; the top sources are shown to you alone.')
+    const { plausibleLine } = await import('@/lib/company/connectors/snapshots')
+    const line = plausibleLine({ source: 'plausible', taken_at: '2027-01-04T07:00:00Z', error: null, numbers: { d7: { visitors: 3 }, d30: null } } as never, true)
+    expect(line).toContain('unknown')
+    expect(line).not.toMatch(/\b0 /)
+    expect(plausibleLine({ source: 'plausible', taken_at: '2027-01-04T07:00:00Z', error: 'Plausible answered 410.', numbers: null } as never, true)).toMatch(/^Plausible: couldn’t read/)
+  })
+})

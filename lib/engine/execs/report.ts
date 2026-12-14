@@ -9,6 +9,7 @@ import { repoDigestBlock } from './repo-digest'
 import { EXECS, systemFor } from './roster'
 import { NOTES_TAINT, queueHandoffs, queueOwnMoves } from './tasks'
 import { recordNote } from '@/lib/company/events'
+import { appendFindings, memoryFor } from '@/lib/company/memory'
 import { analyse, renderAnalytics } from './analytics'
 import { readPathsSafe } from '@/lib/company/read-paths'
 import { nowIso, nowMs } from '@/lib/utils/clock'
@@ -46,6 +47,8 @@ export async function writeReport(args: {
     readFiles && readPaths.length ? null : notesDigestFor(exec, productId),
   ])
   const notes = notesRead?.text ?? ''
+  // What this seat remembers (7c-4, D109): as for notes, never with a call that opens files.
+  const memory = readFiles && readPaths.length ? undefined : await memoryFor(exec)
 
   const call: CallContext = { agent: exec, productId, signal: args.signal, runId: args.runId ?? null, budgetUsd: args.budgetUsd }
   // Small-model mode (Slice 4a-3, D25): headline, summary and findings; code fills the rest.
@@ -71,17 +74,22 @@ Run your skill's daily routine. Analyse first (insights, each with its evidence)
 Moves you can do yourself right now (research, drafts, analysis, plans) are mode "doing_it" with the exact task — the team will do them tonight. Anything public, costly or hard to undo is "needs_your_ok". Don't wait to be asked.
 If nothing happened, say that in one line rather than padding.`
   const data = small
-    ? fromSmallReport((await generateObject(call, { system: systemFor(exec), prompt: `${reportPrompt}\n\nAnswer with headline, summary and up to 5 findings only.`, schema: ExecReportSmallSchema, purpose: 'report', readPaths: readFiles ? readPaths : [], notes })).data)
-    : (await generateObject(call, { system: systemFor(exec), prompt: reportPrompt, schema: ExecReportSchema, purpose: 'report', readPaths: readFiles ? readPaths : [], notes })).data
+    ? fromSmallReport((await generateObject(call, { system: systemFor(exec), prompt: `${reportPrompt}\n\nAnswer with headline, summary and up to 5 findings only.`, schema: ExecReportSmallSchema, purpose: 'report', memory, readPaths: readFiles ? readPaths : [], notes })).data)
+    : (await generateObject(call, { system: systemFor(exec), prompt: reportPrompt, schema: ExecReportSchema, purpose: 'report', memory, readPaths: readFiles ? readPaths : [], notes })).data
 
   const report = sanitizeReport(data, ctx.known, readPaths, notesRead?.files ?? [])
   const { data: row, error } = await db().from('exec_reports')
     // used_notes: a report that read your notes carries a light label (review 6b round 2); its
     // words show, and only the work it makes (hand-offs, moves) is marked 'notes'.
-    .insert({ night_id: nightId, exec, product_id: productId, report, used_notes: !!notes })
+    // read_files: it read the product's repo (Claude Code, or MarkOS's digest), so its insights are
+    // marked for what the team remembers (fix round 1, review S1).
+    .insert({ night_id: nightId, exec, product_id: productId, report, used_notes: !!notes, read_files: readPaths.length > 0 && (readFiles || !!digest) })
     .select('id').single()
   if (error) throw new Error(`Could not save the ${EXECS[exec].title} report: ${error.message}`)
   await recordNote({ seat: exec, about: 'report', nightId, text: report.headline })
+  // Up to 3 of its insights wait for your Apply (7c-4, D109); never from a report that read your
+  // notes or from the Customer team. Never fails the report.
+  await appendFindings({ kind: 'report', id: row.id as string }).catch(e => console.error('[markos] could not keep the findings:', (e as Error).message))
   // Its hand-offs and its own moves are marked work when it read your notes.
   const marked = notes ? NOTES_TAINT : null
   await queueHandoffs(report.handoffs, { from: exec, productId, nightId, marked })

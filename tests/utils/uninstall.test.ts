@@ -36,6 +36,7 @@ function setup(o: Opts) {
   put('native/data/PG_VERSION', '17'); put('native/superuser-password'); put('native/authenticator-password')
   put('jwt-secret'); put('local-token'); put('ai.json', '{}'); put('backups/markos-2026-11-30-0200.sql.gz')
   put('outside-keys.json', '{"products":{}}'); put('support-erased.json', '{}')
+  put('ai-policy.json', '{}'); put('calendar/markos.ics', 'BEGIN:VCALENDAR')
   fs.writeFileSync(path.join(repo, '.env.local'), 'X=1\n')
 
   // A fake computer.
@@ -134,7 +135,7 @@ function setup(o: Opts) {
 }
 
 const dataKept = (t: ReturnType<typeof setup>) => {
-  for (const rel of ['native/data/PG_VERSION', 'native/superuser-password', 'native/authenticator-password', 'jwt-secret', 'local-token', 'ai.json', 'outside-keys.json', 'support-erased.json', 'backups/markos-2026-11-30-0200.sql.gz']) {
+  for (const rel of ['native/data/PG_VERSION', 'native/superuser-password', 'native/authenticator-password', 'jwt-secret', 'local-token', 'ai.json', 'outside-keys.json', 'support-erased.json', 'ai-policy.json', 'calendar/markos.ics', 'backups/markos-2026-11-30-0200.sql.gz']) {
     expect(t.has(rel), rel).toBe(true)
   }
   expect(fs.existsSync(path.join(t.repo, '.env.local'))).toBe(true)
@@ -394,7 +395,7 @@ describe('uninstall: asking, dry runs and --delete-data', () => {
   })
 
   it('the outside keys and the erase record are named as your data: kept by default, removed with --delete-data (review 6b)', async () => {
-    const keys = 'your keys for outside services (inbox, GitHub, Stripe)'
+    const keys = 'your keys for outside services (inbox, GitHub, Stripe, Plausible)'
     const erased = 'the record of senders you erased'
     const keep = setup({ platform: 'linux', args: ['--yes'] })
     const r1 = await uninstall(keep.ctx())
@@ -408,6 +409,24 @@ describe('uninstall: asking, dry runs and --delete-data', () => {
     expect(r2.removed).toContain(`${keys} (${path.join(gone.support, 'outside-keys.json')})`)
     expect(r2.removed).toContain(`${erased} (${path.join(gone.support, 'support-erased.json')})`)
     expect(gone.has('outside-keys.json')).toBe(false)
+  })
+
+  it('the team AI policy and the calendar file are named as your data: kept by default, removed with --delete-data (7c)', async () => {
+    const policy = "your team's AI choices and each role's Test"
+    const cal = 'the calendar file'
+    const keep = setup({ platform: 'linux', args: ['--yes'] })
+    const r1 = await uninstall(keep.ctx())
+    expect(r1.code).toBe(0)
+    expect(r1.kept).toContain(`${policy}: ${path.join(keep.support, 'ai-policy.json')}`)
+    expect(r1.kept).toContain(`${cal}: ${path.join(keep.support, 'calendar')}`)
+    dataKept(keep)
+    const gone = setup({ platform: 'win32', args: ['--delete-data'], answer: DELETE_PHRASE })
+    const r2 = await uninstall(gone.ctx())
+    expect(r2.code).toBe(0)
+    expect(r2.removed).toContain(`${policy} (${path.join(gone.support, 'ai-policy.json')})`)
+    expect(r2.removed).toContain(`${cal} (${path.join(gone.support, 'calendar')})`)
+    expect(gone.has('ai-policy.json')).toBe(false)
+    expect(gone.has('calendar/markos.ics')).toBe(false)
   })
 
   it('unknown options change nothing', async () => {

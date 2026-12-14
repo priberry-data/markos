@@ -10,6 +10,8 @@ export const SETTINGS_SECTIONS = [
   // Shown only once a repeat exists (week-one rule, Slice 4a-5).
   { id: 'repeats', label: 'Repeats' },
   { id: 'connections', label: 'Connections' },
+  // Slice 7c-1 (D106): the combined calendar file's place.
+  { id: 'calendar', label: 'Calendar' },
   // Shown only while the AI Engineer is on the team (Slice 7b-3).
   { id: 'ai-engineer', label: 'AI Engineer' },
   { id: 'spend', label: 'Spend and caps' },
@@ -131,3 +133,6 @@ export function testWords(test: { seconds: number; ok: boolean; firstTry: boolea
   if (!test.ok) return `Couldn’t do it · simple answers`
   return `${test.firstTry ? 'Passed' : 'Passed on a second try'} in ${secs}${simple ? ' · simple answers' : ''}`
 }
+
+/** Settings → Calendar (Slice 7c-1, D106): what the combined calendar file is, and what it isn't. */
+export const CALENDAR_LINE = 'MarkOS puts the dates it knows in one calendar file on this computer: privacy requests to reply to, the last night of a role’s trial, and events you make from a card. Import it into the calendar app you use. There’s no feed: MarkOS sends the file nowhere, so import it again to bring in new dates.'

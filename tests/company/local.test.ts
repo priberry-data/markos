@@ -7,13 +7,19 @@ import { setClockForTests } from '@/lib/utils/clock'
 
 // One rule for "on this computer" (Slice 4a-1, D22): a loopback host only, never a cloud model.
 const saved = process.env.OLLAMA_HOST
+// Each write gets a later mtime than the one before, by a fixed step, so the cached read (keyed on
+// mtime) always sees the change. Never a random offset: two random ones can land on the same
+// mtime, and the cache then returns the earlier address (the flake seen once under Etc/GMT+1).
+// Two seconds a step, so a file system that keeps whole seconds still tells them apart.
+const MTIME_STEP_MS = 2000
+let stamp = Math.floor(Date.now() / 1000) * 1000
 function compat(baseUrl: string | null) {
   const file = connectionsFile()
   if (!baseUrl) { fs.rmSync(file, { force: true }); return }
   fs.mkdirSync(path.dirname(file), { recursive: true })
   fs.writeFileSync(file, JSON.stringify({ compat: { preset: 'custom', baseUrl } }))
-  // A new mtime, so the cached read sees it.
-  const t = new Date(Date.now() + Math.random() * 1000)
+  stamp += MTIME_STEP_MS
+  const t = new Date(stamp)
   fs.utimesSync(file, t, t)
 }
 afterEach(() => {

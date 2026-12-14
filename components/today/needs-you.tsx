@@ -4,8 +4,9 @@ import type { InboxItem } from '@/lib/engine/execs/inbox'
 import { hrefFor } from '@/lib/ui/route-map'
 import { seatLabel } from '@/lib/ui/what-happened'
 import { Countdown } from './countdown'
+import { CalendarGapForm } from './calendar-file'
 import { ChangeActions, EngineerGapButton, EngineeringQuote } from '@/components/engineer/change-card'
-import { ClarifyActions, DecisionActions, GapActions, HealthActions, HireActions, QuestionActions, ScorecardActions, SetupActions, TodoActions, TrialActions, WarningActions } from './actions'
+import { ClarifyActions, DecisionActions, GapActions, HealthActions, HireActions, MemoryActions, QuestionActions, ScorecardActions, SetupActions, TodoActions, TrialActions, WarningActions } from './actions'
 
 // Needs you: one ranked list with one count (the same number as the nav badge). Up to three
 // decisions come first (one-way doors, then the oldest: lib/engine/execs/inbox.ts), with the
@@ -109,6 +110,7 @@ function DecisionCard({ d }: { d: InboxItem }) {
       )}
       {d.kind === 'code_change' && d.change?.quote && <EngineeringQuote text={d.change.quote} />}
       {d.engineerGap && <EngineerGapButton gapId={d.engineerGap} />}
+      {d.calendarGap && <CalendarGapForm gapId={d.calendarGap} />}
       {(d.kind === 'hire' || d.kind === 'trial' || d.kind === 'code_change') && !!d.lines?.length && (
         <ul className="space-y-1 text-sm text-mk-body">{d.lines.map((l, i) => <li key={i}>{l}</li>)}</ul>
       )}
@@ -152,6 +154,7 @@ function Row({ i }: { i: InboxItem }) {
   const verbs = i.kind === 'warning' ? <WarningActions itemKey={i.key} title={i.title} />
     : i.kind === 'setup' && !i.key.startsWith('setup-goal:') ? <SetupActions itemKey={i.key} title={i.title} />
     : i.kind === 'scorecard' ? <ScorecardActions itemKey={i.key} title={i.title} />
+    : i.kind === 'memory' && i.memory ? <MemoryActions itemKey={i.key} title={i.title} version={i.memory.version} />
     : null
   if (verbs) {
     return (
@@ -160,6 +163,7 @@ function Row({ i }: { i: InboxItem }) {
         {i.kind === 'scorecard' && !!i.lines?.length && (
           <ul className="w-full space-y-1 text-sm text-mk-body">{i.lines.map((l, n) => <li key={n}>{l}</li>)}</ul>
         )}
+        {i.kind === 'memory' && !!i.memory?.changes.length && <MemoryChanges changes={i.memory.changes} />}
         <span className="flex flex-wrap items-center gap-3">
           {verbs}
           <Link href={i.href} className={`${linkCls} text-sm`}>Open</Link>
@@ -175,5 +179,31 @@ function Row({ i }: { i: InboxItem }) {
         ? <GoToProduct productId={i.product.id} href={i.href} className={cls}>{open}</GoToProduct>
         : <Link href={i.href} className={cls}>{open}</Link>}
     </li>
+  )
+}
+
+/**
+ * The changes a memory card would make (7c-4, D109), all of them, open by default: Apply applies
+ * exactly these. Each says the role, the line and where it came from (a web search said so).
+ */
+function MemoryChanges({ changes }: { changes: NonNullable<InboxItem['memory']>['changes'] }) {
+  return (
+    <details open className="w-full text-sm text-mk-body">
+      <summary className="cursor-pointer font-medium text-mk-text">See the changes</summary>
+      <ul className="mt-2 space-y-2">
+        {changes.map((c, n) => (
+          <li key={n}>
+            <span className="block">
+              <span className="font-medium text-mk-text">{c.kind === 'add' ? `${c.seat} remembers: ` : `${c.seat} forgets: `}</span>
+              “{c.line}”
+            </span>
+            <span className="block text-mk-muted">
+              {c.href ? <Link href={c.href} className={linkCls}>{c.source}</Link> : c.source}
+              {c.web ? ' · from work that used outside sources (the web, a link or your repo)' : ''}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </details>
   )
 }

@@ -1,4 +1,4 @@
-// Connector snapshots (Slice 6b-3, D82): code reads each connected service once a night (the
+// Connector snapshots (Slice 6b-3, D82; Plausible since 7c-3, D108): code reads each connected service once a night (the
 // "Read connections" step, 0 AI calls) and on Refresh now, and keeps what it read. The seats get
 // the numbers through execFacts (connectorFacts below), dated; a broken connection says so in
 // code's words and the seat carries on. Never while Paused.
@@ -8,13 +8,34 @@ import { readOutsideKey } from '../outside-keys'
 import { OutsideError } from '../outside-fetch'
 import { readGithub, type GithubNumbers } from './github'
 import { activeAtLeast, liveKnown, newAtLeast, readStripe, stripeLabel, MRR_CAVEAT, THREE_DECIMAL, type StripeNumbers } from './stripe'
+import { PLAUSIBLE_METRICS, PLAUSIBLE_PERIODS, readPlausible, type PlausibleMetric, type PlausibleNumbers, type PlausiblePeriod } from './plausible'
+import { PLAUSIBLE_HOST } from '../key-shapes'
 
-export type ConnectorSource = 'github' | 'stripe'
+export const CONNECTOR_SOURCES = ['github', 'stripe', 'plausible'] as const
+export type ConnectorSource = (typeof CONNECTOR_SOURCES)[number]
+/** Each source's name on the screens and in code's lines. */
+export const SOURCE_NAMES: Record<ConnectorSource, string> = { github: 'GitHub', stripe: 'Stripe', plausible: 'Plausible' }
 
-export interface Snapshot { source: ConnectorSource; taken_at: string; numbers: GithubNumbers | StripeNumbers | null; titles: string[]; label: string | null; error: string | null }
+/**
+ * `titles` holds outside text for your eyes only, never a seat's: GitHub's open issue titles, and
+ * Plausible's top sources (7c-3). Both are marked text (../marked-text.ts).
+ */
+export interface Snapshot { source: ConnectorSource; taken_at: string; numbers: GithubNumbers | StripeNumbers | PlausibleNumbers | null; titles: string[]; label: string | null; error: string | null }
 
 const errorText = (source: ConnectorSource, err: unknown) =>
-  err instanceof OutsideError ? err.message : `MarkOS couldn’t read ${source === 'github' ? 'GitHub' : 'Stripe'}.`
+  err instanceof OutsideError ? err.message : `MarkOS couldn’t read ${SOURCE_NAMES[source]}.`
+
+/** Whether a product's Plausible is connected: a key (stored or MARKOS_PLAUSIBLE_KEY) and the site. Never the key. */
+export function plausibleConnected(productId: string): boolean {
+  const k = readOutsideKey(productId, 'plausible')
+  return !!k?.secret && !!k.config.site
+}
+
+/** Whether a source counts as connected for a product (GitHub's public repo needs no token). */
+export function sourceConnected(productId: string, source: ConnectorSource): boolean {
+  if (source === 'plausible') return plausibleConnected(productId)
+  return readOutsideKey(productId, source) !== null
+}
 
 /** Reads one connected service now and keeps a snapshot. Null when it isn't connected. */
 export async function readConnection(productId: string, source: ConnectorSource): Promise<Snapshot | null> {
@@ -28,10 +49,17 @@ export async function readConnection(productId: string, source: ConnectorSource)
       if (!repo) return null
       const r = await readGithub(repo, key.secret, nowMs())
       snap = { source, taken_at: at, numbers: r.numbers, titles: r.titles, label: null, error: null }
-    } else {
+    } else if (source === 'stripe') {
       if (!key.secret) return null
       const n = await readStripe(key.secret, nowMs())
       snap = { source, taken_at: at, numbers: n, titles: [], label: stripeLabel(n), error: null }
+    } else if (source === 'plausible') {
+      const site = key.config.site
+      if (!key.secret || !site) return null
+      const r = await readPlausible(site, key.secret, key.config.host || PLAUSIBLE_HOST)
+      snap = { source, taken_at: at, numbers: r.numbers, titles: r.sources, label: null, error: null }
+    } else {
+      return null
     }
   } catch (err) {
     snap = { source, taken_at: at, numbers: null, titles: [], label: null, error: errorText(source, err) }
@@ -46,7 +74,7 @@ export async function readConnections(productId: string): Promise<Snapshot[]> {
   const { isPaused } = await import('../controls')
   if (await isPaused()) return []
   const out: Snapshot[] = []
-  for (const s of ['github', 'stripe'] as const) {
+  for (const s of CONNECTOR_SOURCES) {
     const snap = await readConnection(productId, s)
     if (snap) out.push(snap)
   }
@@ -98,18 +126,67 @@ export function stripeLine(s: Snapshot | null, connected: boolean): string {
   return `Stripe (read ${day(s.taken_at)}${s.label ? `, ${s.label}` : ''}; ${MRR_CAVEAT}):\n${per.join('\n') || '- no subscriptions'}`
 }
 
-/** The connector facts for a seat: Stripe for Money and Analytics, GitHub for Engineering and Product. */
+const PERIOD_WORDS: Record<PlausiblePeriod, string> = { '7d': 'last 7 days', '30d': 'last 30 days' }
+const plausibleWords = (n: PlausibleNumbers[keyof PlausibleNumbers] | undefined) => {
+  // A reading with no numbers for a period (an edited backup, a later shape) says so (fix round 1, data N7).
+  if (!n || typeof n !== 'object') return 'unknown'
+  // A value that isn't a number (missing, null, an edited backup) is unknown, never a throw (verifier, data N7).
+  const v = (x: unknown, unit = '') => (typeof x !== 'number' || !Number.isFinite(x) ? 'unknown' : `${x.toLocaleString('en-US')}${unit}`)
+  return `${v(n.visitors)} visitors, ${v(n.visits)} visits, ${v(n.pageviews)} pageviews, bounce rate ${v(n.bounce_rate, '%')}, average visit ${v(n.visit_duration, ' s')}`
+}
+
+/**
+ * Plausible's facts line (7c-3, D108): numbers only, dated. Never a source name, a page or the
+ * site's address: what a seat reads here is code's words and Plausible's numbers. Pure.
+ */
+export function plausibleLine(s: Snapshot | null, connected: boolean): string {
+  if (!connected) return 'Plausible: not connected'
+  if (!s) return 'Plausible: connected, not read yet'
+  if (s.error || !s.numbers) return `Plausible: couldn’t read · ${s.error ?? 'no numbers'}`
+  const n = s.numbers as Partial<PlausibleNumbers>
+  return `Plausible (read ${day(s.taken_at)}): ${PLAUSIBLE_PERIODS.map(p => `${PERIOD_WORDS[p]} ${plausibleWords(p === '7d' ? n.d7 : n.d30)}`).join('; ')}`
+}
+
+/**
+ * The connector facts for a seat: Stripe for Money and Analytics, GitHub for Engineering and
+ * Product, Plausible for Analytics and Marketing (7c-3, D108).
+ */
 export async function connectorFacts(exec: string, productId: string): Promise<string | null> {
   const { hasOutsideKey } = await import('../outside-keys')
+  const plausible = async () => plausibleLine(await latestSnapshot(productId, 'plausible'), plausibleConnected(productId))
   if (exec === 'cto' || exec === 'cpo') return githubLine(await latestSnapshot(productId, 'github'), hasOutsideKey(productId, 'github'))
-  if (exec === 'cfo' || exec === 'data') return stripeLine(await latestSnapshot(productId, 'stripe'), hasOutsideKey(productId, 'stripe'))
+  if (exec === 'cfo') return stripeLine(await latestSnapshot(productId, 'stripe'), hasOutsideKey(productId, 'stripe'))
+  if (exec === 'data') return `${stripeLine(await latestSnapshot(productId, 'stripe'), hasOutsideKey(productId, 'stripe'))}\n${await plausible()}`
+  if (exec === 'cmo') return plausible()
+  return null
+}
+
+/** A Plausible metric's parts ("plausible_visitors_7d"), or null. */
+export function plausibleMetric(metric: string): { metric: PlausibleMetric; period: PlausiblePeriod } | null {
+  const m = /^plausible_(visitors|visits|pageviews|bounce_rate|visit_duration)_(7d|30d)$/.exec(metric)
+  return m ? { metric: m[1] as PlausibleMetric, period: m[2] as PlausiblePeriod } : null
+}
+
+/** The source a connector scorecard row reads. Pure. */
+export function metricSource(metric: string): ConnectorSource | null {
+  if (metric.startsWith('github_')) return 'github'
+  if (metric.startsWith('stripe_')) return 'stripe'
+  if (plausibleMetric(metric)) return 'plausible'
   return null
 }
 
 /** The value a connector scorecard row watches, from a snapshot; null when it isn't there. Pure. */
 export function metricValue(metric: string, s: Snapshot | null): number | null {
   if (!s?.numbers) return null
-  if (metric.startsWith('github_')) {
+  const source = metricSource(metric)
+  if (!source || s.source !== source) return null
+  if (source === 'plausible') {
+    const p = plausibleMetric(metric)!
+    const n = s.numbers as PlausibleNumbers
+    const v = (p.period === '7d' ? n.d7 : n.d30)?.[p.metric]
+    return typeof v === 'number' ? v : null
+  }
+  if (source === 'github') {
     const n = s.numbers as GithubNumbers
     const v: Record<string, number | undefined> = { github_open_issues: n.open_issues, github_open_prs: n.open_prs, github_issues_opened_7d: n.issues_opened_7d, github_issues_closed_7d: n.issues_closed_7d, github_prs_merged_7d: n.prs_merged_7d, github_checks_failed: n.checks?.failed }
     return typeof v[metric] === 'number' ? v[metric] : null
@@ -159,6 +236,7 @@ export const CONNECTOR_METRICS: Record<string, string> = {
   github_open_issues: 'GitHub: open issues', github_open_prs: 'GitHub: open pull requests', github_issues_opened_7d: 'GitHub: issues opened in 7 days',
   github_issues_closed_7d: 'GitHub: issues closed in 7 days', github_prs_merged_7d: 'GitHub: pull requests merged in 7 days', github_checks_failed: 'GitHub: failing checks',
   stripe_active: 'Stripe: active subscriptions', stripe_new_30d: 'Stripe: new in 30 days', stripe_cancelled_30d: 'Stripe: cancelled in 30 days', stripe_churn_pct: 'Stripe: churn %',
+  ...Object.fromEntries(PLAUSIBLE_PERIODS.flatMap(p => PLAUSIBLE_METRICS.map(m => [`plausible_${m}_${p}`, `Plausible: ${({ visitors: 'visitors', visits: 'visits', pageviews: 'pageviews', bounce_rate: 'bounce rate %', visit_duration: 'average visit (s)' } as const)[m]}, ${PERIOD_WORDS[p]}`]))),
 }
 export const metricLabel = (m: string) => CONNECTOR_METRICS[m] ?? (/^stripe_mrr_([a-z]{3})$/.test(m) ? `Stripe: MRR (${m.slice(-3).toUpperCase()})` : null)
 
@@ -169,29 +247,39 @@ export async function watchMetric(productId: string, metric: string): Promise<vo
   const supabase = db()
   const { data: had } = await supabase.from('scorecard_rows').select('id').eq('product_id', productId).eq('kind', 'connector').eq('metric', metric).is('declined_at', null).maybeSingle()
   if (had) return
-  const owner = metric.startsWith('github_') ? 'cto' : 'cfo'
+  const source = metricSource(metric)
+  const owner = source === 'github' ? 'cto' : source === 'plausible' ? 'data' : 'cfo'
   const at = nowIso()
   const { error } = await supabase.from('scorecard_rows').insert({ product_id: productId, kind: 'connector', metric, label, owner, approved_at: at, created_at: at })
   if (error) throw new Error(`Could not add it to the scorecard: ${error.message}`)
 }
 
-/** Engineering's GitHub panel and Money's Stripe panel, one per product. */
-export async function connectorPanels(seat: string): Promise<Array<{ productId: string; product: string; title: string; connected: boolean; lines: string[]; label: string | null; error: string | null; at: string | null; titles: string[]; metrics: Array<{ metric: string; label: string }> }>> {
-  const source: ConnectorSource | null = seat === 'cto' ? 'github' : seat === 'cfo' ? 'stripe' : null
+/** What a panel's list of outside text is called: for you only, never the team's. */
+export const TITLES_LABEL: Record<ConnectorSource, string> = {
+  github: 'Open issues, from GitHub (for you; the team sees counts only)',
+  stripe: '',
+  plausible: 'Top sources in the last 30 days, from Plausible (for you; the team sees numbers only)',
+}
+
+/** Engineering's GitHub panel, Money's Stripe panel and Analytics' Plausible panel (7c-3), one per product. */
+export async function connectorPanels(seat: string): Promise<Array<{ productId: string; product: string; title: string; connected: boolean; lines: string[]; label: string | null; error: string | null; at: string | null; titles: string[]; titlesLabel: string; metrics: Array<{ metric: string; label: string }> }>> {
+  const source: ConnectorSource | null = seat === 'cto' ? 'github' : seat === 'cfo' ? 'stripe' : seat === 'data' ? 'plausible' : null
   if (!source) return []
-  const { hasOutsideKey } = await import('../outside-keys')
   const { data: products } = await db().from('products').select('id, name').eq('status', 'active').order('created_at')
   return Promise.all((products ?? []).map(async p => {
     const id = p.id as string
-    const connected = hasOutsideKey(id, source)
+    const connected = sourceConnected(id, source)
     const s = connected ? await latestSnapshot(id, source) : null
-    const lines = s?.numbers ? (source === 'github' ? [githubLine(s, true)] : [...stripeLine(s, true).split('\n').slice(1).map(l => l.replace(/^- /, '')), `${MRR_CAVEAT}.`]) : []
-    const metrics = source === 'github'
-      ? Object.keys(CONNECTOR_METRICS).filter(m => m.startsWith('github_'))
-      : [...Object.keys((s?.numbers as StripeNumbers | null)?.currencies ?? {}).map(c => `stripe_mrr_${c}`), ...Object.keys(CONNECTOR_METRICS).filter(m => m.startsWith('stripe_'))]
+    const lines = !s?.numbers ? []
+      : source === 'github' ? [githubLine(s, true)]
+        : source === 'stripe' ? [...stripeLine(s, true).split('\n').slice(1).map(l => l.replace(/^- /, '')), `${MRR_CAVEAT}.`]
+          : PLAUSIBLE_PERIODS.map(per => `${PERIOD_WORDS[per].replace(/^l/, 'L')}: ${plausibleWords(per === '7d' ? (s.numbers as PlausibleNumbers).d7 : (s.numbers as PlausibleNumbers).d30)}`)
+    const metrics = source === 'github' ? Object.keys(CONNECTOR_METRICS).filter(m => m.startsWith('github_'))
+      : source === 'stripe' ? [...Object.keys((s?.numbers as StripeNumbers | null)?.currencies ?? {}).map(c => `stripe_mrr_${c}`), ...Object.keys(CONNECTOR_METRICS).filter(m => m.startsWith('stripe_'))]
+        : Object.keys(CONNECTOR_METRICS).filter(m => m.startsWith('plausible_'))
     return {
-      productId: id, product: p.name as string, title: source === 'github' ? 'GitHub' : 'Stripe', connected, lines,
-      label: s?.label ?? null, error: s?.error ?? null, at: s?.taken_at ?? null, titles: source === 'github' ? (s?.titles ?? []) : [],
+      productId: id, product: p.name as string, title: SOURCE_NAMES[source], connected, lines,
+      label: s?.label ?? null, error: s?.error ?? null, at: s?.taken_at ?? null, titles: source === 'stripe' ? [] : (s?.titles ?? []), titlesLabel: TITLES_LABEL[source],
       metrics: metrics.map(m => ({ metric: m, label: metricLabel(m)! })),
     }
   }))

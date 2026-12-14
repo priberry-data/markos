@@ -12,7 +12,7 @@
 // within 3 months of No ((c) is your own click, so only a waiting card or the role being on the
 // team stops it).
 import { db } from '@/lib/db'
-import type { HireKey } from '@/lib/engine/schemas'
+import { isHireKey, takesTasks, type HireKey } from '@/lib/engine/schemas'
 import { nowIso, nowMs } from '@/lib/utils/clock'
 import { TEMPLATES, templateFor } from './templates'
 import { seatRuns } from '@/lib/engine/runs'
@@ -267,3 +267,106 @@ export async function trialPlaceFreesOn(now: number = nowMs()): Promise<string |
 
 /** A date on this computer's calendar, YYYY-MM-DD. */
 export const localDate = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+
+// ---- the Test before a hired seat's first task (Slice 7c-2, D107) ---------------------------------
+
+/** A hired seat's first task stopped because its Test didn't pass: the message names the Test. */
+export class FirstTestFailed extends Error {
+  override name = 'FirstTestFailed'
+}
+
+/** The roles that take the Test before their first task: ones you added that take tasks (the AI Engineer has its practice run instead). */
+export function takesFirstTest(seat: string | null | undefined): boolean {
+  return isHireKey(seat) && takesTasks(seat)
+}
+
+/** What a failed Test says, on the task and in its note. */
+export function firstTestFailedText(name: string, model: string, reason?: string | null): string {
+  return `The Test on ${model} didn’t pass, so ${name} didn’t start its first task${reason ? ` (${reason})` : ''}. Pick another AI for it in Settings → Advanced, or give ${name} an ask of your own to run the Test again.`
+}
+
+/** When ai-policy.json can't be read: no Test is sent, and the task says why (fix round 1, review data N4). */
+export function testPolicyUnreadableText(name: string): string {
+  return `MarkOS can’t read ai-policy.json in its folder on this computer, so ${name} didn’t take its Test or start its first task. Fix or delete that file, then try again.`
+}
+
+/** What the first task's card says while the Test runs, with its price said first (D65). */
+export function testingLine(name: string, price: string): string {
+  return `Testing ${name} on its AI before its first task · ${price}`
+}
+
+// One Test per seat at a time in this process: two first tasks starting together share it.
+const testsLive: Map<string, Promise<unknown>> = ((globalThis as { __markosFirstTests?: Map<string, Promise<unknown>> }).__markosFirstTests ??= new Map())
+
+/**
+ * Before a hired seat's first real task (D65, D107): the full-size Test runs on the model this task
+ * would use, with a seat-sized job (its own instructions and its own first week, about a made-up
+ * product, so none of your data goes in). Called by executeTask inside the task's own item scope,
+ * so the model is the seat's own pick and every call counts as the seat's (its night limit and the
+ * night's caps included). Its price is said in the task's note before it runs.
+ *
+ * - No Test: a seat that isn't a role you added, or one that already finished a task since it
+ *   joined (a role hired before 7c), or whose Test passed for this trial on this model.
+ * - A Test that failed for this trial on this model isn't sent again by night work or a hand-off:
+ *   the task stops at once with the same words. An ask you give it yourself sends it again, and so
+ *   does another model picked in Settings → Advanced.
+ * - Pause, a cap, a usage limit, a passing provider or network error, a stop or Turn off are not a
+ *   failed Test: they reach the task as they would from any call (it waits, fails or is cancelled as
+ *   usual), and nothing is remembered, so the next task tries the Test again.
+ * The result is kept in ai-policy.json (firstTests), never the database. Throws FirstTestFailed.
+ */
+export async function testBeforeFirstTask(seat: string, o: { taskId: string; runId: string; origin?: string | null; signal?: AbortSignal }): Promise<'not_needed' | 'passed_before' | 'passed'> {
+  if (!takesFirstTest(seat)) return 'not_needed'
+  const { data: row, error } = await db().from('seats').select('key, name, origin, trial_started_at, created_at').eq('key', seat).maybeSingle()
+  if (error) throw new Error(`Could not read the role: ${error.message}`)
+  if (!row || row.origin !== 'founder') return 'not_needed'
+  const trial = String(row.trial_started_at ?? row.created_at)
+  const { count, error: doneError } = await db().from('tasks').select('id', { count: 'exact', head: true }).eq('exec', seat).eq('status', 'done').gte('created_at', trial)
+  if (doneError) throw new Error(`Could not read the role’s work: ${doneError.message}`)
+  if (count) return 'not_needed'
+  const [{ profileFor, systemFor }, { effectiveModel }, { refToString }, { modelLabel }, { aiPolicy, updateAiPolicy }, { sameInstant }] = await Promise.all([
+    import('@/lib/engine/execs/roster'), import('./llm'), import('@/lib/llm/models'), import('@/lib/llm/ai-status'), import('./privacy'), import('./seats'),
+  ])
+  const profile = profileFor(seat)
+  const t = templateFor(seat)
+  if (!profile || !t) return 'not_needed'
+  const name = String(row.name ?? t.name)
+  const ref = effectiveModel(profile.agent, {})
+  const model = refToString(ref)
+  const label = modelLabel(ref)
+  // The Test's result is kept in ai-policy.json: unreadable, it could never be kept, so no Test is sent.
+  if (aiPolicy().unreadable) throw new FirstTestFailed(testPolicyUnreadableText(name))
+  const saved = aiPolicy().firstTests?.[seat]
+  const same = !!saved && sameInstant(saved.trial, trial) && saved.model === model
+  if (same && saved.ok) return 'passed_before'
+  if (same && !saved.ok && o.origin !== 'founder') throw new FirstTestFailed(firstTestFailedText(name, label, saved.error))
+  const live = testsLive.get(seat)
+  if (live) {
+    await live.catch(() => undefined)
+    return testBeforeFirstTask(seat, o)
+  }
+  const run = (async () => {
+    // Turn off still stops it: the Test's own calls pass the gateway's off switch (Turn it back on needs that).
+    const { refuseIfSeatOff, isSeatOff } = await import('./seat-of')
+    await refuseIfSeatOff(profile.agent)
+    const [{ testPriceWords }, { recordNote }, { fullSizeTest }, { CapReached }, { ProviderError }] = await Promise.all([
+      import('./price'), import('./events'), import('./ai-test'), import('./call'), import('@/lib/llm/types'),
+    ])
+    await recordNote({ seat, about: 'test', taskId: o.taskId, runId: o.runId, text: testingLine(name, await testPriceWords(ref)) })
+    // A cap, a usage limit, a passing network or provider hiccup, a stop or Turn off is not the model's answer:
+    // thrown as it is, so the task waits, fails or is cancelled as it would on any call, and nothing is remembered.
+    const waits = (err: unknown) => err instanceof CapReached || isSeatOff(err) || (err instanceof ProviderError && (err.kind === 'usage_limit' || err.transient)) || o.signal?.aborted === true
+    const result = await fullSizeTest(ref, o.signal, { job: { agent: profile.agent, system: systemFor(seat as HireKey), task: `Your first week: ${t.firstWeek}` }, save: false, rethrow: waits })
+    const reason = result.error ? result.error.replace(/\s+/g, ' ').trim().slice(0, 200) : null
+    updateAiPolicy({ firstTests: { ...(aiPolicy().firstTests ?? {}), [seat]: { trial, model, at: result.at, ok: result.ok, seconds: result.seconds, ...(reason ? { error: reason } : {}) } } })
+    if (!result.ok) throw new FirstTestFailed(firstTestFailedText(name, label, reason))
+    await recordNote({ seat, about: 'test', taskId: o.taskId, runId: o.runId, text: `The Test on ${label} passed in ${Math.max(1, Math.round(result.seconds))} s` })
+  })()
+  testsLive.set(seat, run)
+  try {
+    await run
+    return 'passed'
+  } finally {
+    testsLive.delete(seat)
+  }
+}

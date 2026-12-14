@@ -46,8 +46,10 @@ const DATA_FILES = [
   ['jwt-secret', "the database's signing secret"],
   ['local-token', 'the local token'],
   ['ai.json', 'your AI settings and keys'],
-  ['outside-keys.json', 'your keys for outside services (inbox, GitHub, Stripe)'],
+  ['outside-keys.json', 'your keys for outside services (inbox, GitHub, Stripe, Plausible)'],
   ['support-erased.json', 'the record of senders you erased'],
+  ['ai-policy.json', "your team's AI choices and each role's Test"],
+  ['calendar', 'the calendar file'],
   ['backups', 'backups'],
   ['restored', 'the restore marker'],
 ]

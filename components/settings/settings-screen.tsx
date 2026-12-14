@@ -11,6 +11,7 @@ import { Appearance } from './appearance'
 import { Connections } from './connections'
 import { OutsideConnections } from './outside-connections'
 import { AiEngineerSettings } from './ai-engineer'
+import { CalendarSettings } from './calendar'
 import { HouseRules } from './house-rules'
 import { KeepLocal } from './keep-local'
 import { FullTest } from './full-test'
@@ -62,7 +63,7 @@ export function SettingsScreen({ view, tz }: { view: SettingsView; tz: string })
 
       <nav aria-label="Sections of Settings">
         <ul className="flex flex-wrap gap-x-4 gap-y-2">
-          {SETTINGS_SECTIONS.filter(s => (s.id !== 'repeats' || view.repeats?.length) && (s.id !== 'ai-engineer' || view.engineer)).map(s => (
+          {SETTINGS_SECTIONS.filter(s => (s.id !== 'repeats' || view.repeats?.length) && (s.id !== 'ai-engineer' || view.engineer) && (s.id !== 'calendar' || view.calendar)).map(s => (
             <li key={s.id}><a href={`#${s.id}`} className={cls.link}>{s.label}</a></li>
           ))}
         </ul>
@@ -115,6 +116,12 @@ export function SettingsScreen({ view, tz }: { view: SettingsView; tz: string })
         {view.connections.outside && <OutsideConnections rows={view.connections.outside} productId={view.products.active?.id ?? null} productName={view.products.active?.name ?? null} />}
         <MorningEmail m={view.morningEmail} />
       </Section>
+
+      {view.calendar && (
+        <Section id="calendar">
+          <CalendarSettings c={view.calendar} tz={tz} />
+        </Section>
+      )}
 
       {view.engineer && (
         <Section id="ai-engineer" lead="How the AI Engineer’s pull requests read, and its copies of your repos on this computer.">
@@ -199,8 +206,8 @@ export function SettingsScreen({ view, tz }: { view: SettingsView; tz: string })
           <div className="mt-6 space-y-8">
             <div className="space-y-2">
               <h3 className="font-medium text-mk-text">A model per seat</h3>
-              <p className={cls.note}>Each seat follows your team’s AI unless you pick one here. Web searches run on an AI that can search (see Your AI).</p>
-              <SeatModels seats={adv.seats} models={adv.models} />
+              <p className={cls.note}>Each seat follows your team’s AI unless you pick one here, and a seat or role you pick one for keeps your choice. A role you added otherwise follows the seat it works under, and the AI Engineer runs on Claude Code. Web searches run on an AI that can search (see Your AI).</p>
+              <SeatModels seats={adv.seats} hired={adv.hired} models={adv.models} />
             </div>
             {view.tests && view.tests.length > 0 && (
               <div className="space-y-2">

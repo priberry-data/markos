@@ -1,8 +1,11 @@
 // The one way MarkOS's connectors reach an outside service (Slice 6b-0, D70). Read-only by
 // construction:
 //   - GET only: any other method throws before a request is made;
-//   - only the service's own API host (api.github.com, api.stripe.com), over https, and no
-//     redirects followed, so a key can never be carried to another address;
+//   - only the service's own API host (api.github.com, api.stripe.com, plausible.io), over https,
+//     and no redirects followed, so a key can never be carried to another address. The host is
+//     built per request from code (7c-3, D108): Plausible's may be a self-hosted one you typed,
+//     checked again here by the same rule as Connect (a public name only, no port, path, login, IP
+//     address or local name); GitHub and Stripe never take a typed host;
 //   - a 20-second limit, and at most 5 MB read from an answer (streamed and cut, review 6b);
 //   - never while NODE_TLS_REJECT_UNAUTHORIZED=0 turns off certificate checks for this process
 //     (review 6b): a key is never sent where the address can't be proven;
@@ -10,10 +13,22 @@
 //     request, its headers (which carry the key) or the response body.
 // The key goes in a header set here; it is never logged, and nothing here prints.
 
-export type ConnectorService = 'github' | 'stripe'
+import { PLAUSIBLE_HOST, plausibleHost } from './key-shapes'
 
-const HOSTS: Record<ConnectorService, string> = { github: 'api.github.com', stripe: 'api.stripe.com' }
-const NAMES: Record<ConnectorService, string> = { github: 'GitHub', stripe: 'Stripe' }
+export type ConnectorService = 'github' | 'stripe' | 'plausible'
+
+const HOSTS: Record<ConnectorService, string> = { github: 'api.github.com', stripe: 'api.stripe.com', plausible: PLAUSIBLE_HOST }
+const NAMES: Record<ConnectorService, string> = { github: 'GitHub', stripe: 'Stripe', plausible: 'Plausible' }
+/** The services that may be read at a host you typed (a self-hosted Plausible). */
+const TYPED_HOST: ReadonlySet<ConnectorService> = new Set(['plausible'])
+
+/** The one host this request may go to, built by code; null when the typed host is refused. */
+function hostFor(req: OutsideRequest): string | null {
+  if (req.host === undefined) return HOSTS[req.service]
+  if (!TYPED_HOST.has(req.service)) return null
+  const h = plausibleHost(req.host)
+  return 'host' in h && h.host === req.host.trim().toLowerCase() ? h.host : null
+}
 export const OUTSIDE_TIMEOUT_MS = 20_000
 /** The most MarkOS reads from one answer (a page of 100 Stripe subscriptions is well under 1 MB). */
 export const OUTSIDE_MAX_BYTES = 5 * 1024 * 1024
@@ -56,6 +71,8 @@ export interface OutsideRequest {
   method?: string
   /** Header name to value, the key's own header included; never logged. */
   headers?: Record<string, string>
+  /** A self-hosted Plausible's host name, as Connect saved it (7c-3). Refused for any other service. */
+  host?: string
 }
 
 /**
@@ -67,9 +84,11 @@ export async function outsideGet<T = unknown>(req: OutsideRequest): Promise<{ bo
   if (method !== 'GET') throw new OutsideError(req.service, 0, `MarkOS only reads from ${NAMES[req.service]}: a ${method} request was refused before it was sent.`)
   if (!req.path.startsWith('/') || req.path.startsWith('//') || /[\s\\]/.test(req.path)) throw new OutsideError(req.service, 0, `MarkOS refused an address it didn’t build for ${NAMES[req.service]}.`)
   if (certificatesOff()) throw new OutsideError(req.service, 0, `MarkOS won’t send a key to ${NAMES[req.service]} while NODE_TLS_REJECT_UNAUTHORIZED=0 turns off certificate checks. Remove that setting and start MarkOS again.`)
-  const url = new URL(`https://${HOSTS[req.service]}${req.path}`)
-  // The address can only be the service's own host, whatever the path held.
-  if (url.host !== HOSTS[req.service] || url.protocol !== 'https:') throw new OutsideError(req.service, 0, `MarkOS refused an address it didn’t build for ${NAMES[req.service]}.`)
+  const host = hostFor(req)
+  if (!host) throw new OutsideError(req.service, 0, `MarkOS refused an address it didn’t build for ${NAMES[req.service]}.`)
+  const url = new URL(`https://${host}${req.path}`)
+  // The address can only be that one host, whatever the path held.
+  if (url.host !== host || url.protocol !== 'https:') throw new OutsideError(req.service, 0, `MarkOS refused an address it didn’t build for ${NAMES[req.service]}.`)
   let res: Response
   try {
     res = await fetch(url, { method: 'GET', headers: req.headers ?? {}, redirect: 'error', signal: AbortSignal.timeout(OUTSIDE_TIMEOUT_MS) })

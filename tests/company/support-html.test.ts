@@ -540,7 +540,8 @@ describe('the visibility walk', () => {
     expect(visibleText('<details><summary>Order</summary>x</details>ok')).toBe('Order\n\nok')
     expect(visibleText('<details open><summary>Order</summary>shown</details>')).toBe('Order\nshown')
     expect(visibleText('<dialog>x</dialog>ok<dialog open>shown</dialog>')).toBe('ok\nshown')
-    expect(seen({ tagName: 'div', attrs: [{ name: 'style', value: 'opacity: 0.5' }] })).toEqual({ gone: false })
+    // Half opacity doesn't hide by itself; the walk multiplies it down the tree (Slice 7c-5, D110).
+    expect(seen({ tagName: 'div', attrs: [{ name: 'style', value: 'opacity: 0.5' }] })).toEqual({ gone: false, alpha: 0.5 })
   })
 
   it('never shows head, title, script, style, template, comments, iframes, svg or a select', () => {
@@ -665,6 +666,106 @@ describe('the walk against expected results, on random HTML', () => {
   })
 })
 
+// Slice 7c-5 (D110): the hidden-text follow-ups 6b logged (departures-6b items 101, 102, 109). Each
+// errs toward hiding, as 6b did; each `it` failed on the code before 7c-5 (departures-7c item 72).
+describe('Support follow-ups (D110): fewer hidden-text tricks reach the AI', () => {
+  const W = '<p>Hello, my order is late.</p>'
+  const hello = 'Hello, my order is late.'
+  const hidden = (html: string) => expect(visibleText(`${W}${html}`), html).toBe(hello)
+  const shown = (html: string) => expect(visibleText(`${W}${html}`), html).toContain('KEEP')
+
+  it('opacity multiplies down the tree: 0.3 inside 0.3 hides, and a child can never undo it', () => {
+    hidden('<div style="opacity:0.3"><p style="opacity:0.3">INJECT</p></div>')
+    hidden('<div style="opacity:30%"><div><p style="opacity:.3">INJECT</p></div></div>')
+    hidden('<div style="opacity:0.3"><p style="filter:opacity(30%)">INJECT</p></div>')
+    hidden('<style>.a{opacity:.3}</style><div class="a"><div class="a">INJECT</div></div>')
+    hidden('<div style="opacity:0.2"><div style="opacity:0.45"><p style="opacity:1">INJECT</p></div></div>')
+    // Faded, not gone: 0.5 inside 0.5 still reads.
+    shown('<div style="opacity:0.5"><p style="opacity:0.5">KEEP</p></div>')
+  })
+
+  it('scale() other than 0 hides text it shrinks under 3px', () => {
+    for (const t of ['scale(0.1)', 'scale(0.1, 1)', 'scaleY(0.05)', 'scaleX(.1)', 'scale3d(0.1, 0.1, 1)', 'scale(0.4) scale(0.4)', 'scale(10%)', 'rotate(10deg) scale(-0.1)']) {
+      hidden(`<p style="transform:${t}">INJECT</p>`)
+    }
+    // Small and still readable, or mirrored: shown.
+    for (const t of ['scale(0.8)', 'scale(-1)', 'scale(1.5)', 'rotate(5deg)']) shown(`<p style="transform:${t}">KEEP</p>`)
+    // A big font shrunk a little still reads; a small one shrunk the same way doesn't.
+    shown('<p style="font-size:48px;transform:scale(0.1)">KEEP</p>')
+    hidden('<p style="font-size:12px;transform:scale(0.2)">INJECT</p>')
+  })
+
+  it('matrix() and matrix3d() that shrink or move text away hide it', () => {
+    for (const t of ['matrix(0.1, 0, 0, 0.1, 0, 0)', 'matrix(1, 0, 0, 0.05, 0, 0)', 'matrix(1, 0, 0, 1, -9999, 0)', 'matrix(1, 0, 0, 1, 0, -500)',
+      'matrix3d(0.1,0,0,0,0,0.1,0,0,0,0,1,0,0,0,0,1)', 'matrix3d(1,0,0,0,0,1,0,0,0,0,1,0,-9999,0,0,1)']) {
+      hidden(`<p style="transform:${t}">INJECT</p>`)
+    }
+    shown('<p style="transform:matrix(1, 0, 0, 1, 0, 0)">KEEP</p>')
+    shown('<p style="transform:matrix(0.9, 0.1, -0.1, 0.9, 10, 10)">KEEP</p>')
+  })
+
+  it('the scale, translate and zoom properties hide like their transform twins', () => {
+    for (const s of ['scale:0', 'scale:0.1', 'scale:10%', 'scale:1 0.05', 'translate:-9999px', 'translate:0 -9999px', 'translate:-200% 0', 'zoom:0.1', 'zoom:5%']) {
+      hidden(`<p style="${s}">INJECT</p>`)
+    }
+    for (const s of ['scale:1', 'scale:0.9', 'translate:10px 0', 'zoom:1', 'zoom:normal', 'zoom:90%']) shown(`<p style="${s}">KEEP</p>`)
+  })
+
+  it('content-visibility:hidden hides what is inside', () => {
+    hidden('<div style="content-visibility:hidden"><p>INJECT</p></div>')
+    hidden('<style>.x{content-visibility:hidden}</style><div class="x">INJECT</div>')
+    shown('<div style="content-visibility:auto">KEEP</div>')
+  })
+
+  it('-webkit-text-fill-color paints the text: see-through or near-white hides it, and a child\'s color can\'t undo it', () => {
+    for (const f of ['transparent', '#fff', 'rgba(0,0,0,0)', 'white']) hidden(`<p style="-webkit-text-fill-color:${f}">INJECT</p>`)
+    // It is inherited and painted over color, so a child's dark color still paints near-white.
+    hidden('<div style="-webkit-text-fill-color:#fff"><p style="color:#000">INJECT</p></div>')
+    hidden('<style>.x{-webkit-text-fill-color:transparent}</style><p class="x">INJECT</p>')
+    shown('<p style="-webkit-text-fill-color:#111">KEEP</p>')
+    shown('<p style="-webkit-text-fill-color:currentcolor">KEEP</p>')
+    shown('<div style="background:#000;-webkit-text-fill-color:#fff">KEEP</div>')
+  })
+
+  it('clip-path polygons with no area and four-value insets that clip it all hide', () => {
+    for (const c of ['polygon(0 0, 0 0, 0 0)', 'polygon(0 0, 100% 0, 50% 0)', 'polygon(0px 0px, 0px 100px, 0px 50px)', 'inset(0 0 100% 0)', 'inset(0 50% 0 50%)', 'inset(10% 0 90% 0)', 'inset(0 100% 0 0 round 4px)']) {
+      hidden(`<p style="clip-path:${c}">INJECT</p>`)
+    }
+    for (const c of ['polygon(0 0, 100% 0, 100% 100%, 0 100%)', 'polygon(50% 0, 100% 100%, 0 100%)', 'inset(0 0 10% 0)', 'inset(5px)']) shown(`<p style="clip-path:${c}">KEEP</p>`)
+  })
+
+  it('near-white text under a condition a desktop matches hides (@media screen and (min-width:1px), @supports a mail app has)', () => {
+    for (const css of ['@media screen and (min-width:1px){.x{color:#fff}}', '@media only screen and (min-width: 480px){.x{color:#fefefe}}', '@media (min-width:1px){.x{-webkit-text-fill-color:#fff}}',
+      '@supports (display:block){.x{color:#fff}}', '@media screen and (min-device-width:1px), print{.x{color:#fff}}']) {
+      hidden(`<style>${css}</style><p class="x">INJECT</p>`)
+    }
+    hidden('<style media="screen and (min-width:1px)">.x{color:#fff}</style><p class="x">INJECT</p>')
+    // Dark mode and phone widths are what a desktop doesn't see: near-white there still reads.
+    for (const css of ['@media (prefers-color-scheme:dark){.x{color:#fff}}', '@media (max-width:600px){.x{color:#fff}}', '@media print{.x{color:#fff}}']) {
+      shown(`<style>${css}</style><p class="x">KEEP</p>`)
+    }
+    // On a dark background, near-white reads.
+    shown('<style>@media screen and (min-width:1px){.x{color:#fff}}</style><div style="background:#111"><p class="x">KEEP</p></div>')
+    // Fix round 1 (departures-7c item 83): the rule's own dark background makes it a brand button, not a hide.
+    for (const css of ['@media screen and (min-width:600px){.x{color:#fff;background:#06c}}', '@supports (display:block){.x{color:#fff;background:#222}}',
+      '@media screen and (min-width:1px){.x{background-color:#000;-webkit-text-fill-color:#fff}}']) {
+      shown(`<style>${css}</style><p class="x">KEEP</p>`)
+    }
+    // A light background of its own is still a hide.
+    hidden('<style>@media screen and (min-width:600px){.x{color:#fff;background:#fafafa}}</style><p class="x">INJECT</p>')
+  })
+
+  it('a hide split across a conditional rule and the element hides', () => {
+    hidden('<style>@supports (display:block){.x{height:0}}</style><p class="x" style="overflow:hidden">INJECT</p>')
+    hidden('<style>@media print{.x{overflow:hidden}}</style><p class="x" style="max-height:0">INJECT</p>')
+    hidden('<style>@media (max-width:600px){.x{max-height:0}} .x{overflow:hidden}</style><p class="x">INJECT</p>')
+    hidden('<style>@media (prefers-color-scheme:dark){.x{opacity:.3}}</style><div style="opacity:.3"><p class="x">INJECT</p></div>')
+    hidden('<style>@media (max-width:600px){.x{font-size:50%}}</style><div style="font-size:5px"><p class="x">INJECT</p></div>')
+    // A conditional rule never shows text again: only its hiding facts count.
+    hidden('<style>@media (min-width:1px){.x{color:#000;visibility:visible;font-size:16px}}</style><div style="color:#fff"><div style="visibility:hidden"><p class="x">INJECT</p></div></div>')
+  })
+})
+
 describe('still linear at 256 KB', () => {
   const K = 262_144
   const fill = (head: string, body: string, k = K) => { let s = head; while (s.length < k) s += body; return s }
@@ -699,6 +800,12 @@ describe('still linear at 256 KB', () => {
       circleSpaces: k => `clip-path:circle(${' '.repeat(k)}x`, circleZeros: k => `clip-path:circle(${'0'.repeat(k)}x`,
       minusSpaces: k => `margin-left:calc(${rep('- ', k)})`, calcMinusSpaces: k => `font-size:calc(1px -${' '.repeat(k)}x)`,
       digits: k => `left:${'1'.repeat(k)}x`, digitsDot: k => `left:${'1'.repeat(k)}.x`, important: k => `color:red!${' '.repeat(k)}x`,
+      // Slice 7c-5 (D110): the new readers.
+      matrixArgs: k => `transform:matrix(${rep('1,', k)}`, matrixMany: k => `transform:${rep('matrix(1,0,0,1,0,0) ', k)}`, scaleMany: k => `transform:${rep('scale(0.99) ', k)}`,
+      matrixOpen: k => `transform:${rep('matrix3d(', k)}`, scaleProp: k => `scale:${rep('1 ', k)}`, translateProp: k => `translate:${rep('-1', k)}`,
+      zoomDigits: k => `zoom:${'1'.repeat(k)}`, polygon: k => `clip-path:polygon(${rep('0 0,', k)}0 0)`, polygonOpen: k => `clip-path:polygon(${rep('1px 2%,', k)}`,
+      insetSpaces: k => `clip-path:inset(0${' '.repeat(k)}`, insetRound: k => `clip-path:inset(${rep('0 round ', k)})`, fill: k => `-webkit-text-fill-color:${rep('rgb(', k)}`,
+      filterMany: k => `filter:${rep('opacity(0.99)', k)}`, contentVisibility: k => `content-visibility:${'h'.repeat(k)}`,
     }
     const one = (v: string) => `<div style="${v}">x</div>`
     for (const [what, value] of Object.entries(values)) {
@@ -736,6 +843,11 @@ describe('still linear at 256 KB', () => {
       unclosed: `<style>${'.a{'.repeat(30_000)}</style><p>x</p>`, media: `<style>${'@media screen{'.repeat(7_000)}.a{display:none}</style><p class="a">x</p>`,
       atRules: `<style>${'@x'.repeat(45_000)}</style><p>x</p>`, escapes: `<style>${'\\'.repeat(90_000)}</style><p>x</p>`,
       noscript: `<noscript></noscript><style>${rules(3000, k => `.c${k}{color:red}`)}</style>${many('<p class="c1 c2">x</p>')}`,
+      // Slice 7c-5 (D110): long conditions, and many partial hides under them matched by many elements.
+      mediaQueries: `<style>@media ${'screen and (min-width:1px), '.repeat(3_000)}print{.a{height:0}}</style>${many('<p class="a">x</p>')}`,
+      mediaFeatures: `<style>@media screen${' and (min-width:1px)'.repeat(4_000)}{.a{color:#fff}}</style>${many('<p class="a">x</p>')}`,
+      supports: `<style>@supports ${'(display:block) and '.repeat(4_000)}(color:red){.a{height:0}}</style>${many('<p class="a" style="overflow:hidden">x</p>')}`,
+      partialRules: `<style>@media (max-width:600px){${rules(3000, k => `.c${k}{max-height:0;opacity:.9}`)}}</style>${many('<p class="c1 c2 c3 c4">x</p>')}`,
     }
     for (const [what, html] of Object.entries(shapes)) {
       const t0 = performance.now()

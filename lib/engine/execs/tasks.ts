@@ -25,6 +25,7 @@ import { LEASE, LeaseLost, OPEN_STATUSES, SupersededError, WIP_LIMIT, canDelegat
 import { recordGap } from '@/lib/company/gaps'
 import { strongerTaint, type TaintKind } from '@/lib/company/marks'
 import { recordEvent, recordNote } from '@/lib/company/events'
+import { appendFindings, memoryFor } from '@/lib/company/memory'
 import { actionEventData, actionKey, ofSegment, segmentKey, toActions, type Action } from '@/lib/company/actions'
 import { TRIPPED_TEXT, isWorking, listSeats, listSeatsNow, turnedOffText } from '@/lib/company/seats'
 import { SeatOff, isSeatOff, trackSeatWork } from '@/lib/company/seat-of'
@@ -346,9 +347,14 @@ export async function executeTask(id: string, signal?: AbortSignal, opts: { budg
     // item scope, so a hired seat's own model is the one asked about (6a-2).
     const agent = profileFor(task.exec)?.agent ?? (task.exec as ExecKey)
     const maxAttempts = tierAttempts(tierOf(task), onThisComputer(await withItem(item, async () => effectiveModel(agent, {}))))
+    // A role you added proves itself on its own model before its first task (7c-2, D107): the Test
+    // runs here, in the task's seat run, outside the task's own attempt cap; a failed Test names
+    // itself and the task fails with it. Not for the seed seats or the AI Engineer.
+    const { takesFirstTest, testBeforeFirstTask } = await import('@/lib/company/hiring')
+    if (takesFirstTest(task.exec)) await withItem(item, () => testBeforeFirstTask(task.exec, { taskId: id, runId, origin: task.origin, signal: runSignal }))
     const out = await withSpend(spendScope({ scope: 'run', capUsd: opts.budgetUsd, maxAttempts }), run)
     const final = await finishItem(id, runId, {
-      result: out.result, sources: out.sources, cannotDo: out.result.cannot_do ?? null, outcome: out.outcome, web: out.web,
+      result: out.result, sources: out.sources, cannotDo: out.result.cannot_do ?? null, outcome: out.outcome, web: out.web, readFiles: out.readFiles,
     }, token)
     // Read your notes (6b-4): notes inform but must not steer (review 6b round 2, the founder's
     // decision). The task itself stays unmarked, with its words, hand-offs and open questions; it
@@ -372,6 +378,9 @@ export async function executeTask(id: string, signal?: AbortSignal, opts: { budg
       const { requestCheck } = await import('@/lib/company/checker')
       await requestCheck(`task:${id}`, { signal })
     }
+    // Up to 3 findings wait for your Apply (7c-4, D109); marked work and the closed seats add none.
+    // Never fails the task.
+    await appendFindings({ kind: 'task', id }).catch(e => console.error('[markos] could not keep the findings:', (e as Error).message))
     await recordNote({
       seat: task.exec, about: 'done', taskId: id, tainted: !!task.tainted,
       seats: task.origin && task.origin !== 'founder' && task.origin !== task.exec && EXECS[task.origin as ExecKey] ? [task.origin] : [],
@@ -533,7 +542,7 @@ async function directiveOf(task: TaskRow): Promise<string | null> {
  * but the seat's own decision).
  */
 interface DoneWork {
-  result: TaskResult; sources: Source[]; web?: boolean; outcome?: string | null; decision?: Extract<Action, { kind: 'requestDecision' }> | null
+  result: TaskResult; sources: Source[]; web?: boolean; readFiles?: boolean; outcome?: string | null; decision?: Extract<Action, { kind: 'requestDecision' }> | null
   /** Your notes went into the call (6b-4): the work it made is marked 'notes'; the task itself is labelled only (review 6b round 2). */
   notesUsed?: boolean
 }
@@ -655,6 +664,9 @@ ${web ? 'Search the web for what this task needs. ' : ''}${paths.length ? `You m
     notesFor(task.exec, task.product_id),
   ])
   const notesUsed = !!yourNotes
+  // What this seat remembers (7c-4, D109): its own applied lines, never on a marked task. Only this
+  // deliver call carries them: it opens no files and searches nothing (the gateway checks).
+  const yourMemory = tainted ? undefined : await memoryFor(task.exec)
   const factsBlock = analytics
     ? `## ANALYTICS (counted by code)\n${renderAnalytics(analytics)}\n\n## FACTS (gathered by code — the only numbers you may state)\n${facts}`
     : '## FACTS\nThis task came from a customer’s words, so it runs without the company’s private numbers. State no numbers; say what the founder should check.'
@@ -682,7 +694,7 @@ content_drafts only if the task asks for posts or emails; pipeline_adds only for
   let data: TaskResult
   if (small) {
     try {
-      const r = await generateObject(call, { system: systemFor(task.exec), prompt: `${prompt}\n\nAnswer with summary, deliverable and cannot_do only.`, schema: TaskResultSmallSchema, purpose: 'task', tier, notes: yourNotes })
+      const r = await generateObject(call, { system: systemFor(task.exec), prompt: `${prompt}\n\nAnswer with summary, deliverable and cannot_do only.`, schema: TaskResultSmallSchema, memory: yourMemory, purpose: 'task', tier, notes: yourNotes })
       data = fromSmallTask(r.data)
     } catch (err) {
       // Two unusable answers (the first and its repair): Couldn't do it, the model's fault, never
@@ -692,7 +704,7 @@ content_drafts only if the task asks for posts or emails; pipeline_adds only for
       data = unusableTask()
     }
   } else {
-    data = (await generateObject(call, { system: systemFor(task.exec), prompt, schema: TaskResultSchema, purpose: 'task', tier, notes: yourNotes })).data
+    data = (await generateObject(call, { system: systemFor(task.exec), prompt, schema: TaskResultSchema, memory: yourMemory, purpose: 'task', tier, notes: yourNotes })).data
   }
   // The deliver call is back: the clean-up below is the item's review step (in_review).
   await hooks.review()
@@ -729,7 +741,10 @@ content_drafts only if the task asks for posts or emails; pipeline_adds only for
   // The web mark is what really happened: a grounded gather ran.
   const decision = toActions({ ...verified, open_questions: tainted ? [] : verified.open_questions })
     .find((a): a is Extract<Action, { kind: 'requestDecision' }> => a.kind === 'requestDecision') ?? null
-  return { result, sources, web: searched !== null, outcome, decision, notesUsed }
+  // Read the product's repo (Claude Code opened its files, or MarkOS's digest of them): outside text,
+  // so what it finds is marked for what the team remembers (fix round 1, review S1).
+  const readRepo = (readFiles && readPaths.length > 0) || !!codeBlock
+  return { result, sources, web: searched !== null, readFiles: readRepo, outcome, decision, notesUsed }
 }
 
 /**

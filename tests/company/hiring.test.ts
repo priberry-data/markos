@@ -17,6 +17,7 @@ import { readSource } from '../source'
 import { clearLeftovers, markLeftovers, type Mark } from '../leftovers'
 import { resetControls } from './controls-helpers'
 import { newProduct } from './work-helpers'
+import fs from 'node:fs'
 import path from 'node:path'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -656,5 +657,277 @@ describe('the trial: full nights, and the day-14 card', () => {
     const view = rosterFrom({ paused: false, status: {}, failed: {}, callsToday: {}, activeThisWeek: [], needs: {}, seats: await listSeatsNow() })
     expect(view.bySeat.designer).toBeUndefined()
     expect(view.addable).toBe(6)
+  })
+})
+
+// Slice 7c-2 (D107): a role you added proves itself on its own model before its first task (the
+// full-size Test with a seat-sized job, priced first), and Advanced has a model row per role.
+describe('the Test before a hired seat’s first task, and its model row (7c-2)', () => {
+  const RESULT = JSON.stringify({ summary: 'Done.', deliverable: 'Done.', findings: [], content_drafts: [], pipeline_adds: [], numbers_needed: [], handoffs: [], open_questions: [] })
+  const isTest = (prompt: string) => prompt.includes('Lumen Notes')
+  const deliverable = (schema?: Record<string, unknown>) => Object.keys((schema?.properties ?? {}) as object).includes('deliverable')
+  const taskRow = async (id: string) => (await sql`select status, error_message from tasks where id = ${id}`)[0]
+  const notes = async (id: string) => (await sql`select run_id, data from run_events where task_id = ${id} and kind = 'note' order by at`).map(r => ({ run: r.run_id as string | null, text: String((r.data as { text?: string }).text ?? ''), about: (r.data as { about?: string }).about }))
+  const asks: string[] = []
+
+  // The seat runs these tasks made go before the roles do (agent_runs.seat references seats).
+  afterEach(async () => {
+    const runs = (await sql`select id from agent_runs where seat in ('designer', 'legal', 'ai_engineer')`).map(r => r.id as string)
+    if (runs.length) {
+      await sql`delete from run_events where run_id = any(${runs}::uuid[])`
+      await sql`delete from llm_calls where run_id = any(${runs}::uuid[])`
+      await sql`update tasks set run_id = null where run_id = any(${runs}::uuid[])`.catch(() => undefined)
+      await sql`delete from agent_runs where id = any(${runs}::uuid[])`
+    }
+    await sql`delete from run_events where task_id in (select id from tasks where product_id = ${productId})`
+    await db().from('tasks').delete().eq('product_id', productId)
+    if (asks.length) await sql`delete from directives where id = any(${asks}::uuid[])`
+    asks.length = 0
+  })
+
+  it('a hired seat’s first task waits for the Test, priced first; the next task doesn’t take it again', async () => {
+    await approveRole('designer')
+    const seen: Array<'test' | 'task'> = []
+    setFakeHandler(req => {
+      seen.push(isTest(req.prompt) ? 'test' : 'task')
+      if (isTest(req.prompt)) expect(req.system).toContain('You are the Designer')
+      return { text: deliverable(req.jsonSchema) ? RESULT : req.jsonSchema ? '{}' : 'Working notes.' }
+    })
+    const [first] = await createTasks([{ exec: 'designer', productId, task: 'TEST: a brand sheet', origin: 'night' }])
+    const { executeTask } = await import('@/lib/engine/execs/tasks')
+    await executeTask(first)
+    expect((await taskRow(first)).status).toBe('done')
+    // The Test came first, then the task's own calls.
+    expect(seen[0]).toBe('test')
+    expect(seen.lastIndexOf('test')).toBeLessThan(seen.indexOf('task'))
+    // The card's line, written before the Test ran, in the task's own seat run.
+    const lines = await notes(first)
+    // Fix round 1 (review F8): a Test that needs a second try makes two.
+    expect(lines[0].text).toMatch(/^Testing Designer on its AI before its first task · one or two AI calls/)
+    expect(lines[0].run).toBeTruthy()
+    expect(lines.some(l => /^The Test on .+ passed in \d+ s$/.test(l.text))).toBe(true)
+    const [{ n }] = await sql`select count(*)::int as n from llm_calls where run_id = ${lines[0].run} and purpose = 'full-size test'`
+    expect(n).toBeGreaterThan(0)
+    // The next task: no Test.
+    seen.length = 0
+    const [second] = await createTasks([{ exec: 'designer', productId, task: 'TEST: a second sheet', origin: 'night' }])
+    await executeTask(second)
+    expect((await taskRow(second)).status).toBe('done')
+    expect(seen).not.toContain('test')
+  })
+
+  it('a failed Test names itself; night work doesn’t send it again, an ask of yours does', async () => {
+    await approveRole('legal')
+    let tests = 0
+    let tasks = 0
+    setFakeHandler(req => {
+      if (isTest(req.prompt)) { tests++; return { text: '{}' } }
+      tasks++
+      return { text: deliverable(req.jsonSchema) ? RESULT : req.jsonSchema ? '{}' : 'notes' }
+    })
+    const { executeTask } = await import('@/lib/engine/execs/tasks')
+    const [first] = await createTasks([{ exec: 'legal', productId, task: 'TEST: a terms checklist', origin: 'night' }])
+    await executeTask(first).catch(() => null)
+    const t = await taskRow(first)
+    expect(t.status).toBe('failed')
+    expect(t.error_message).toMatch(/^The Test on .+ didn’t pass, so Legal & Compliance didn’t start its first task/)
+    expect(tests).toBeGreaterThan(0)
+    expect(tasks).toBe(0)
+    // Night work again: the same words at once, and no AI call.
+    const before = tests
+    const [night] = await createTasks([{ exec: 'legal', productId, task: 'TEST: night again', origin: 'night' }])
+    await executeTask(night).catch(() => null)
+    expect((await taskRow(night)).error_message).toMatch(/^The Test on .+ didn’t pass, so Legal & Compliance didn’t start its first task/)
+    expect(tests).toBe(before)
+    // Your own ask sends the Test again.
+    const { data: ask, error: askError } = await db().from('directives').insert({ text: 'TEST: your ask', status: 'routed', origin: 'founder' }).select('id').single()
+    if (askError) throw askError
+    asks.push(ask.id as string)
+    const [mine] = await createTasks([{ exec: 'legal', productId, task: 'TEST: your ask', origin: 'founder', directiveId: ask.id as string }])
+    await executeTask(mine).catch(() => null)
+    expect(tests).toBeGreaterThan(before)
+    expect(tasks).toBe(0)
+  })
+
+  it('fix round 1 (review data N4): with ai-policy.json unreadable, no Test is sent and the task says why, in the Test’s words', async () => {
+    await approveRole('designer')
+    let tests = 0
+    setFakeHandler(req => {
+      if (isTest(req.prompt)) tests++
+      return { text: deliverable(req.jsonSchema) ? RESULT : req.jsonSchema ? '{}' : 'notes' }
+    })
+    const { aiPolicyFile } = await import('@/lib/company/privacy')
+    const file = aiPolicyFile()
+    const before = fs.existsSync(file) ? fs.readFileSync(file) : null
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, '{ not json')
+    try {
+      const { executeTask } = await import('@/lib/engine/execs/tasks')
+      const [id] = await createTasks([{ exec: 'designer', productId, task: 'TEST: a brand sheet', origin: 'night' }])
+      await executeTask(id).catch(() => null)
+      const t = await taskRow(id)
+      expect(t.status).toBe('failed')
+      expect(t.error_message).toBe('MarkOS can’t read ai-policy.json in its folder on this computer, so Designer didn’t take its Test or start its first task. Fix or delete that file, then try again.')
+      expect(tests).toBe(0)
+    } finally {
+      if (before) fs.writeFileSync(file, before)
+      else fs.rmSync(file, { force: true })
+    }
+  })
+
+  it('a usage limit during the Test isn’t a failed Test: the task waits, and nothing is remembered', async () => {
+    await approveRole('designer')
+    const { ProviderError } = await import('@/lib/llm/types')
+    setFakeHandler(req => {
+      if (isTest(req.prompt)) throw new ProviderError('Claude usage limit reached', 'usage_limit', 429, new Date(Date.now() + 3600_000))
+      return { text: deliverable(req.jsonSchema) ? RESULT : '{}' }
+    })
+    const { executeTask } = await import('@/lib/engine/execs/tasks')
+    const [id] = await createTasks([{ exec: 'designer', productId, task: 'TEST: a brand sheet', origin: 'night' }])
+    await executeTask(id).catch(() => null)
+    expect((await taskRow(id)).status).toBe('waiting')
+    const { aiPolicy } = await import('@/lib/company/privacy')
+    const kept = aiPolicy().firstTests?.designer
+    const started = new Date((await seatRow('designer')).trial_started_at).getTime()
+    expect(kept === undefined || Date.parse(kept.trial) !== started).toBe(true)
+  })
+
+  it('a model saved on the Designer’s row reaches its calls and not Marketing’s', async () => {
+    await approveRole('designer')
+    const forced = process.env.MARKOS_FORCE_MODEL
+    const [{ agent_models: profileBefore }] = await sql`select agent_models from profiles where id = 1`
+    const cmoBefore = (await seatRow('cmo')).model
+    // hiredModelOf answers null while a test forces one model for everything.
+    delete process.env.MARKOS_FORCE_MODEL
+    try {
+      const { POST } = await import('@/app/api/settings/models/route')
+      const res = await POST(new Request('http://localhost/api/settings/models', { method: 'POST', body: JSON.stringify({ ...(profileBefore ?? {}), designer: 'ollama:designer-only-7c' }) }))
+      expect(res.status).toBe(200)
+      expect((await seatRow('designer')).model).toBe('ollama:designer-only-7c')
+      const { loadModelOverrides } = await import('@/lib/company/seats')
+      await loadModelOverrides()
+      const { withItem } = await import('@/lib/company/call')
+      const { effectiveModel } = await import('@/lib/company/llm')
+      const inDesigner = await withItem({ taskId: null, seat: 'designer', runId: '00000000-0000-4000-8000-0000000007c2' }, async () => effectiveModel('creative', {}))
+      expect(inDesigner).toEqual({ provider: 'ollama', model: 'designer-only-7c' })
+      // Marketing's calls as the same AI key, and Marketing's own pick, are untouched.
+      expect(effectiveModel('creative', {})).not.toEqual({ provider: 'ollama', model: 'designer-only-7c' })
+      const inMarketing = await withItem({ taskId: null, seat: 'cmo', runId: '00000000-0000-4000-8000-0000000007c3' }, async () => effectiveModel('creative', {}))
+      expect(inMarketing).not.toEqual({ provider: 'ollama', model: 'designer-only-7c' })
+      expect((await seatRow('cmo')).model).toBe(cmoBefore)
+      const [{ agent_models: profileAfter }] = await sql`select agent_models from profiles where id = 1`
+      expect(profileAfter?.creative ?? null).toBe(profileBefore?.creative ?? null)
+    } finally {
+      process.env.MARKOS_FORCE_MODEL = forced
+      await sql`update profiles set agent_models = ${sql.json(profileBefore ?? {})} where id = 1`
+      const { loadModelOverrides } = await import('@/lib/company/seats')
+      await loadModelOverrides()
+    }
+  })
+
+  it('7c fix: Turn it back on tests a role you added on its own pick, not its AI key’s model', async () => {
+    await approveRole('designer')
+    const forced = process.env.MARKOS_FORCE_MODEL
+    // The Designer's own pick, on the test AI (fake), so the Test it gets stays off the network.
+    await sql`update seats set model = 'fake:designer-own-7c', tripped_at = now(), tripped_reason = 'TEST: tripped' where key = 'designer'`
+    const sent: string[] = []
+    setFakeHandler(req => {
+      if (isTest(req.prompt)) sent.push(req.model)
+      return { text: deliverable(req.jsonSchema) ? RESULT : '{}' }
+    })
+    // The team's AI is the test AI too, so the AI key's model (what the old code tested) is never a real one.
+    const [{ agent_models: profileBefore }] = await sql`select agent_models from profiles where id = 1`
+    await sql`update profiles set agent_models = ${sql.json({ _default: 'fake:team-7c' })} where id = 1`
+    // hiredModelOf answers null while a test forces one model for everything.
+    delete process.env.MARKOS_FORCE_MODEL
+    try {
+      const { loadModelOverrides } = await import('@/lib/company/seats')
+      await loadModelOverrides()
+      const { modelFor } = await import('@/lib/llm/models')
+      expect(modelFor('creative')).toEqual({ provider: 'fake', model: 'team-7c' })
+      const { POST } = await import('@/app/api/settings/models/route')
+      const res = await POST(new Request('http://localhost/api/settings/models', { method: 'POST', body: JSON.stringify({ clearTrip: 'designer' }) }))
+      expect(sent).toEqual(['designer-own-7c'])
+      expect(res.status).toBe(200)
+      expect((await seatRow('designer')).tripped_at).toBeNull()
+    } finally {
+      process.env.MARKOS_FORCE_MODEL = forced
+      await sql`update profiles set agent_models = ${sql.json(profileBefore ?? {})} where id = 1`
+      const { loadModelOverrides } = await import('@/lib/company/seats')
+      await loadModelOverrides()
+    }
+  })
+
+  it('7c fix: the AI Engineer’s default model has one source: engineerModel reads ENGINEER_DEFAULT_MODEL', async () => {
+    const { ENGINEER_DEFAULT_MODEL } = await import('@/lib/company/seats')
+    const { engineerModel } = await import('@/lib/engineer/preflight')
+    const { parseRef } = await import('@/lib/llm/models')
+    // No pick of its own (and none can be read while a test forces one model): the default.
+    expect(`claude-code:${engineerModel()}`).toBe(ENGINEER_DEFAULT_MODEL)
+    expect(parseRef(ENGINEER_DEFAULT_MODEL)?.provider).toBe('claude-code')
+    // No second literal in lib/engineer.
+    const src = readSource(path.join(__dirname, '../../lib/engineer/preflight.ts'))
+    expect(src.slice(src.indexOf('export function engineerModel'), src.indexOf('export function engineerModel') + 400)).not.toMatch(/'sonnet'/)
+  })
+
+  it('7c fix: the AI Engineer runs on the Claude Code model saved on its row; Turn it back on falls back to its default, never Engineering’s model', async () => {
+    await sql`insert into seats (key, name, title, runs_as, reports_to, owns, capabilities, level, status, origin, created_at, model)
+      values ('ai_engineer', 'AI Engineer', 'prepares code changes in its own copy of one repo you pick', 'cto', 'cto', '{}', '{code}', 'L1', 'off', 'founder', now(), 'claude-code:opus')`
+    const forced = process.env.MARKOS_FORCE_MODEL
+    const { ENGINEER_DEFAULT_MODEL, loadModelOverrides } = await import('@/lib/company/seats')
+    const { engineerModel } = await import('@/lib/engineer/preflight')
+    const { seatOwnModel } = await import('@/lib/company/llm')
+    const { parseRef } = await import('@/lib/llm/models')
+    // Engineering's model is the test AI here, so "never Engineering's" can be told apart.
+    const [{ agent_models: profileBefore }] = await sql`select agent_models from profiles where id = 1`
+    await sql`update profiles set agent_models = ${sql.json({ _default: 'fake:team-7c' })} where id = 1`
+    // hiredModelOf answers null while a test forces one model for everything.
+    delete process.env.MARKOS_FORCE_MODEL
+    try {
+      await loadModelOverrides()
+      const { modelFor } = await import('@/lib/llm/models')
+      expect(modelFor('cto')).toEqual({ provider: 'fake', model: 'team-7c' })
+      expect(engineerModel()).toBe('opus')
+      expect(seatOwnModel('ai_engineer', 'cto', parseRef(ENGINEER_DEFAULT_MODEL))).toEqual({ provider: 'claude-code', model: 'opus' })
+      // No pick of its own: the default, never Engineering's (cto) model.
+      await sql`update seats set model = null where key = 'ai_engineer'`
+      await loadModelOverrides()
+      expect(engineerModel()).toBe(parseRef(ENGINEER_DEFAULT_MODEL)!.model)
+      expect(seatOwnModel('ai_engineer', 'cto', parseRef(ENGINEER_DEFAULT_MODEL))).toEqual(parseRef(ENGINEER_DEFAULT_MODEL))
+    } finally {
+      process.env.MARKOS_FORCE_MODEL = forced
+      await sql`update profiles set agent_models = ${sql.json(profileBefore ?? {})} where id = 1`
+      await loadModelOverrides()
+    }
+  })
+
+  it('the AI Engineer’s row offers Claude Code models only, and the server refuses any other', async () => {
+    await sql`insert into seats (key, name, title, runs_as, reports_to, owns, capabilities, level, status, origin, created_at)
+      values ('ai_engineer', 'AI Engineer', 'prepares code changes in its own copy of one repo you pick', 'cto', 'cto', '{}', '{code}', 'L1', 'off', 'founder', now())`
+    const { hiredRows } = await import('@/lib/ui/settings-view')
+    const rows = hiredRows(await listSeatsNow())
+    const row = rows.find(r => r.key === 'ai_engineer')!
+    expect(row).toMatchObject({ claudeOnly: true, current: 'claude-code:sonnet' })
+    // On the screen: its list holds Claude Code models only; another role's holds them all.
+    const { SeatModels } = await import('@/components/settings/seat-models')
+    const models = [{ value: 'claude-code:sonnet', label: 'Sonnet (Claude Code)' }, { value: 'claude-code:opus', label: 'Opus (Claude Code)' }, { value: 'gemini:flash', label: 'Gemini Flash' }]
+    const html = renderToStaticMarkup(createElement(SeatModels, { seats: [], models, hired: [row, { key: 'designer', name: 'Designer', title: 'Design', current: 'claude-code:sonnet' }] }))
+    const selects = html.split('<select').slice(1)
+    expect(selects).toHaveLength(2)
+    expect(selects[0]).not.toContain('gemini:flash')
+    expect(selects[0]).toContain('claude-code:opus')
+    expect(selects[1]).toContain('gemini:flash')
+    // On the server: refused before anything is saved, and by setSeatModel too.
+    const { POST } = await import('@/app/api/settings/models/route')
+    const refused = await POST(new Request('http://localhost/api/settings/models', { method: 'POST', body: JSON.stringify({ ai_engineer: 'gemini:gemini-3.8-flash' }) }))
+    expect(refused.status).toBe(400)
+    expect((await refused.json()).error).toBe('The AI Engineer works only with Claude Code, so pick a Claude Code model for it.')
+    expect((await seatRow('ai_engineer')).model).toBeNull()
+    const { ENGINEER_CLAUDE_ONLY, setSeatModel, splitModelChoices } = await import('@/lib/company/seats')
+    await expect(setSeatModel('ai_engineer', 'gemini:gemini-3.8-flash')).rejects.toThrow(ENGINEER_CLAUDE_ONLY)
+    // Its own default is Sonnet, whatever the team's AI: Opus is kept even on an Opus team.
+    const agents = [{ key: 'cto', defaultRef: 'claude-code:sonnet' }]
+    expect(splitModelChoices({ ai_engineer: 'claude-code:opus' }, { _default: 'claude-code:opus' }, ['ai_engineer'], agents, { ai_engineer: 'cto' }).seats.ai_engineer).toBe('claude-code:opus')
+    expect(splitModelChoices({ ai_engineer: 'claude-code:sonnet' }, {}, ['ai_engineer'], agents, { ai_engineer: 'cto' }).seats.ai_engineer).toBeNull()
   })
 })

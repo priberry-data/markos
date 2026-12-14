@@ -73,6 +73,7 @@ export type ItemPatch = Partial<{
   outcome: string | null
   cannot_do_reason: string | null
   web: boolean
+  read_files: boolean
   wait_reason: WaitReason | null
   resume_after: string | null
 }>
@@ -215,6 +216,8 @@ export interface FinishInput {
   cannotDo?: { reason: CannotDoReason; detail: string } | null
   outcome?: string | null
   web?: boolean
+  /** It read the product's repo (fix round 1, review S1). */
+  readFiles?: boolean
 }
 
 export type CannotDoReason = 'needs_access' | 'write_code' | 'policy' | 'no_data' | 'other'
@@ -242,7 +245,7 @@ export async function finishItem(id: string, runId: string | null, f: FinishInpu
   const summary = (f.result.summary ?? '').trim()
   const deliverable = (f.result.deliverable ?? '').trim()
   const at = nowIso()
-  const base = { result: f.result, result_summary: f.result.summary, sources: f.sources, finished_at: at, outcome: f.outcome ?? null, ...(f.web ? { web: true } : {}) }
+  const base = { result: f.result, result_summary: f.result.summary, sources: f.sources, finished_at: at, outcome: f.outcome ?? null, ...(f.web ? { web: true } : {}), ...(f.readFiles ? { read_files: true } : {}) }
   let to: ItemStatus
   let patch: ItemPatch
   if (honouredCannotDo(f.cannotDo, deliverable)) {

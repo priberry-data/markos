@@ -48,6 +48,9 @@ export async function register() {
   // Senders you erased are erased again first: a restore can bring their rows back (review 6b).
   const { eraseAgain } = await import('@/lib/company/support/actions')
   await eraseAgain().catch(err => console.error('[markos] could not erase again what a restore brought back:', (err as Error).message))
+  // The calendar file (Slice 7c-1): its dates as the database has them now, so right after a restore. Never throws.
+  const { refreshCalendarFile } = await import('@/lib/company/calendar-file')
+  await refreshCalendarFile()
   if (process.env.MARKOS_NO_WAKE !== '1') {
     const { startInboxPoll } = await import('@/lib/company/support/poll')
     startInboxPoll({ restored })

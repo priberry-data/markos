@@ -10,7 +10,7 @@ import { CLASSIC_TOKEN_REFUSED, SECRET_KEY_REFUSED, connectService, connectionsV
 import { checkLocalRequest } from '@/lib/utils/local-guard'
 import { DELETE as deleteProduct } from '@/app/api/products/[id]/route'
 import { readSource } from '../source'
-import { CLASSIC_WRITE_TOKEN_REFUSED, GITHUB_TOKEN_SHAPE, githubWriteTokenProblem } from '@/lib/company/key-shapes'
+import { CLASSIC_WRITE_TOKEN_REFUSED, GITHUB_TOKEN_SHAPE, PLAUSIBLE_KEY_SHAPE, githubWriteTokenProblem } from '@/lib/company/key-shapes'
 
 // Slice 6b-0 (D70): outside keys live in one file on this computer, 0600, never in the database,
 // a route answer, an error, a log or a prompt. Every key here is fake and built at run time, so no
@@ -327,10 +327,66 @@ describe('the AI Engineer’s write-token slot (7a-4, D105)', () => {
   })
 
   it('7b-3 connects it in Settings (D105): the route takes github_write too, and Settings lists it as its own row, never the value', () => {
-    expect([...CONNECT_SERVICES]).toEqual(['imap', 'github', 'stripe', 'github_write'])
+    expect([...CONNECT_SERVICES]).toEqual(['imap', 'github', 'stripe', 'github_write', 'plausible'])
     expect(isConnectService('github_write')).toBe(true)
     expect(readSource(path.join(repo, 'app/api/settings/connections/[service]/route.ts'))).toContain('if (!isConnectService(service))')
-    expect(connectionsView(productId, {}).map(v => v.service)).toEqual(['imap', 'github', 'stripe', 'github_write'])
+    expect(connectionsView(productId, {}).map(v => v.service)).toEqual(['imap', 'github', 'stripe', 'github_write', 'plausible'])
     expect(connectionsView(productId, { MARKOS_GITHUB_WRITE_TOKEN: GITHUB }).find(v => v.service === 'github_write')).toMatchObject({ connected: false, fromEnv: false, envProblem: null })
+  })
+})
+
+describe('Plausible’s key and address (7c-3, D108)', () => {
+  const PL_KEY = ['plFAKE', 'key', 'ok', 'Qq81'.repeat(10)].join('-')
+
+  it('the reader still refuses anything but GET, and a host that isn’t in that product’s table, before any request', async () => {
+    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('{}'))
+    try {
+      const headers = { Authorization: `Bearer ${PL_KEY}` }
+      for (const method of ['POST', 'PUT', 'DELETE']) {
+        await expect(outsideGet({ service: 'plausible', path: '/api/v2/query', method, headers })).rejects.toThrow(`MarkOS only reads from Plausible: a ${method} request was refused before it was sent.`)
+      }
+      // A typed host is Plausible's alone: GitHub and Stripe never take one.
+      for (const service of ['github', 'stripe'] as const) {
+        await expect(outsideGet({ service, path: '/x', host: 'plausible.io', headers })).rejects.toBeInstanceOf(OutsideError)
+      }
+      // A host this computer, an IP, a port, a login, a path or a scheme can't pass, however it got into the key file.
+      for (const host of ['localhost', 'stats.localhost', '127.0.0.1', '169.254.169.254', '10.0.0.2', '[::1]', 'stats.acme.io:8443', 'me@stats.acme.io', 'stats.acme.io/x', 'http://stats.acme.io', 'https://stats.acme.io', 'nas.local', '']) {
+        let err: unknown
+        try { await outsideGet({ service: 'plausible', path: '/api/v1/stats/aggregate?site_id=example.com', host, headers }) } catch (e) { err = e }
+        expect(err, host).toBeInstanceOf(OutsideError)
+        expect((err as Error).message, host).toBe('MarkOS refused an address it didn’t build for Plausible.')
+        expect(`${(err as Error).message} ${String((err as Error).stack)}`).not.toContain(PL_KEY)
+      }
+      expect(spy).not.toHaveBeenCalled()
+      // The default and a public self-hosted name pass, over https.
+      await outsideGet({ service: 'plausible', path: '/api/v1/stats/aggregate?site_id=example.com', headers })
+      await outsideGet({ service: 'plausible', path: '/api/v1/stats/aggregate?site_id=example.com', host: 'stats.acme.io', headers })
+      expect(spy.mock.calls.map(c => String(c[0]))).toEqual(['https://plausible.io/api/v1/stats/aggregate?site_id=example.com', 'https://stats.acme.io/api/v1/stats/aggregate?site_id=example.com'])
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('MARKOS_PLAUSIBLE_KEY is an env override with the same shape check as Connect; a stored key is a live secret', () => {
+    expect(OUTSIDE_SERVICES).toContain('plausible')
+    expect(readOutsideKey(productId, 'plausible', { MARKOS_PLAUSIBLE_KEY: PL_KEY })?.secret).toBe(PL_KEY)
+    expect(envKeyProblem('plausible', { MARKOS_PLAUSIBLE_KEY: 'too-short' })).toBe(PLAUSIBLE_KEY_SHAPE)
+    expect(readOutsideKey(productId, 'plausible', { MARKOS_PLAUSIBLE_KEY: 'too-short' })).toBeNull()
+    expect(connectionsView(productId, { MARKOS_PLAUSIBLE_KEY: 'too-short' }).find(v => v.service === 'plausible')!.envProblem).toBe(`MARKOS_PLAUSIBLE_KEY isn’t used: ${PLAUSIBLE_KEY_SHAPE}`)
+    writeOutsideKey(productId, 'plausible', { secret: PL_KEY, config: { site: 'example.com', host: 'plausible.io' } }, new Date().toISOString())
+    expect(storedOutsideSecrets()).toContain(PL_KEY)
+    expect(liveSecrets({}, null)).toContain(PL_KEY)
+    expect(redact(`echo ${PL_KEY}`)).not.toContain(PL_KEY)
+    // Settings: connected, the site shown, never the key.
+    const row = connectionsView(productId, {}).find(v => v.service === 'plausible')!
+    expect(row).toMatchObject({ connected: true, detail: 'example.com', fromEnv: false })
+    expect(JSON.stringify(connectionsView(productId, {}))).not.toContain(PL_KEY)
+  })
+
+  it('Connect refuses a key of the wrong shape with fixed words, never what was typed', async () => {
+    const typed = `${PL_KEY} plus words`
+    const r = await connectService(productId, 'plausible', { site: 'example.com', key: typed })
+    expect(r).toEqual({ ok: false, error: PLAUSIBLE_KEY_SHAPE })
+    expect(hasOutsideKey(productId, 'plausible', {})).toBe(false)
   })
 })

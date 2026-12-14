@@ -1,4 +1,5 @@
-// Settings → Connections for outside services (Slice 6b-0): the Support inbox, GitHub and Stripe.
+// Settings → Connections for outside services (Slice 6b-0): the Support inbox, GitHub and Stripe,
+// and (7c-3, D108) Plausible: a site, a Stats API key and, for a self-hosted one, its address.
 // Connect, Test and Disconnect are founder clicks (app/api/settings/connections/[service], behind
 // the window's nonce like every change, proxy.ts). Keys go to ./outside-keys.ts only. No answer
 // from here ever carries a key: the screens show "Connected" and the plain settings (the address,
@@ -8,7 +9,7 @@
 import { db } from '@/lib/db'
 import { nowIso } from '@/lib/utils/clock'
 import { deleteOutsideKey, envKeyProblem, hasOutsideKey, readOutsideKey, writeOutsideKey, type ConnectService } from './outside-keys'
-import { githubTokenProblem, githubWriteTokenProblem, isTestKey, stripeKeyProblem } from './key-shapes'
+import { PLAUSIBLE_HOST, githubTokenProblem, githubWriteTokenProblem, isTestKey, plausibleHost, plausibleKeyProblem, plausibleSiteProblem, stripeKeyProblem } from './key-shapes'
 
 export interface ConnectionView {
   service: ConnectService
@@ -22,14 +23,14 @@ export interface ConnectionView {
   envProblem: string | null
 }
 
-export const SERVICE_NAMES: Record<ConnectService, string> = { imap: 'Support inbox', github: 'GitHub', stripe: 'Stripe', github_write: 'AI Engineer: write access' }
+export const SERVICE_NAMES: Record<ConnectService, string> = { imap: 'Support inbox', github: 'GitHub', stripe: 'Stripe', github_write: 'AI Engineer: write access', plausible: 'Plausible' }
 
 /** The env overrides; github_write has none (D105). */
-const ENV_NAMES: Partial<Record<ConnectService, string>> = { imap: 'MARKOS_IMAP_PASSWORD', github: 'MARKOS_GITHUB_TOKEN', stripe: 'MARKOS_STRIPE_KEY' }
+const ENV_NAMES: Partial<Record<ConnectService, string>> = { imap: 'MARKOS_IMAP_PASSWORD', github: 'MARKOS_GITHUB_TOKEN', stripe: 'MARKOS_STRIPE_KEY', plausible: 'MARKOS_PLAUSIBLE_KEY' }
 
 /** What Settings shows for one product: one row per service. */
 export function connectionsView(productId: string | null, env: Record<string, string | undefined> = process.env): ConnectionView[] {
-  return (['imap', 'github', 'stripe', 'github_write'] as const).map(service => {
+  return (['imap', 'github', 'stripe', 'github_write', 'plausible'] as const).map(service => {
     const k = productId ? readOutsideKey(productId, service, env) : null
     const envProblem = envKeyProblem(service, env)
     const envName = ENV_NAMES[service]
@@ -38,8 +39,11 @@ export function connectionsView(productId: string | null, env: Record<string, st
     const detail = service === 'imap' ? (c.address ?? null)
       : service === 'github' ? (c.repo ? `github.com/${c.repo}${k?.secret ? '' : ' · no token (public repo)'}` : null)
       : service === 'github_write' ? (c.repo ? `github.com/${c.repo}` : null)
-      : (k?.secret ? (isTestKey(k.secret) ? 'test data' : 'live data') : null)
-    return { service, name: SERVICE_NAMES[service], connected: !!k && (service === 'github' ? !!c.repo || !!k.secret : !!k.secret), detail, fromEnv, envProblem: envProblem ? `${envName} isn’t used: ${envProblem}` : null }
+      : service === 'plausible' ? (c.site ? `${c.site}${c.host && c.host !== PLAUSIBLE_HOST ? ` on ${c.host}` : ''}` : null)
+      : service === 'stripe' ? (k?.secret ? (isTestKey(k.secret) ? 'test data' : 'live data') : null)
+      : null
+    const connected = !!k && (service === 'github' ? !!c.repo || !!k.secret : service === 'plausible' ? !!k.secret && !!c.site : !!k.secret)
+    return { service, name: SERVICE_NAMES[service], connected, detail, fromEnv, envProblem: envProblem ? `${envName} isn’t used: ${envProblem}` : null }
   })
 }
 
@@ -97,6 +101,24 @@ export async function connectService(productId: string, service: ConnectService,
     if (problem) return { ok: false, error: problem }
     writeOutsideKey(productId, 'stripe', { secret: key, config: {} }, nowIso())
     return { ok: true, text: `Connected${isTestKey(key) ? ' (test data)' : ''}. MarkOS reads it tonight, or when you press Refresh now.` }
+  }
+  if (service === 'plausible') {
+    // 7c-3 (D108): the site as Plausible names it, a Stats API key (or MARKOS_PLAUSIBLE_KEY), and
+    // for a self-hosted Plausible its public https address. Words by code; nothing typed is echoed.
+    const site = str(body.site).toLowerCase()
+    const siteProblem = plausibleSiteProblem(site)
+    if (siteProblem) return { ok: false, error: siteProblem }
+    const host = plausibleHost(str(body.host))
+    if ('error' in host) return { ok: false, error: host.error }
+    const key = str(body.key)
+    const fromEnv = !key && !!(process.env.MARKOS_PLAUSIBLE_KEY ?? '').trim() && !envKeyProblem('plausible')
+    if (!fromEnv) {
+      const problem = plausibleKeyProblem(key)
+      if (problem) return { ok: false, error: problem }
+    }
+    writeOutsideKey(productId, 'plausible', { secret: fromEnv ? null : key, config: { site, host: host.host } }, nowIso())
+    // Nothing is read here (fix round 1, review F6): the toast says what was saved, not that it works.
+    return { ok: true, text: `Saved for ${site}. MarkOS reads its numbers tonight, or when you press Refresh now; Test checks the key now. The team sees numbers only.` }
   }
   if (service === 'github_write') {
     // 7b-3 (D105): fine-grained only, for this product's one repo (typed, or read from its folder).
@@ -206,10 +228,11 @@ export async function testService(productId: string, service: ConnectService): P
     const { checkWriteAccess } = await import('@/lib/engineer/open-pr')
     return checkWriteAccess(productId)
   }
-  // GitHub and Stripe (6b-3): one read now, kept as the latest snapshot.
-  const { readConnection, githubLine, stripeLine } = await import('./connectors/snapshots')
+  // GitHub and Stripe (6b-3), and Plausible (7c-3): one read now, kept as the latest snapshot.
+  const { readConnection, githubLine, plausibleLine, stripeLine } = await import('./connectors/snapshots')
   const snap = await readConnection(productId, service)
   if (!snap) return { ok: false, error: `${SERVICE_NAMES[service]} isn’t connected.` }
   if (snap.error) return { ok: false, error: snap.error }
-  return { ok: true, text: (service === 'github' ? githubLine(snap, true) : stripeLine(snap, true)).replace(/\n/g, ' ') }
+  const line = service === 'github' ? githubLine(snap, true) : service === 'stripe' ? stripeLine(snap, true) : plausibleLine(snap, true)
+  return { ok: true, text: line.replace(/\n/g, ' ') }
 }
