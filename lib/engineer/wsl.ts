@@ -84,11 +84,18 @@ export function wslArgv(distro: string, cwd: string, argv: string[]): string[] {
 }
 
 /**
- * The argv for a long command inside the wrapper (D100): `bash -c <the wrapper's text>` with its
+ * How MarkOS starts bash for its own scripts: never reading a startup file. A bash whose input is a
+ * socket (how Node connects a child's input on Mac and Linux) runs ~/.bashrc as if started by a remote
+ * shell, and anything that prints there would land in the round's own output (mac-arm run 49285506347).
+ */
+export const BASH_C = ['/bin/bash', '--noprofile', '--norc', '-c'] as const
+
+/**
+ * The argv for a long command inside the wrapper (D100): `bash --noprofile --norc -c <the wrapper's text>` with its
  * time limit in seconds and its input file (or -), then the command. Pure.
  */
 export function wrappedArgv(limitSeconds: number, input: string | null, argv: string[]): string[] {
-  return ['/bin/bash', '-c', RUN_SH, 'markos-run', String(Math.max(1, Math.ceil(limitSeconds))), input ?? '-', ...argv]
+  return [...BASH_C, RUN_SH, 'markos-run', String(Math.max(1, Math.ceil(limitSeconds))), input ?? '-', ...argv]
 }
 
 // ---- the distros ---------------------------------------------------------------------------------

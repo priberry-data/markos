@@ -141,7 +141,7 @@ export async function changesIn(states: ChangeState[], limit = 50): Promise<Chan
 
 /** Review 7b-3, N3: one product's opened changes, oldest first (the status read, D114). */
 export async function openedFor(productId: string, limit = 50): Promise<ChangeRow[]> {
-  const { data } = await db().from('code_changes').select(COLS).eq('state', 'opened').eq('product_id', productId).order('created_at').limit(limit)
+  const { data } = await db().from('code_changes').select(COLS).eq('state', 'opened').eq('product_id', productId).order('created_at').order('pr_number').limit(limit)
   return (data ?? []) as ChangeRow[]
 }
 

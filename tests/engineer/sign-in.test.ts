@@ -6,6 +6,7 @@ import path from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { AGENT_SH, AGENT_SH_UNREADABLE, KEYCHAIN_SERVICE, pickSignIn, readLinuxSignIn, readMacSignIn, SECURITY, SECURITY_ARGS, securityBin, SIGN_IN_JS, SIGN_IN_UNREADABLE, SIGN_IN_VAR } from '@/lib/engineer/sign-in'
 import { fakeToken, linuxStore, plantSignIn, securityStore, signInRecord } from '../helpers/sign-in'
+import { BASH_C } from '@/lib/engineer/wsl'
 
 // Review 7b sign-in, B1 (coordinator, 13 Dec 2026): MarkOS reads Claude Code's sign-in outside the
 // sandbox and keeps two fields of it. Every value here is FAKE; no test reads a real store.
@@ -85,10 +86,15 @@ describe('inside WSL2: the same rules, as the node script the distro runs (SIGN_
 // The launcher between the wrapper and bubblewrap, run with the real bash (Mac and Linux): the
 // token reaches the next program on descriptor 3 alone, never its argv or its environment.
 describe.skipIf(process.platform === 'win32')('the round’s launcher inside WSL2 (AGENT_SH), with the real bash', () => {
+  // A home whose startup files print, as on GitHub's Apple-silicon Macs (mac-arm run 49285506347):
+  // MarkOS's bash never reads them, so nothing of theirs reaches the round's output.
+  const noisyHome = path.join(tmp, 'noisy-home')
+  fs.mkdirSync(noisyHome, { recursive: true })
+  for (const f of ['.bashrc', '.bash_profile', '.profile']) fs.writeFileSync(path.join(noisyHome, f), 'echo FROM_STARTUP_FILE; echo FROM_STARTUP_FILE >&2\n')
   // Stands in for bubblewrap: reports what it got on descriptor 3, its argv and its environment, as hashes.
   const checker = `const fs=require('fs'),c=require('crypto');const h=s=>c.createHash('sha256').update(s).digest('hex');let fd3='';try{fd3=fs.readFileSync(3).toString('utf8')}catch(e){fd3='ERR:'+e.code}
 process.stdout.write(JSON.stringify({fd3:h(fd3),argv:h(process.argv.join('\\0')),argvText:process.argv.slice(1).join(' '),envHas:Object.keys(process.env).filter(k=>k.includes('OAUTH')),stdin:fs.readFileSync(0).toString('utf8')}))`
-  const launch = (file: string, stdin = '') => spawnSync('/bin/bash', ['-c', AGENT_SH, 'markos-agent', process.execPath, SIGN_IN_JS, file, process.execPath, '-e', checker, '--', '--args', '3'], { encoding: 'utf8', input: stdin, env: { PATH: '/usr/bin:/bin' } as unknown as NodeJS.ProcessEnv })
+  const launch = (file: string, stdin = '') => spawnSync(BASH_C[0], [...BASH_C.slice(1), AGENT_SH, 'markos-agent', process.execPath, SIGN_IN_JS, file, process.execPath, '-e', checker, '--', '--args', '3'], { encoding: 'utf8', input: stdin, env: { PATH: '/usr/bin:/bin', HOME: noisyHome } as unknown as NodeJS.ProcessEnv })
   const sha = (s: string) => crypto.createHash('sha256').update(s).digest('hex')
 
   it('hands `--setenv CLAUDE_CODE_OAUTH_TOKEN <token>` to the next program on descriptor 3; its argv and environment never hold it; stdin stays the prompt', () => {

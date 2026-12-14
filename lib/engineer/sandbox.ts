@@ -11,7 +11,7 @@ import { MAC_DNS_SOCKET, MAC_EXEC_CANARY, MAC_SECURITY, MAC_SHARED_DENY, profile
 import { bwrapArgs, credentialsPath } from './sandbox-linux'
 import { AGENT_SH, SIGN_IN_JS } from './sign-in'
 import { INSTALL_COMMANDS, LOCKFILES, managerOf, refuseUnsafeReadDirs, toolchainFor, which, type Manager } from './toolchain'
-import { onWindowsSide, runWsl, systemExe, toLinux, uncPath, windowsToolLine, WSL_MISSING, wslArgv, wslLaunch, wrappedArgv, wslRoute, wslSpawnEnv, wslToolchain, wslTools, type WslRoute, type WslTools } from './wsl'
+import { BASH_C, onWindowsSide, runWsl, systemExe, toLinux, uncPath, windowsToolLine, WSL_MISSING, wslArgv, wslLaunch, wrappedArgv, wslRoute, wslSpawnEnv, wslToolchain, wslTools, type WslRoute, type WslTools } from './wsl'
 
 // Slice 7a-2 (D94, D95): code from your repo (installs, tests, anything they start) runs only
 // through runSandboxed, inside the operating system's own sandbox: sandbox-exec on a Mac, bubblewrap
@@ -268,7 +268,7 @@ function wslSandboxCommand(argv: string[], o: Parameters<typeof sandboxCommand>[
   // The round: the launcher reads the sign-in inside the distro and hands it to bubblewrap on
   // descriptor 3 (review 7b sign-in, B1); the token never reaches Windows or any argv.
   const sandboxed = [w.tools.paths.bwrap, ...args, ...argv]
-  const command = o.signIn ? ['/bin/bash', '-c', AGENT_SH, 'markos-agent', w.tools.paths.node!, SIGN_IN_JS, credentialsPath(w.route.home), ...sandboxed] : sandboxed
+  const command = o.signIn ? [...BASH_C, AGENT_SH, 'markos-agent', w.tools.paths.node!, SIGN_IN_JS, credentialsPath(w.route.home), ...sandboxed] : sandboxed
   const inner = wrappedArgv(o.limitSeconds ?? 3600, o.input ? L(o.input) : null, command)
   const run = wslLaunch(wslArgv(w.route.distro, inside.work, inner))
   // Review 7b-4, N1: refused plainly rather than cut short by Windows.

@@ -755,11 +755,11 @@ describe('one change end to end through the stand-in wsl.exe (process handling o
       expect(runs.every(x => x.exec)).toBe(true)
       // Claude Code ran inside the wrapper and bubblewrap, with its Linux paths, and got the prompt from its file.
       const claude = runs.find(x => x.argv.includes('stream-json'))!
-      expect(claude.argv.slice(5, 9)).toEqual(['/bin/bash', '-c', RUN_SH, 'markos-run'])
+      expect(claude.argv.slice(5, 11)).toEqual(['/bin/bash', '--noprofile', '--norc', '-c', RUN_SH, 'markos-run'])
       // Review 7b sign-in: inside the wrapper, the launcher reads the distro's sign-in file outside
       // bubblewrap and hands the token to it on descriptor 3 (--args 3): never an argument anywhere.
       const at = claude.argv.indexOf(AGENT_SH)
-      expect(claude.argv.slice(at - 2, at + 2)).toEqual(['/bin/bash', '-c', AGENT_SH, 'markos-agent'])
+      expect(claude.argv.slice(at - 4, at + 2)).toEqual(['/bin/bash', '--noprofile', '--norc', '-c', AGENT_SH, 'markos-agent'])
       expect(claude.argv[at + 2]).toMatch(/\/node$/)
       expect(claude.argv.slice(at + 3, at + 5)).toEqual([SIGN_IN_JS, `${fw.home}/.claude/.credentials.json`])
       expect(claude.argv[at + 5]).toBe('/usr/bin/bwrap')
@@ -775,7 +775,7 @@ describe('one change end to end through the stand-in wsl.exe (process handling o
       expect(refresh.argv.slice(refresh.argv.indexOf(`${fw.home}/.local/bin/claude`) + 1)).toEqual([...REFRESH_ARGS])
       expect(refresh.argv[3]).toMatch(/^\/home\/tester\/.*\/sign-in\/cwd$/)
       expect(refresh.argv.filter(a => /^[A-Z_]+=/.test(a)).map(a => a.slice(0, a.indexOf('='))).sort()).toEqual(['CLAUDE_CODE_TMPDIR', 'GIT_CEILING_DIRECTORIES', 'HOME', 'LANG', 'PATH', 'TERM', 'TMPDIR'])
-      expect(claude.argv[10]).toMatch(/^\/home\/tester\/.*\/prompt\.txt$/)
+      expect(claude.argv[12]).toMatch(/^\/home\/tester\/.*\/prompt\.txt$/)
       expect(claude.argv).toContain('/usr/bin/bwrap')
       expect(claude.argv).toContain(`${fw.home}/.local/bin/claude`)
       expect(calls.some(x => typeof x.prompt === 'string' && (x.prompt as string).includes('fix the failing total'))).toBe(true)

@@ -571,6 +571,20 @@ describe.skipIf(!!winReason)(`Open pull request (D97, D105, D114)${winReason ? `
     expect(fs.existsSync(b.copy.work)).toBe(false)
   })
 
+  it('two changes made in the same instant list their pull requests in number order (Linux rehearsal, 14 Dec 2026)', async () => {
+    const a = await readyChange()
+    const b = await readyChange({ words: 'fix b' })
+    expect((await openPullRequest(b.id)).ok).toBe(true)
+    expect((await openPullRequest(a.id)).ok).toBe(true)
+    // The same created_at for both, with the later-made row holding the lower number: only a
+    // tie-breaker on the number lists #12 first.
+    await sql`update code_changes set created_at = '2026-12-14T10:00:00Z' where id in (${a.id}, ${b.id})`
+    await sql`update code_changes set pr_number = case when id = ${b.id} then 12 else 13 end where id in (${a.id}, ${b.id})`
+    // Rewrite #12's row last, so it sits after #13's: without the tie-breaker the read follows that.
+    await sql`update code_changes set founder_words = founder_words where id = ${b.id}`
+    for (let i = 0; i < 5; i++) expect(await readPullStatuses(productId, { root })).toEqual(['Pull request #12: open', 'Pull request #13: open'])
+  })
+
   it('an Open pull request cut off mid-way (MarkOS stopped) goes back to ready after 10 minutes, marked to look on GitHub first', async () => {
     const c = await readyChange()
     await sql`update code_changes set state = 'opening', open_click_at = now() - interval '11 minutes' where id = ${c.id}`

@@ -87,8 +87,8 @@ describe('a command inside WSL: --exec, each argument as it is (A56), on every O
   })
 
   it('the wrapper: bash -c with the wrapper’s text as one argument, then its limit, its input, and the command', () => {
-    expect(wrappedArgv(90.2, null, ['bwrap', '--', 'node', 'x y'])).toEqual(['/bin/bash', '-c', RUN_SH, 'markos-run', '91', '-', 'bwrap', '--', 'node', 'x y'])
-    expect(wrappedArgv(5, '/home/u/prompt.txt', ['claude'])[5]).toBe('/home/u/prompt.txt')
+    expect(wrappedArgv(90.2, null, ['bwrap', '--', 'node', 'x y'])).toEqual(['/bin/bash', '--noprofile', '--norc', '-c', RUN_SH, 'markos-run', '91', '-', 'bwrap', '--', 'node', 'x y'])
+    expect(wrappedArgv(5, '/home/u/prompt.txt', ['claude'])[7]).toBe('/home/u/prompt.txt')
   })
 
   it('wsl.exe starts with an environment built from nothing: no WSLENV, no token, nothing of MarkOS’s', () => {
@@ -255,7 +255,7 @@ describe('through the stand-in wsl.exe (its process handling only: no WSL, no sa
     expect(probes).toHaveLength(3)
     for (const c of probes) {
       const a = c.argv as string[]
-      expect(a.slice(a.indexOf('--exec') + 1, a.indexOf('--exec') + 5)).toEqual(['/bin/bash', '-c', RUN_SH, 'markos-run'])
+      expect(a.slice(a.indexOf('--exec') + 1, a.indexOf('--exec') + 7)).toEqual(['/bin/bash', '--noprofile', '--norc', '-c', RUN_SH, 'markos-run'])
       expect(a).toContain('/usr/bin/bwrap')
       // The interop check is a file the probe writes in its own copy: no Windows path is named.
       expect(JSON.parse(a[a.length - 1]).interop).toBe(WSL_INTEROP_EXE)

@@ -115,6 +115,8 @@ if (!innerRun) log({ argv: args, exec, env: process.env, cwd })
 function runInner(argv, o) {
   const name = path.posix.basename(argv[0] ?? '')
   const a = argv.slice(1)
+  // MarkOS's bash reads no startup file (BASH_C): its two flags come first.
+  if (name === 'bash') while (a[0] === '--noprofile' || a[0] === '--norc') a.shift()
   const done = code => Promise.resolve(code)
   const print = (s, code = 0) => { process.stdout.write(s); return done(code) }
   if (name === 'bash' || name === 'sh') {
@@ -370,6 +372,8 @@ const main = async () => {
   for (const cmd of shellJoined(rest)) { log({ shellCommand: cmd }); code = await runInner(cmd, { cwd: hostCwd, env: {} }) }
   return code
 }
-const isWrapper = exec && path.posix.basename(rest[0] ?? '') === 'bash' && rest[1] === '-c' && rest[3] === 'markos-run'
+const bashArgs = (rest[0] && path.posix.basename(rest[0]) === 'bash') ? rest.slice(1) : []
+while (bashArgs[0] === '--noprofile' || bashArgs[0] === '--norc') bashArgs.shift()
+const isWrapper = exec && bashArgs[0] === '-c' && bashArgs[2] === 'markos-run'
 if (!isWrapper && !exec) process.stdin.on('data', d => { stdinText += d })
 main().then(code => { if (stdinText) log({ stdin: stdinText }); process.exit(code ?? 0) })
