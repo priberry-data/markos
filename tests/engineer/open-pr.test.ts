@@ -169,14 +169,39 @@ const founder = path.join(tmp, 'shop é')
 const root = path.join(tmp, 'engineer home é')
 
 /** The fixture's own git (and the stand-in GitHub's), with an empty global config. */
+/**
+ * Git for the stand-in GitHub. Never through stdin: on 15 Dec a loaded Mac left `hash-object --stdin`
+ * waiting 30 minutes for an end of input that spawnSync never sent (its stdin is a socket that was
+ * never shut). Input goes through a file instead, stdin is /dev/null, and every call has a time limit.
+ */
+let fxInput = 0
 function fx(cwd: string, args: string[], o: { input?: Buffer | string; env?: Record<string, string> } = {}): string {
+  let file: string | null = null
+  if (o.input !== undefined) {
+    file = path.join(tmp, `fx-input-${fxInput++}`)
+    fs.writeFileSync(file, o.input)
+    args = args.map(a => a.replace(INPUT_FILE, file!))
+  }
   const r = spawnSync('git', ['-c', 'user.name=Founder', '-c', 'user.email=founder@example.test', ...args], {
-    cwd, input: typeof o.input === 'string' ? Buffer.from(o.input, 'utf8') : o.input, encoding: 'buffer',
+    cwd, stdio: ['ignore', 'pipe', 'pipe'], encoding: 'buffer', timeout: FX_TIMEOUT_MS,
     env: { PATH: process.env.PATH ?? '', HOME: tmp, GIT_CONFIG_GLOBAL: emptyConfig, GIT_CONFIG_NOSYSTEM: '1', ...o.env } as unknown as NodeJS.ProcessEnv,
   })
+  if (r.error) throw new Error(`git ${args.join(' ')}: ${r.error.message}`)
   if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`)
   return r.stdout.toString('utf8').trim()
 }
+const FX_TIMEOUT_MS = 30_000
+/** Where an argument names the input file. */
+const INPUT_FILE = '<input-file>'
+
+describe('the stand-in GitHub’s git never waits on its input (15 Dec hang)', () => {
+  it('a git that reads stdin gets an empty one at once; input goes through a file; every call has a time limit', () => {
+    // stdin is /dev/null: git reads an end of input straight away, so this is the empty blob, not a hang.
+    expect(fx(tmp, ['hash-object', '--stdin'])).toBe('e69de29bb2d1d6434b8b29ae775ad8c2e48c5391')
+    expect(fx(tmp, ['hash-object', '--', INPUT_FILE], { input: 'hello\n' })).toBe('ce013625030ba8dba906f756967f9e9ca394464a')
+    expect(FX_TIMEOUT_MS).toBeLessThanOrEqual(60_000)
+  })
+})
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 const exists = (sha: string, type: string) => { try { return fx(upstream, ['cat-file', '-t', sha]) === type } catch { return false } }
 let idx = 0
@@ -199,7 +224,7 @@ async function github(method: string, p: string, q: URLSearchParams, body: Recor
   if (method === 'GET' && m) {
     try { return json({ ref: `refs/heads/${m[1]}`, object: { type: 'commit', sha: fx(upstream, ['rev-parse', '--verify', `refs/heads/${m[1]}`]) } }) } catch { return json({ message: 'Not Found' }, 404) }
   }
-  if (method === 'POST' && rest === '/git/blobs') return json({ sha: fx(upstream, ['hash-object', '-w', '--stdin'], { input: Buffer.from(String(body?.content), 'base64') }) }, 201)
+  if (method === 'POST' && rest === '/git/blobs') return json({ sha: fx(upstream, ['hash-object', '-w', '--', INPUT_FILE], { input: Buffer.from(String(body?.content), 'base64') }) }, 201)
   if (method === 'POST' && rest === '/git/trees') {
     const index = path.join(tmp, `gh-index-${idx++}`)
     const env = { GIT_INDEX_FILE: index }
@@ -212,7 +237,7 @@ async function github(method: string, p: string, q: URLSearchParams, body: Recor
   }
   if (method === 'POST' && rest === '/git/commits') {
     const parents = (body?.parents as string[]).flatMap(x => ['-p', x])
-    return json({ sha: fx(upstream, ['commit-tree', String(body?.tree), ...parents], { input: String(body?.message) }) }, 201)
+    return json({ sha: fx(upstream, ['commit-tree', String(body?.tree), ...parents, '-F', INPUT_FILE], { input: String(body?.message) }) }, 201)
   }
   if (method === 'POST' && rest === '/git/refs') {
     const ref = String(body?.ref)

@@ -24,6 +24,7 @@
 - **It runs on Claude Code only,** signed in with your Claude plan. The one Claude Code process it runs gets a short-lived Claude sign-in token through its environment, never on a command line; nothing else it runs gets it.
 - **Windows:** through WSL2. Its process handling is checked automatically; it hasn’t been tried on a real Windows PC yet.
 - **Not tried against a live repo yet:** pull requests were checked against a stand-in GitHub with hand-written responses.
+- **Fix:** a change to AI coding-agent settings or instructions is refused, at any depth and in any case: `.claude/` (settings and hooks), `.mcp.json`, other coding agents’ setting and rule folders, and instruction files such as `CLAUDE.md` and `AGENTS.md`. Your own coding agent runs or obeys these files, so the Engineer never changes them.
 
 ## Unreleased: Support, a read-only inbox, GitHub and Stripe numbers, and your notes
 

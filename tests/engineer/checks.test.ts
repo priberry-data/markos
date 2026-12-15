@@ -43,6 +43,40 @@ describe('code’s checks on a change (D96)', () => {
     for (const p of ['src/yarn/releases.ts', 'docs/vscode.md', 'src/setup.ts', 'tests/test_conf.py']) expect(protectedReason(p), p).toBeNull()
   })
 
+  // AI coding-agent configuration: settings, hooks, MCP servers, commands and the instruction files
+  // a developer's own agent reads. A planted `.claude/settings.json` hook ran a backdoor when Claude
+  // Code started (Google threat intelligence, 2026); a rewritten CLAUDE.md or AGENTS.md is a
+  // prompt-injection channel into whoever opens the repo next. Any depth, any case.
+  const AGENT_CONFIG = [
+    '.claude/settings.json', '.claude/settings.local.json', '.claude/commands/ship.md', '.claude/agents/reviewer.md', '.claude/skills/x/SKILL.md',
+    'apps/web/.claude/settings.json', '.Claude/Settings.json', '.CLAUDE/hooks/start.sh',
+    '.mcp.json', 'packages/api/.mcp.json', '.MCP.json',
+    '.cursor/mcp.json', '.cursor/rules/style.mdc', '.cursor/hooks.json', '.cursorrules',
+    '.codex/config.toml', '.gemini/settings.json', '.windsurf/rules/a.md', '.windsurfrules', '.continue/config.yaml',
+    '.roo/mcp.json', '.roorules', '.roorules-code', '.roomodes', '.clinerules', '.clinerules/rules.md', '.kilocode/mcp.json',
+    '.kiro/hooks/on-save.kiro.hook', '.amazonq/rules/a.md', '.junie/guidelines.md', '.opencode/agent/a.md', 'opencode.json', 'opencode.jsonc',
+    '.zed/settings.json', '.agents/skills/x/SKILL.md', '.agent/workflows/a.md', '.qwen/settings.json', '.trae/rules/a.md', '.augment/rules/a.md',
+    '.aider.conf.yml', '.goosehints', '.rules', '.crush.json', 'crush.json',
+    'CLAUDE.md', 'CLAUDE.local.md', 'docs/CLAUDE.md', 'claude.md', 'AGENTS.md', 'AGENTS.override.md', 'apps/web/AGENTS.md', 'Agents.md', 'AGENT.md',
+    'GEMINI.md', 'QWEN.md', 'CRUSH.md', 'WARP.md',
+  ]
+  for (const p of AGENT_CONFIG) {
+    it(`refuses a change to ${p} as AI-agent configuration`, () => {
+      expect(protectedReason(p)).toBe(`${p} is AI-agent configuration: your coding agent runs or obeys it`)
+      const v = checkChange(change([entry('src/ok.ts'), entry(p, { status: 'A' })]))
+      expect(v.ok).toBe(false)
+      expect(v.refused).toBe(`${protectedReason(p)}.`)
+    })
+  }
+  it('deleting or renaming away an agent instruction file is refused too', () => {
+    expect(checkChange(change([entry('CLAUDE.md', { status: 'D' })])).ok).toBe(false)
+    expect(checkChange(change([entry('docs/notes.md', { from: 'AGENTS.md' })])).ok).toBe(false)
+  })
+  it('names that only look like agent configuration still pass', () => {
+    for (const p of ['docs/claude-notes.md', 'src/agents.ts', 'src/claude/index.ts', 'agents/README.md', 'docs/AGENTS-guide.md', 'src/cursor.ts',
+      'lib/mcp.json.ts', 'docs/gemini.md.txt', 'src/rules.ts', 'claude/settings.json', 'docs/my.claude.md']) expect(protectedReason(p), p).toBeNull()
+  })
+
   it('a plain source change passes', () => {
     const v = checkChange(change([entry('src/a.ts'), entry('src/new.ts', { status: 'A' }), entry('README.md')]))
     expect(v).toMatchObject({ ok: true, flags: [], redBanner: false, files: ['src/a.ts', 'src/new.ts', 'README.md'] })

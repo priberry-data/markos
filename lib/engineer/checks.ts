@@ -25,6 +25,23 @@ export const LOCKFILES = ['package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock
  * container setup (.vscode, .devcontainer).
  */
 const PROTECTED_DIRS = ['.github', '.circleci', '.husky', '.buildkite', '.gitlab', '.vscode', '.devcontainer']
+/**
+ * AI coding-agent configuration, at any depth and in any case. A developer's own agent runs what
+ * these hold (hooks, MCP servers, commands, skills) or obeys it (rules, instructions), so a change
+ * to one is a way into whoever opens the repo next: Google's threat intelligence saw a planted
+ * `.claude/settings.json` fetch a backdoor when Claude Code started (2026). Whole folders: Claude
+ * Code, Cursor, Codex, Gemini CLI, Windsurf, Continue, Roo, Cline, Kilo, Kiro, Amazon Q, Junie,
+ * opencode, Zed, Qwen, Trae, Augment and the shared .agents/.agent folders. (GitHub Copilot's
+ * instructions are under .github/, already protected.)
+ */
+const AGENT_DIRS = ['.claude', '.cursor', '.codex', '.gemini', '.windsurf', '.continue', '.roo', '.clinerules', '.kilocode', '.kiro',
+  '.amazonq', '.junie', '.opencode', '.zed', '.qwen', '.trae', '.augment', '.agents', '.agent']
+/** Agent setting and rule files by name (any depth, any case). `.clinerules` is a file or a folder. */
+const AGENT_NAMES = ['.mcp.json', '.cursorrules', '.windsurfrules', '.clinerules', '.roorules', '.roomodes', '.kilocodemodes', '.goosehints',
+  '.rules', 'opencode.json', 'opencode.jsonc', '.crush.json', 'crush.json']
+/** Instruction files (CLAUDE.md, CLAUDE.local.md, AGENTS.md, AGENTS.override.md, AGENT.md, GEMINI.md, …), aider's, Roo's per-mode rules. */
+const AGENT_PATTERNS = [/^(claude|agents?|gemini|qwen|crush|warp)(\.[^.]+)?\.md$/, /^\.aider/, /^\.roorules-/]
+export const AGENT_CONFIG_REASON = 'is AI-agent configuration: your coding agent runs or obeys it'
 /** Folder pairs that hold code a package manager runs: yarn's own release and its plugins. */
 const PROTECTED_DIR_PAIRS: Array<[string, string]> = [['.yarn', 'releases'], ['.yarn', 'plugins']]
 /** File names (any depth, any case) that run in CI, deploy, build images, hook the package manager or configure the test runner. */
@@ -91,6 +108,7 @@ export function protectedReason(p: string): string | null {
   const dir = PROTECTED_DIRS.find(d => lower.slice(0, -1).includes(d))
   if (dir) return `${p} is in ${dir}/, which runs in your CI, as a git hook or when an editor opens the repo`
   const dirs = lower.slice(0, -1)
+  if (dirs.some(d => AGENT_DIRS.includes(d)) || AGENT_NAMES.includes(name) || AGENT_PATTERNS.some(re => re.test(name))) return `${p} ${AGENT_CONFIG_REASON}`
   const pair = PROTECTED_DIR_PAIRS.find(([a, b]) => dirs.some((d, i) => d === a && dirs[i + 1] === b))
   if (pair) return `${p} is in ${pair.join('/')}/, code your package manager runs`
   if ((LOCKFILES as readonly string[]).includes(name)) return `${p} is a lockfile: installs run only from your committed one`
