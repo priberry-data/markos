@@ -1,0 +1,21 @@
+# MarkOS
+
+> An executive team of AI roles that runs on your own computer and works overnight. Each morning you open it to a brief from your Chief of Staff, with reports from the CMO, CFO, CPO, CTO and Sales roles. Nothing is sent without your click.
+
+Open source (Apache-2.0). Mac, Windows and Linux. Single-user and local: no login, no cloud database, no telemetry. Source: https://github.com/priberry-data/markos. Contact: hello@priberry.com. Built by Priberry.
+
+## Choosing the AI
+- Your Claude plan through Claude Code (the default), an API key (Gemini, OpenAI, OpenRouter, Groq, DeepSeek, Mistral and others), or a free model on your own computer with Ollama or LM Studio.
+- What leaves your computer is listed in the README under "Privacy: what leaves your computer".
+
+## Install
+- Steps for each system: https://markos.priberry.com/ and the README.
+- Mac and Linux script: https://markos.priberry.com/install.sh
+- Windows script: https://markos.priberry.com/install.ps1
+
+## Also from Priberry
+- Launch Blockers (https://greenlit.priberry.com/blockers/): stop leaks before launch.
+- Rolelock (https://priberry.com/rolelock/): can your users raise their own role?
+- Greenlit (https://greenlit.priberry.com): what a stranger can see in your live app.
+- Crumple (https://crumple.priberry.com): crash-test your coding agent.
+- Tare (https://tare.priberry.com): where your coding agent's tokens go.
