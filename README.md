@@ -638,7 +638,7 @@ Apache-2.0. See [LICENSE](LICENSE). MarkOS is one of [Priberry](https://priberry
 
 - **[Launch Blockers](https://greenlit.priberry.com/blockers/)**: the leaks AI-built apps ship, checked in your code. `npx launch-blockers check`
 - **[Rolelock](https://github.com/priberry-data/rolelock)**: can your users raise their own role? Finds two holes in Supabase apps: signed-in users who can raise their own role, and edge functions that use the secret key with an id from the request. `npx rolelock@0.1.2 ./my-app`
-- **[Meterlock](https://github.com/priberry-data/meterlock)**: can a stranger run up your AI bill? Finds the paid AI calls anyone could reach without a sign-in, a limit or a spending cap. `npx github:priberry-data/meterlock#v0.1.0 check ./my-app`
+- **[Meterlock](https://github.com/priberry-data/meterlock)**: can a stranger run up your AI bill? Finds the paid AI calls anyone could reach without a sign-in, a limit or a spending cap. `npx github:priberry-data/meterlock#v0.1.1 check ./my-app`
 - **[Greenlit](https://greenlit.priberry.com)**: what a stranger can see in your live app. `npx greenlitlab yourapp.com`
 - **[Crumple](https://crumple.priberry.com)**: a crash-test lab for AI coding agents. `npx crumplelab attack`
 - **[Tare](https://tare.priberry.com)**: where your coding agent's tokens go. `npx tarelab`
