@@ -16,6 +16,7 @@ Open source (Apache-2.0). Mac, Windows and Linux. Single-user and local: no logi
 ## Also from Priberry
 - Launch Blockers (https://greenlit.priberry.com/blockers/): stop leaks before launch.
 - Rolelock (https://priberry.com/rolelock/): can your users raise their own role?
+- Meterlock (https://priberry.com/meterlock/): can a stranger run up your AI bill?
 - Greenlit (https://greenlit.priberry.com): what a stranger can see in your live app.
 - Crumple (https://crumple.priberry.com): crash-test your coding agent.
 - Tare (https://tare.priberry.com): where your coding agent's tokens go.
