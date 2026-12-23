@@ -17,6 +17,9 @@ Open source (Apache-2.0). Mac, Windows and Linux. Single-user and local: no logi
 - Launch Blockers (https://greenlit.priberry.com/blockers/): stop leaks before launch.
 - Rolelock (https://priberry.com/rolelock/): can your users raise their own role?
 - Meterlock (https://priberry.com/meterlock/): can a stranger run up your AI bill?
+- Data Map (https://priberry.com/data-map/): what personal data does your app hold, and who can read it?
+- Package Guard (https://priberry.com/package-guard/): is that package real, and is it malware?
 - Greenlit (https://greenlit.priberry.com): what a stranger can see in your live app.
+- Snapshot (https://priberry.com/snapshot/): if your database vanished, could you get it back?
 - Crumple (https://crumple.priberry.com): crash-test your coding agent.
 - Tare (https://tare.priberry.com): where your coding agent's tokens go.
