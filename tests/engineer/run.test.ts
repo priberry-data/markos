@@ -151,6 +151,8 @@ beforeAll(async () => {
   process.env.MARKOS_ENGINEER_HOME = root
   fs.mkdirSync(root, { recursive: true })
   sql = postgres(process.env.MARKOS_TEST_DB_URL!, { max: 1, onnotice: () => {} })
+  // One left in the test database by an interrupted run would make the first hire fail (runner.test.ts clears it too).
+  await sql`delete from seats where key = 'ai_engineer'`
   const [p] = await sql`insert into products (name, url, repo_paths) values ('TEST: 7b-2 shop', 'https://shop.example.test', ${[src]}) returning id`
   productId = p.id as string
 }, 120_000)
