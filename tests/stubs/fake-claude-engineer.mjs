@@ -43,7 +43,7 @@
 // stand-in's folder (that folder is the one the sandbox lets the runner read).
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -106,12 +106,16 @@ process.stdin.on('end', () => {
       return result({ result: 'Edited the files.', permission_denials: [{ tool_name: 'Grep', tool_input: { pattern: 'x', path: '/etc' } }] })
     }
     case 'hang': {
-      const beat = 'let n = 0; const f = process.argv[1]; setInterval(() => require("fs").writeFileSync(f, String(++n)), 100)'
+      // Each beat is written beside the file and renamed over it. Writing in place empties the file first, and a
+      // Stop landing right then would leave it empty for good (a Mac CI run read 0 after Stop). On Windows a
+      // rename can be refused while a test reads the file: that beat is skipped and the next one lands.
+      const beat = 'const fs = require("fs"); let n = 0; const f = process.argv[1]; setInterval(() => { try { fs.writeFileSync(f + ".new", String(++n)); fs.renameSync(f + ".new", f) } catch {} }, 100)'
       const beats = cfg.beatDir ?? tmp
       spawn(process.execPath, ['-e', beat, path.join(beats, 'heartbeat-grandchild')], { stdio: 'ignore' })
       let n = 0
+      const mine = path.join(beats, 'heartbeat-child')
       out({ type: 'assistant', message: { content: [{ type: 'text', text: 'thinking…' }] } })
-      return setInterval(() => writeFileSync(path.join(beats, 'heartbeat-child'), String(++n)), 100)
+      return setInterval(() => { try { writeFileSync(`${mine}.new`, String(++n)); renameSync(`${mine}.new`, mine) } catch { /* the next beat lands */ } }, 100)
     }
     case 'escape': {
       const wrote = attempt(() => writeFileSync(path.join(process.cwd(), '..', 'escape.txt'), 'out'))

@@ -809,7 +809,12 @@ describe('one change end to end through the stand-in wsl.exe (process handling o
     const run = runNext({ root: wroot, timeoutMs: 120_000, onError: e => console.error('runNext failed:', e) })
     let c = await row(id)
     for (let i = 0; i < 600 && !(c.copy_path && c.flags?.stage === STAGES.round(1)); i++) { await new Promise(r => setTimeout(r, 100)); c = await row(id) }
-    const beat = (n: string) => { try { return Number(readSource(path.join(tmpDir, `heartbeat-${n}`))) || 0 } catch { return 0 } }
+    // Each beat rewrites the file, which empties it first, so a read can land in between and see 0 (a Mac
+    // CI run did, right after Stop). An empty read is tried again, as in runner.test.ts.
+    const beat = (n: string) => {
+      for (let i = 0; i < 20; i++) { try { const v = Number(readSource(path.join(tmpDir, `heartbeat-${n}`))); if (v) return v } catch { /* not there yet */ } }
+      return 0
+    }
     const until = performance.now() + 30_000
     while ((beat('child') < 2 || beat('grandchild') < 2) && performance.now() < until) await new Promise(r => setTimeout(r, 100))
     expect(beat('child')).toBeGreaterThan(1)
